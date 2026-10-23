@@ -1,0 +1,658 @@
+//! Tracker validation, summaries and durable file writes. A rule-for-rule port
+//! of Chrono 1.x `data-integrity.js`; the error and warning texts are unchanged.
+
+use crate::jsjson::{self, js_len, js_string, js_trim, strict_eq, to_number, truthy};
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+pub const CURRENT_SCHEMA: i64 = 7;
+pub const SLOT_COUNT: usize = 48;
+
+fn valid_color(value: &Value) -> bool {
+    let s = js_string(value);
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn valid_date(value: Option<&Value>) -> bool {
+    let Some(Value::String(s)) = value else { return false };
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' || !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+        return false;
+    }
+    let (y, m, d) = (s[0..4].parse::<i32>().unwrap(), s[5..7].parse::<u32>().unwrap(), s[8..10].parse::<u32>().unwrap());
+    chrono::NaiveDate::from_ymd_opt(y, m, d).is_some()
+}
+
+fn valid_time(value: &Value) -> bool {
+    let Value::String(s) = value else { return false };
+    let b = s.as_bytes();
+    if b.len() != 5 || b[2] != b':' || !b.iter().enumerate().all(|(i, c)| i == 2 || c.is_ascii_digit()) {
+        return false;
+    }
+    let hour_ok = matches!(b[0], b'0' | b'1') || (b[0] == b'2' && b[1] <= b'3');
+    hour_ok && b[3] <= b'5'
+}
+
+fn index<'a>(list: Option<&'a Value>, i: usize) -> Option<&'a Value> {
+    match list {
+        Some(Value::Array(items)) => items.get(i),
+        _ => None,
+    }
+}
+
+fn strip_dot_zero(s: String) -> String {
+    match s.strip_suffix(".0") {
+        Some(rest) => rest.to_string(),
+        None => s,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub date_count: usize,
+    pub assigned_blocks: u64,
+    pub secondary_blocks: u64,
+    pub note_count: u64,
+    pub planned_count: u64,
+    pub category_counts: Map<String, Value>,
+    pub secondary_category_counts: Map<String, Value>,
+}
+
+impl Summary {
+    pub fn to_value(&self) -> Value {
+        serde_json::to_value(self).expect("summary serializes")
+    }
+}
+
+fn bump(map: &mut Map<String, Value>, key: String) {
+    let next = map.get(&key).and_then(Value::as_u64).unwrap_or(0) + 1;
+    map.insert(key, json!(next));
+}
+
+pub fn summarize(payload: Option<&Value>) -> Summary {
+    let days = match payload.and_then(|p| p.get("days")) {
+        Some(Value::Array(days)) => Some(days),
+        _ => None,
+    };
+    let mut summary = Summary {
+        date_count: days.map(Vec::len).unwrap_or(0),
+        assigned_blocks: 0,
+        secondary_blocks: 0,
+        note_count: 0,
+        planned_count: 0,
+        category_counts: Map::new(),
+        secondary_category_counts: Map::new(),
+    };
+    for day in days.into_iter().flatten() {
+        let (slots, secondary, notes, planned) = (day.get("slots"), day.get("secondarySlots"), day.get("notes"), day.get("planned"));
+        for i in 0..SLOT_COUNT {
+            if let Some(code) = index(slots, i).filter(|v| !v.is_null()) {
+                let code = js_string(code);
+                if code != "X" {
+                    summary.assigned_blocks += 1;
+                    bump(&mut summary.category_counts, code);
+                }
+            }
+            if let Some(code) = index(secondary, i).filter(|v| !v.is_null()) {
+                let code = js_string(code);
+                if code != "X" {
+                    summary.secondary_blocks += 1;
+                    bump(&mut summary.secondary_category_counts, code);
+                }
+            }
+            if let Some(Value::String(note)) = index(notes, i) {
+                if !js_trim(note).is_empty() {
+                    summary.note_count += 1;
+                }
+            }
+            if truthy(index(planned, i)) {
+                summary.planned_count += 1;
+            }
+        }
+    }
+    summary
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Validation {
+    pub valid: bool,
+    pub errors: Vec<String>,
+    pub warnings: Vec<String>,
+    pub summary: Summary,
+}
+
+pub fn validate_payload(payload: &Value) -> Validation {
+    let mut errors: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let Value::Object(root) = payload else {
+        return Validation { valid: false, errors: vec!["The tracker must be a JSON object.".into()], warnings, summary: summarize(None) };
+    };
+    // inspectSerializable can only fail for values JSON cannot hold (undefined,
+    // NaN, class instances, cycles), so parsed JSON always passes it.
+
+    let schema = match root.get("schemaVersion") {
+        None => 1.0,
+        some => to_number(some),
+    };
+    if !(schema.is_finite() && schema.fract() == 0.0) || schema < 1.0 {
+        errors.push("The tracker schema version is invalid.".into());
+    } else if schema > CURRENT_SCHEMA as f64 {
+        errors.push(format!("Schema version {} is newer than this Chrono build supports.", jsjson::float_to_string(schema)));
+    }
+
+    let categories = match root.get("categories") {
+        Some(Value::Array(list)) => Some(list),
+        _ => None,
+    };
+    let days = match root.get("days") {
+        Some(Value::Array(list)) => Some(list),
+        _ => None,
+    };
+    if categories.is_none() {
+        errors.push("The activity list is missing or invalid.".into());
+    }
+    if days.is_none() {
+        errors.push("The day list is missing or invalid.".into());
+    }
+
+    let mut category_codes: HashSet<String> = HashSet::new();
+    let mut groups: HashSet<String> = HashSet::new();
+    for (i, category) in categories.into_iter().flatten().enumerate() {
+        let code = category.get("code");
+        let code_ok = matches!(code, Some(Value::String(_)) | Some(Value::Number(_))) && !js_trim(&js_string(code.unwrap())).is_empty();
+        if !code_ok {
+            errors.push(format!("Activity {} has no valid code.", i + 1));
+            continue;
+        }
+        let normalized = strip_dot_zero(js_string(code.unwrap()));
+        if category_codes.contains(&normalized) {
+            errors.push(format!("Activity code “{normalized}” is duplicated."));
+        }
+        category_codes.insert(normalized.clone());
+        if matches!(category.get("name"), Some(v) if !v.is_string()) {
+            errors.push(format!("Activity “{normalized}” has an invalid name."));
+        }
+        match category.get("group") {
+            Some(Value::String(group)) => {
+                groups.insert(group.clone());
+            }
+            Some(_) => errors.push(format!("Activity “{normalized}” has an invalid group.")),
+            None => {}
+        }
+        if matches!(category.get("color"), Some(v) if !valid_color(v)) {
+            errors.push(format!("Activity “{normalized}” has an invalid color."));
+        }
+        if matches!(category.get("textColor"), Some(v) if !valid_color(v)) {
+            errors.push(format!("Activity “{normalized}” has an invalid text color."));
+        }
+    }
+
+    let mut dates: HashSet<String> = HashSet::new();
+    for (day_index, day) in days.into_iter().flatten().enumerate() {
+        let date = day.get("date");
+        if !valid_date(date) {
+            errors.push(format!("Day {} has an invalid date.", day_index + 1));
+        } else {
+            let date = date.and_then(Value::as_str).unwrap().to_string();
+            if dates.contains(&date) {
+                errors.push(format!("Date {date} appears more than once."));
+            } else {
+                dates.insert(date);
+            }
+        }
+        let Value::Object(day_map) = day else {
+            errors.push(format!("Day {} is invalid.", day_index + 1));
+            continue;
+        };
+        let label = if truthy(day_map.get("date")) { js_string(&day_map["date"]) } else { format!("Day {}", day_index + 1) };
+        for key in ["slots", "secondarySlots", "notes", "planned"] {
+            match day_map.get(key) {
+                None => {}
+                Some(Value::Array(list)) if list.len() > SLOT_COUNT => errors.push(format!("{label} has more than 48 {key}.")),
+                Some(Value::Array(_)) => {}
+                Some(_) => errors.push(format!("{label} has an invalid {key} list.")),
+            }
+        }
+        let list = |key: &str| match day_map.get(key) {
+            Some(Value::Array(items)) => items.as_slice(),
+            _ => &[],
+        };
+        for (slot, value) in list("slots").iter().enumerate() {
+            match value {
+                Value::Null => continue,
+                Value::String(s) if s.is_empty() => continue,
+                Value::String(_) | Value::Number(_) => {
+                    let code = strip_dot_zero(js_string(value));
+                    if !category_codes.contains(&code) {
+                        warnings.push(format!("{label} uses unknown activity code “{code}”."));
+                    }
+                }
+                _ => errors.push(format!("{label} time slot {} has an invalid activity code.", slot + 1)),
+            }
+        }
+        let slots = day_map.get("slots");
+        for (slot, value) in list("secondarySlots").iter().enumerate() {
+            match value {
+                Value::Null => continue,
+                Value::String(s) if s.is_empty() => continue,
+                Value::String(_) | Value::Number(_) => {}
+                _ => {
+                    errors.push(format!("{label} secondary slot {} has an invalid activity code.", slot + 1));
+                    continue;
+                }
+            }
+            let code = strip_dot_zero(js_string(value));
+            let primary = index(slots, slot).filter(|v| !v.is_null()).map(|v| strip_dot_zero(js_string(v)));
+            if !category_codes.contains(&code) || code == "X" {
+                errors.push(format!("{label} secondary slot {} uses invalid activity code “{code}”.", slot + 1));
+            }
+            let primary_missing = match &primary {
+                None => true,
+                Some(p) => p.is_empty() || p == "X",
+            };
+            if primary_missing {
+                errors.push(format!("{label} secondary slot {} has no valid primary activity.", slot + 1));
+            }
+            if primary.as_deref() == Some(code.as_str()) {
+                errors.push(format!("{label} slot {} repeats the same activity in both positions.", slot + 1));
+            }
+        }
+        for (slot, value) in list("notes").iter().enumerate() {
+            if !matches!(value, Value::Null | Value::String(_)) {
+                errors.push(format!("{label} note {} is invalid.", slot + 1));
+            }
+        }
+        for (slot, value) in list("planned").iter().enumerate() {
+            let ok = match value {
+                Value::Null | Value::Bool(_) => true,
+                Value::Number(n) => matches!(n.as_f64(), Some(f) if f == 0.0 || f == 1.0),
+                _ => false,
+            };
+            if !ok {
+                errors.push(format!("{label} planned flag {} is invalid.", slot + 1));
+            }
+        }
+    }
+
+    if let Some(preferences) = root.get("preferences") {
+        if !matches!(preferences, Value::Object(_)) {
+            errors.push("Tracker preferences are invalid.".into());
+        }
+        if let Value::Object(prefs) = preferences {
+            if matches!(prefs.get("accent"), Some(v) if !valid_color(v)) {
+                errors.push("Preference “accent” must be a #rrggbb colour.".into());
+            }
+            for key in ["timelineZoom", "textScale", "activityRailWidth"] {
+                if let Some(value) = prefs.get(key) {
+                    let n = to_number(Some(value));
+                    if !n.is_finite() || n <= 0.0 {
+                        errors.push(format!("Preference “{key}” is invalid."));
+                    }
+                }
+            }
+        }
+    }
+
+    match root.get("goals") {
+        Some(goals) if !matches!(goals, Value::Object(_)) => errors.push("Tracker goals are invalid.".into()),
+        Some(Value::Object(goals)) => {
+            if let Some(Value::Array(targets)) = goals.get("groupTargets") {
+                for goal in targets {
+                    let group = goal.get("group");
+                    let hours = to_number(goal.get("weeklyHours"));
+                    if !truthy(Some(goal)) || !matches!(group, Some(Value::String(_))) || !hours.is_finite() || hours < 0.0 {
+                        errors.push("A group goal is invalid.".into());
+                    } else {
+                        let group = group.and_then(Value::as_str).unwrap();
+                        if !groups.is_empty() && !groups.contains(group) {
+                            warnings.push(format!("Goal for “{group}” does not match a current activity group."));
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    if let Some(events) = root.get("events") {
+        match events {
+            Value::Array(events) => {
+                let mut ids: HashSet<String> = HashSet::new();
+                for (i, event) in events.iter().enumerate() {
+                    let label = format!("Event {}", i + 1);
+                    let Value::Object(event) = event else {
+                        errors.push(format!("{label} is invalid."));
+                        continue;
+                    };
+                    if !valid_date(event.get("date")) {
+                        errors.push(format!("{label} has an invalid date."));
+                    }
+                    let title_ok = matches!(event.get("title"), Some(Value::String(t)) if !js_trim(t).is_empty() && js_len(t) <= 120);
+                    if !title_ok {
+                        errors.push(format!("{label} has an invalid title."));
+                    }
+                    match event.get("id") {
+                        None => {}
+                        Some(Value::String(id)) if !id.is_empty() => {
+                            if ids.contains(id) {
+                                errors.push(format!("{label} has a duplicate ID."));
+                            } else {
+                                ids.insert(id.clone());
+                            }
+                        }
+                        Some(_) => errors.push(format!("{label} has an invalid ID.")),
+                    }
+                    match event.get("time") {
+                        None | Some(Value::Null) => {}
+                        Some(Value::String(s)) if s.is_empty() => {}
+                        Some(time) if !valid_time(time) => errors.push(format!("{label} has an invalid time.")),
+                        _ => {}
+                    }
+                    if let Some(kind) = event.get("kind") {
+                        if !matches!(kind.as_str(), Some("exam" | "deadline" | "trip" | "event")) {
+                            errors.push(format!("{label} has an invalid kind."));
+                        }
+                    }
+                    if let Some(note) = event.get("note") {
+                        if !matches!(note, Value::String(n) if js_len(n) <= 500) {
+                            errors.push(format!("{label} has an invalid note."));
+                        }
+                    }
+                    if matches!(event.get("pinned"), Some(v) if !v.is_boolean()) {
+                        errors.push(format!("{label} has an invalid pinned flag."));
+                    }
+                }
+            }
+            _ => errors.push("The event list is invalid.".into()),
+        }
+    }
+
+    Validation { valid: errors.is_empty(), errors, warnings, summary: summarize(Some(payload)) }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Comparison {
+    pub slot_changes: u64,
+    pub secondary_slot_changes: u64,
+    pub note_changes: u64,
+    pub planned_changes: u64,
+    pub notes_removed: u64,
+    pub planned_removed: u64,
+    pub affected_dates: u64,
+    pub previous_total: u64,
+    pub next_total: u64,
+    pub category_changes: bool,
+    pub changed_values: u64,
+    pub warnings: Vec<String>,
+    pub requires_confirmation: bool,
+}
+
+fn day_key(day: &Value) -> String {
+    match day.get("date") {
+        None => "u:".into(),
+        Some(Value::String(s)) => format!("s:{s}"),
+        Some(other) => format!("v:{}", jsjson::stringify(other)),
+    }
+}
+
+pub fn compare_payloads(before: &Value, after: &Value) -> Comparison {
+    fn days(p: &Value) -> &[Value] {
+        match p.get("days") {
+            Some(Value::Array(days)) => days,
+            _ => &[],
+        }
+    }
+    let mut old_days: HashMap<String, &Value> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for day in days(before) {
+        let key = day_key(day);
+        if !old_days.contains_key(&key) {
+            order.push(key.clone());
+        }
+        old_days.insert(key, day);
+    }
+    let mut new_days: HashMap<String, &Value> = HashMap::new();
+    for day in days(after) {
+        let key = day_key(day);
+        if !old_days.contains_key(&key) && !new_days.contains_key(&key) {
+            order.push(key.clone());
+        }
+        new_days.insert(key, day);
+    }
+    let null = Value::Null;
+    let mut c = Comparison::default();
+    let old_summary = summarize(Some(before));
+    let new_summary = summarize(Some(after));
+    let mut gained: Vec<(String, u64)> = Vec::new();
+    for date in &order {
+        let old_day = old_days.get(date).copied().unwrap_or(&null);
+        let new_day = new_days.get(date).copied().unwrap_or(&null);
+        let field = |day: &Value, key: &str, slot: usize| index(day.get(key), slot).unwrap_or(&null).clone();
+        let mut touched = false;
+        for slot in 0..SLOT_COUNT {
+            let (old_value, new_value) = (field(old_day, "slots", slot), field(new_day, "slots", slot));
+            if !strict_eq(&old_value, &new_value) {
+                c.slot_changes += 1;
+                touched = true;
+                if !new_value.is_null() && new_value.as_str() != Some("X") {
+                    let code = js_string(&new_value);
+                    match gained.iter_mut().find(|(k, _)| *k == code) {
+                        Some(entry) => entry.1 += 1,
+                        None => gained.push((code, 1)),
+                    }
+                }
+            }
+            if !strict_eq(&field(old_day, "secondarySlots", slot), &field(new_day, "secondarySlots", slot)) {
+                c.secondary_slot_changes += 1;
+                touched = true;
+            }
+            let (old_note, new_note) = (field(old_day, "notes", slot), field(new_day, "notes", slot));
+            if !strict_eq(&old_note, &new_note) {
+                c.note_changes += 1;
+                touched = true;
+                if truthy(Some(&old_note)) && !truthy(Some(&new_note)) {
+                    c.notes_removed += 1;
+                }
+            }
+            let old_planned = truthy(index(old_day.get("planned"), slot));
+            let new_planned = truthy(index(new_day.get("planned"), slot));
+            if old_planned != new_planned {
+                c.planned_changes += 1;
+                touched = true;
+                if old_planned && !new_planned {
+                    c.planned_removed += 1;
+                }
+            }
+        }
+        if touched {
+            c.affected_dates += 1;
+        }
+    }
+    if c.slot_changes > 96 {
+        c.warnings.push(format!("{} activity blocks changed.", c.slot_changes));
+    } else if c.affected_dates > 2 && c.slot_changes > 48 {
+        c.warnings.push(format!("{} activity blocks changed across {} dates.", c.slot_changes, c.affected_dates));
+    }
+    if c.notes_removed >= 12 {
+        c.warnings.push(format!("{} notes would be removed.", c.notes_removed));
+    }
+    if c.planned_removed >= 12 {
+        c.warnings.push(format!("{} planned blocks would be cleared.", c.planned_removed));
+    }
+    c.previous_total = old_summary.assigned_blocks;
+    c.next_total = new_summary.assigned_blocks;
+    let categories = |p: &Value| match p.get("categories") {
+        Some(v) if truthy(Some(v)) => jsjson::stringify(&jsjson::stable_value(v)),
+        _ => "[]".to_string(),
+    };
+    c.category_changes = categories(before) != categories(after);
+    c.changed_values = c.slot_changes + c.secondary_slot_changes + c.note_changes + c.planned_changes;
+    let (prev, next) = (c.previous_total as i64, c.next_total as i64);
+    if prev > 0 && (next - prev).abs() > 96.max((prev as f64 * 0.5).ceil() as i64) {
+        c.warnings.push(format!("Tracked time would change from {prev} to {next} blocks."));
+    }
+    // Object.entries order: index-like codes first, numerically.
+    let mut gained_ordered: Vec<(String, u64)> = gained.clone();
+    gained_ordered.sort_by_key(|(k, _)| match k.parse::<u32>() {
+        Ok(n) if n.to_string() == *k && n < u32::MAX => (0, n),
+        _ => (1, 0),
+    });
+    for (code, count) in gained_ordered {
+        let old = old_summary.category_counts.get(&code).and_then(Value::as_u64).unwrap_or(0);
+        if count >= 96 && count as f64 >= (old as f64 * 0.5).ceil() {
+            c.warnings.push(format!("Activity “{code}” would gain {count} blocks."));
+        }
+    }
+    c.requires_confirmation = !c.warnings.is_empty();
+    c
+}
+
+pub struct RevisionTime<'a> {
+    pub revision_id: &'a str,
+    pub timestamp: &'a str,
+    pub protected: bool,
+}
+
+pub fn parse_timestamp_ms(value: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(value).ok().map(|d| d.timestamp_millis())
+}
+
+/// `retainedRevisionIds`: everything from the last hour, then the newest point
+/// per 15 minutes (a day), per hour (a week), per day (a year), per 30 days.
+/// The retention bucket a revision falls in, or None when it is always kept
+/// (protected, from the last hour, dated in the future, or undated).
+pub fn retention_bucket(revision: &RevisionTime, now: i64) -> Option<(i64, i64)> {
+    let hour = 60 * 60 * 1000i64;
+    let day = 24 * hour;
+    let timestamp = parse_timestamp_ms(revision.timestamp).filter(|t| !(revision.protected || *t > now || now - *t <= hour))?;
+    let age = now - timestamp;
+    let interval = if age <= day { 15 * 60 * 1000 } else if age <= 7 * day { hour } else if age <= 365 * day { day } else { 30 * day };
+    Some((interval, timestamp.div_euclid(interval)))
+}
+
+pub fn retained_revision_ids(revisions: &[RevisionTime], now: i64) -> HashSet<String> {
+    let mut keep = HashSet::new();
+    let mut buckets: HashMap<(i64, i64), (String, i64)> = HashMap::new();
+    for revision in revisions {
+        let Some(key) = retention_bucket(revision, now) else {
+            keep.insert(revision.revision_id.to_string());
+            continue;
+        };
+        let timestamp = parse_timestamp_ms(revision.timestamp).unwrap_or_default();
+        let replace = match buckets.get(&key) {
+            None => true,
+            Some((_, newest)) => timestamp > *newest,
+        };
+        if replace {
+            buckets.insert(key, (revision.revision_id.to_string(), timestamp));
+        }
+    }
+    keep.extend(buckets.into_values().map(|(id, _)| id));
+    keep
+}
+
+pub fn file_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+pub struct Parsed {
+    pub payload: Value,
+    pub bytes: Vec<u8>,
+    pub validation: Validation,
+}
+
+pub fn parse_bytes(bytes: Vec<u8>, name: &str) -> Result<Parsed, String> {
+    let text = std::str::from_utf8(&bytes).map_err(|e| format!("Could not parse {name}: {e}"))?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let payload: Value = serde_json::from_str(text).map_err(|e| format!("Could not parse {name}: {e}"))?;
+    let validation = validate_payload(&payload);
+    if !validation.valid {
+        return Err(format!("Invalid tracker file {name}: {}", validation.errors.join(" ")));
+    }
+    Ok(Parsed { payload, bytes, validation })
+}
+
+pub fn parse_file(path: &Path) -> Result<Parsed, String> {
+    let bytes = fs::read(path).map_err(|e| format!("Could not read {}: {e}", file_name(path)))?;
+    parse_bytes(bytes, &file_name(path))
+}
+
+/// Creates the file (it must not exist), writes and fsyncs it.
+pub fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| format!("Could not create {}: {e}", file_name(path)))?;
+    file.write_all(bytes).map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn temp_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".tmp-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+    PathBuf::from(name)
+}
+
+pub fn pretty_bytes(value: &Value) -> Vec<u8> {
+    let mut text = jsjson::stringify_pretty(value);
+    text.push('\n');
+    text.into_bytes()
+}
+
+pub struct WriteResult {
+    pub saved_at: String,
+    pub checksum: String,
+    pub summary: Summary,
+    pub bytes: Vec<u8>,
+}
+
+pub fn now_iso() -> String {
+    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+/// Validates, writes to a temporary file, verifies the bytes on disk, renames
+/// over the target and verifies again.
+pub fn atomic_write_verified(path: &Path, payload: &Value) -> Result<WriteResult, String> {
+    let validation = validate_payload(payload);
+    if !validation.valid {
+        return Err(format!("Refusing to save invalid tracker data: {}", validation.errors.join(" ")));
+    }
+    let bytes = pretty_bytes(payload);
+    let reparsed: Value = serde_json::from_slice(&bytes).map_err(|e| format!("Serialized tracker data failed validation: {e}"))?;
+    let serialized_validation = validate_payload(&reparsed);
+    if !serialized_validation.valid {
+        return Err(format!("Serialized tracker data failed validation: {}", serialized_validation.errors.join(" ")));
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let temporary = temp_path(path);
+    write_durable(&temporary, &bytes)?;
+    let expected = jsjson::sha256_hex(&bytes);
+    let verify = || -> Result<(), String> {
+        if jsjson::sha256_hex(&fs::read(&temporary).map_err(|e| e.to_string())?) != expected {
+            return Err("Temporary tracker verification failed.".into());
+        }
+        fs::rename(&temporary, path).map_err(|e| e.to_string())?;
+        if jsjson::sha256_hex(&fs::read(path).map_err(|e| e.to_string())?) != expected {
+            return Err("Saved tracker did not match the verified temporary file.".into());
+        }
+        Ok(())
+    };
+    if let Err(error) = verify() {
+        if temporary.exists() {
+            let mut diagnostic = temporary.as_os_str().to_owned();
+            diagnostic.push(".failed");
+            let _ = fs::rename(&temporary, PathBuf::from(diagnostic));
+        }
+        return Err(error);
+    }
+    Ok(WriteResult { saved_at: now_iso(), checksum: expected, summary: serialized_validation.summary, bytes })
+}

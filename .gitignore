@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+target/
+target-*/
+gen/
+preview-profile/
+backups/
+*.asar
+.env
+.env.*
+*.log
+.DS_Store
+tests/results/

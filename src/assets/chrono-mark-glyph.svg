@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">Chrono</title>
+  <rect width="512" height="512" rx="97" fill="#0b0b0c"/>
+  <g fill="none" stroke-width="77" stroke-linecap="round">
+    <path d="M256 59A197 197 0 0 1 453 256" stroke="#f2f2f7"/>
+    <path d="M453 256A197 197 0 0 1 256 453" stroke="#8e8e93"/>
+    <path d="M256 453A197 197 0 0 1 59 256" stroke="#636366"/>
+    <path d="M59 256A197 197 0 0 1 256 59" stroke="#aeaeb2"/>
+  </g>
+  <path d="M256 143v113l56 33" fill="none" stroke="#ffffff" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

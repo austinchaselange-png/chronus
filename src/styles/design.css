@@ -1,0 +1,303 @@
+/* ==========================================================================
+   Chrono 1.2 — design layer.
+   Surfaces, depth and typography on top of chrono.css and shell.css. Only
+   presentation changes here; the timeline's paint model (one background stack
+   per cell, no pseudo-elements on cells) is kept so scrolling stays fast.
+   ========================================================================== */
+
+:root,
+:root[data-theme="dark"] {
+  --window: #1b1b1d;
+  --grid-bg: #1b1b1d;
+  --surface: #28282a;
+  --surface-raised: #2e2e31;
+  --sidebar: #222224;
+  --empty-cell: rgba(255, 255, 255, .036);
+  --empty-cell-alt: rgba(255, 255, 255, .047);
+  --empty-cell-hover: rgba(255, 255, 255, .14);
+  --night-cell: rgba(124, 132, 255, .055);
+  --night-cell-alt: rgba(124, 132, 255, .07);
+  --today-band: color-mix(in srgb, var(--accent) 24%, var(--grid-bg));
+  --now: #ff453a;
+  --card-edge: 0 0 0 .5px rgba(255, 255, 255, .075), 0 1px 0 rgba(255, 255, 255, .03) inset, 0 6px 18px rgba(0, 0, 0, .18);
+  --card-sheen: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, 0) 70%);
+  --gloss: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .02) 55%, rgba(0, 0, 0, .06));
+  --keycap: rgba(255, 255, 255, .07);
+  --keycap-edge: inset 0 -1px 0 rgba(0, 0, 0, .35), inset 0 0 0 .5px rgba(255, 255, 255, .08);
+}
+:root[data-theme="light"] {
+  --window: #ffffff;
+  --grid-bg: #ffffff;
+  --surface: #ffffff;
+  --empty-cell: rgba(0, 0, 0, .034);
+  --empty-cell-alt: rgba(0, 0, 0, .046);
+  --empty-cell-hover: rgba(0, 0, 0, .1);
+  --night-cell: rgba(70, 80, 200, .055);
+  --night-cell-alt: rgba(70, 80, 200, .07);
+  --today-band: color-mix(in srgb, var(--accent) 14%, #fff);
+  --now: #ff3b30;
+  --card-edge: 0 0 0 .5px rgba(0, 0, 0, .07), 0 1px 2px rgba(0, 0, 0, .04), 0 8px 24px rgba(0, 0, 0, .045);
+  --card-sheen: none;
+  --gloss: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, .05));
+  --keycap: #ffffff;
+  --keycap-edge: inset 0 -1px 0 rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .14);
+}
+
+/* ---------- Timeline ---------- */
+.tracker-toolbar { gap: 12px; padding-left: 20px; }
+.toolbar-title h1 { font: 700 calc(17px * var(--text-scale)) / 1 var(--font-display); letter-spacing: -.02em; }
+.toolbar-meta { color: var(--label-3); font-size: var(--t12); }
+
+.grid-head { height: 30px; color: var(--label-3); }
+.grid-head .time-head.quarter span { color: var(--label-2); font-weight: 600; }
+
+/* Night (midnight–6 AM and after 10 PM) sits on a faint indigo band, so the
+   shape of each day reads before any cell is filled. Columns: day, date, then
+   slots 3–50; slot children 3–14 are 12–6 AM, 47–50 are 10 PM–midnight. */
+.time-grid .grid-row > .slot:not(.filled):nth-child(-n+14),
+.time-grid .grid-row > .slot:not(.filled):nth-child(n+47) { --block: var(--night-cell); }
+.time-grid .grid-row.alt > .slot:not(.filled):nth-child(-n+14),
+.time-grid .grid-row.alt > .slot:not(.filled):nth-child(n+47) { --block: var(--night-cell-alt); }
+.time-grid .grid-row > .slot:not(.filled):hover { --block: var(--empty-cell-hover); }
+
+/* Activity blocks get a soft top light, like a lit pill, when nothing else is
+   layered on them (selection, notes, plans and splits keep their own stack). */
+.time-grid .slot.filled:not(.selected):not(.has-note):not(.preplanned):not(.split) {
+  background: var(--gloss) content-box, var(--block) content-box;
+}
+.time-grid .slot.filled { text-shadow: 0 .5px 1px rgba(0, 0, 0, .28); }
+
+/* Today: a tinted band across the row, and a live "now" marker. */
+.grid-row.today { background: var(--today-band); border-radius: 6px; }
+.grid-row.today > .day, .grid-row.today > .date { background: var(--today-band); }
+.grid-row.today > .day { color: var(--accent); filter: brightness(1.35) saturate(1.2); }
+.grid-row.today > .date span { box-shadow: 0 1px 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+.now-line {
+  position: absolute; z-index: 3; top: 1px; bottom: 1px; width: 2px; margin-left: -1px;
+  border-radius: 2px; background: var(--now);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--grid-bg) 70%, transparent), 0 0 8px color-mix(in srgb, var(--now) 55%, transparent);
+  pointer-events: none;
+}
+.now-pill {
+  position: absolute; z-index: 4; top: 50%; transform: translate(-50%, -50%);
+  padding: 2px 6px; border-radius: 99px;
+  background: var(--now); color: #fff;
+  font: 650 10px/1.2 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+  pointer-events: none;
+}
+
+.month-divider { height: 46px; padding-bottom: 8px; }
+.month-divider span { font: 700 calc(15px * var(--text-scale)) / 1 var(--font-display); letter-spacing: -.015em; }
+
+/* ---------- Activity rail ---------- */
+.rail-title { font: 700 var(--t15) / 1 var(--font-display); letter-spacing: -.015em; }
+.rail-head { gap: 8px; padding-bottom: 10px; }
+.rail-head .search-field input { height: 30px; border-radius: 8px; }
+.activity-list { padding: 0 8px 12px; }
+.activity-group { padding: 14px 10px 5px; color: var(--label-3); font-size: var(--t11); font-weight: 650; letter-spacing: .015em; }
+.activity-item {
+  grid-template-columns: 12px minmax(0, 1fr) auto; gap: 10px;
+  height: 31px; padding: 0 6px 0 10px; border-radius: 7px;
+}
+.activity-item .swatch, .activity-item .dual-swatch {
+  width: 12px; height: 12px; border-radius: 4px;
+  box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .25), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+.activity-item:hover { background: var(--side-hover, var(--fill-hover)); }
+.activity-item:active { background: var(--side-sel, var(--fill-press)); }
+.activity-code {
+  min-width: 24px; padding: 3px 6px; border-radius: 5px;
+  background: var(--keycap); box-shadow: var(--keycap-edge);
+  color: var(--label-2); font: 600 var(--t11) / 1 var(--font-mono); text-align: center;
+}
+.activity-item:focus-visible .activity-code { background: rgba(255, 255, 255, .2); box-shadow: none; }
+.rail-foot { padding: 11px 18px 14px; }
+
+/* ---------- Pages ---------- */
+.page { padding: 8px 40px 64px; }
+.page-head { margin-bottom: 22px; }
+.page-head h1, .settings-head h1 { font-size: calc(30px * var(--text-scale)); font-weight: 750; letter-spacing: -.028em; }
+.page-sub { margin-top: 5px; font-size: var(--t13); }
+
+.overview-dek { margin: -6px 0 24px; font-size: calc(16px * var(--text-scale)); line-height: 1.55; letter-spacing: -.005em; }
+
+.panel, .metric-featured, .overview-stats {
+  border-radius: 14px;
+  background: var(--card-sheen), var(--surface);
+  box-shadow: var(--card-edge);
+}
+.panel { padding: 18px 20px 20px; }
+.panel-head { margin-bottom: 16px; }
+.panel-head h2, .panel > h2 { font-size: var(--t15); font-weight: 700; letter-spacing: -.012em; }
+.grid, .overview-kpis, .overview-hero { gap: 16px; }
+.grid { margin-top: 16px; }
+
+.metric-featured { padding: 18px 20px 20px; min-height: 132px; }
+.metric-featured .kpi-label { font-size: var(--t13); font-weight: 600; color: var(--label-2); }
+.metric-featured .kpi-value { margin-top: 10px; font-size: calc(40px * var(--text-scale)); font-weight: 700; letter-spacing: -.04em; }
+.metric-featured .kpi-delta { margin-top: 6px; color: var(--label-2); font-size: var(--t12); }
+.metric-ring { top: 16px; right: 18px; width: 58px; height: 58px; }
+.ring-track { stroke: var(--fill); stroke-width: 7; }
+.ring-fill { stroke-width: 7; filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 40%, transparent)); }
+.metric-ring:not(.accent) { color: var(--label); opacity: .85; }
+
+.overview-stats .metric { padding: 15px 18px 16px; }
+.overview-stats .kpi-value { font-size: calc(22px * var(--text-scale)); font-weight: 650; }
+
+.chart-axis { fill: var(--label-3); font-size: 10.5px; }
+.bar { fill: color-mix(in srgb, var(--accent) 34%, transparent); }
+.bar-group.is-latest .bar, .bar-group:hover .bar { fill: color-mix(in srgb, var(--accent) 88%, #fff); }
+.bar-value { font-size: 10.5px; }
+
+.rank-list { gap: 13px; }
+.rank-row { grid-template-columns: 12px minmax(0, 1fr) auto; grid-template-rows: auto 6px; row-gap: 6px; }
+.rank-row .swatch { width: 10px; height: 10px; border-radius: 3.5px; }
+.rank-bar, .goal-track { height: 6px; background: var(--fill); }
+.rank-row strong { font-size: var(--t13); }
+
+.insights-summary { gap: 36px; margin: 2px 0 20px; }
+.summary-item strong { font-size: calc(26px * var(--text-scale)); font-weight: 700; letter-spacing: -.03em; }
+.heat-value::before { inset: 7px 1.25px; border-radius: 5px; }
+
+/* ---------- Settings ---------- */
+.settings-page { padding: 8px 32px 120px; }
+.setting-section h2 { font-size: var(--t13); font-weight: 650; color: var(--label-2); }
+.form-group { border-radius: 12px; box-shadow: var(--card-edge); }
+
+/* ---------- Sidebar ---------- */
+.sidebar { box-shadow: inset -1px 0 0 rgba(0, 0, 0, .12); border-right-color: var(--sep); }
+.brand-title { color: var(--label); font-weight: 650; }
+.sg-big { font-size: calc(24px * var(--text-scale)); }
+.sg-stack { height: 6px; border-radius: 3px; }
+
+/* ==========================================================================
+   One-screen dashboards. Overview and Insights fill the window like a
+   dashboard instead of a scrolling document; panels scroll inside themselves
+   only when their own content is longer than their slot. Narrow or short
+   windows fall back to the scrolling layout.
+   ========================================================================== */
+@media (min-width: 1180px) and (min-height: 640px) {
+  body:is([data-page="dashboard"], [data-page="analysis"]) .app-shell { overflow: hidden; }
+  body:is([data-page="dashboard"], [data-page="analysis"]) .page {
+    height: 100%; max-width: 1560px;
+    padding: 4px 32px 24px;
+    display: grid; gap: 14px; align-content: stretch;
+  }
+  body:is([data-page="dashboard"], [data-page="analysis"]) .page-head { margin: 0; }
+  body:is([data-page="dashboard"], [data-page="analysis"]) .panel { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  body:is([data-page="dashboard"], [data-page="analysis"]) .panel-head { flex: none; margin-bottom: 12px; }
+  body:is([data-page="dashboard"], [data-page="analysis"]) .panel > :not(.panel-head) { min-height: 0; }
+
+  /* ---- Overview ---- */
+  body[data-page="dashboard"] .page {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      "head head head"
+      "dek dek dek"
+      "kpis kpis kpis"
+      "daily alloc top"
+      "mood goals top";
+  }
+  body[data-page="dashboard"] .page-head { grid-area: head; }
+  body[data-page="dashboard"] .overview-dek { grid-area: dek; max-width: none; margin: -6px 0 0; font-size: var(--t15); line-height: 1.45; }
+  body[data-page="dashboard"] .overview-dek .dek-note { display: inline; margin: 0 0 0 6px; }
+  body[data-page="dashboard"] .overview-kpis {
+    grid-area: kpis;
+    display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2.1fr); gap: 14px;
+  }
+  body[data-page="dashboard"] .overview-hero { gap: 14px; }
+  body[data-page="dashboard"] .metric-featured { min-height: 0; padding: 16px 18px; }
+  body[data-page="dashboard"] .metric-featured .kpi-value { margin-top: 8px; font-size: calc(34px * var(--text-scale)); }
+  body[data-page="dashboard"] .metric-ring { top: 14px; right: 16px; width: 48px; height: 48px; }
+  body[data-page="dashboard"] .overview-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; }
+  body[data-page="dashboard"] .overview-stats .metric { padding: 11px 16px; box-shadow: none; }
+  body[data-page="dashboard"] .overview-stats .metric:nth-child(n+4) { box-shadow: inset 0 1px 0 var(--sep); }
+  body[data-page="dashboard"] .overview-stats .metric:not(:nth-child(3n+1)) { box-shadow: inset 1px 0 0 var(--sep); }
+  body[data-page="dashboard"] .overview-stats .metric:nth-child(n+5):not(:nth-child(3n+1)) { box-shadow: inset 1px 0 0 var(--sep), inset 0 1px 0 var(--sep); }
+  body[data-page="dashboard"] .overview-stats .kpi-value { margin-top: 2px; font-size: calc(19px * var(--text-scale)); }
+  body[data-page="dashboard"] .overview-stats .kpi-label, body[data-page="dashboard"] .overview-stats .kpi-delta { font-size: var(--t11); }
+  body[data-page="dashboard"] .overview-stats .kpi-delta { margin-top: 1px; }
+
+  body[data-page="dashboard"] :is(.overview-main, .overview-lower) { display: contents; }
+  body[data-page="dashboard"] .overview-main > .panel:nth-child(1) { grid-area: daily; }
+  body[data-page="dashboard"] .overview-main > .panel:nth-child(2) { grid-area: alloc; }
+  body[data-page="dashboard"] .overview-lower > .panel:nth-child(1) { grid-area: top; }
+  body[data-page="dashboard"] .overview-lower > .panel:nth-child(2) { grid-area: goals; }
+  body[data-page="dashboard"] .overview-lower > .panel:nth-child(3) { grid-area: mood; }
+  body[data-page="dashboard"] .overview-lower > .panel:nth-child(n+4) { display: none; }
+  body[data-page="dashboard"] .panel > :not(.panel-head) { overflow: auto; scrollbar-width: thin; }
+  /* Charts shrink to the slot they are given instead of setting the page height. */
+  body[data-page="dashboard"] .chart-wrap { flex: 1; display: flex; overflow: hidden; }
+  body[data-page="dashboard"] .chart-wrap .chart, body[data-page="dashboard"] .panel > svg.chart { flex: 1; width: 100%; height: 100%; min-height: 0; }
+  body[data-page="dashboard"] .rank-list, body[data-page="dashboard"] .goal-list { gap: 11px; padding-right: 2px; }
+
+  /* ---- Insights ---- */
+  body[data-page="analysis"] .page {
+    grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-areas:
+      "head head"
+      "heat summary"
+      "heat combos"
+      "heat .";
+    align-items: start;
+  }
+  body[data-page="analysis"] .page-head { grid-area: head; }
+  body[data-page="analysis"] .insights-surface { grid-area: heat; align-self: stretch; padding-bottom: 14px; }
+  body[data-page="analysis"] .insights-surface .panel-head { flex-wrap: wrap; row-gap: 4px; }
+  body[data-page="analysis"] .heat-scroll { flex: 1; overflow: auto; margin: 0 -20px; padding: 0 20px 4px; }
+  /* Rows share the height that is available (set from the row count in shell.js). */
+  body[data-page="analysis"] .heat-label, body[data-page="analysis"] .heat-value { height: var(--heat-row, 40px); }
+  body[data-page="analysis"] .heat-value::before { inset: max(3px, calc(var(--heat-row, 40px) * .17)) 1.25px; }
+  body[data-page="analysis"] .insights-summary {
+    grid-area: summary;
+    display: grid; grid-template-columns: 1fr; gap: 0; margin: 0;
+    border-radius: 14px; background: var(--card-sheen), var(--surface); box-shadow: var(--card-edge);
+  }
+  body[data-page="analysis"] .summary-item { padding: 14px 18px; }
+  body[data-page="analysis"] .summary-item + .summary-item { box-shadow: inset 0 1px 0 var(--sep); }
+  body[data-page="analysis"] .summary-item strong { font-size: calc(28px * var(--text-scale)); }
+  body[data-page="analysis"] .combinations-panel { grid-area: combos; margin: 0; max-height: 100%; }
+  body[data-page="analysis"] .combinations-panel > :not(.panel-head) { overflow: auto; }
+  body[data-page="analysis"] .combination-row { grid-template-columns: 10px 1fr; row-gap: 2px; }
+  body[data-page="analysis"] .combination-row strong { grid-column: 2; }
+}
+
+@media (min-width: 1180px) and (min-height: 640px) {
+  /* Lists that overflow their slot scroll without a visible scroll bar. */
+  body[data-page="dashboard"] .panel > :not(.panel-head)::-webkit-scrollbar { width: 0; height: 0; }
+
+  /* Tight rows: one-line labels with the hours beside the name. */
+  body[data-page="analysis"] .page.heat-compact .heat-activity { flex-direction: row; align-items: baseline; gap: 6px; }
+  body[data-page="analysis"] .page.heat-compact .heat-activity > span { font-size: var(--t12); }
+  body[data-page="analysis"] .page.heat-compact .heat-activity small { flex: none; }
+}
+/* Narrower windows: the heatmap takes the full width; the totals sit in a strip
+   above it and the combinations in a short strip below it. */
+@media (min-width: 1180px) and (max-width: 1720px) and (min-height: 640px) {
+  body[data-page="analysis"] .page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "head" "summary" "heat" "combos";
+  }
+  body[data-page="analysis"] .insights-summary { display: flex; gap: 32px; background: none; box-shadow: none; border-radius: 0; margin-top: -6px; }
+  body[data-page="analysis"] .summary-item { padding: 0; box-shadow: none !important; }
+  body[data-page="analysis"] .summary-item strong { font-size: calc(22px * var(--text-scale)); }
+  body[data-page="analysis"] .combinations-panel { max-height: 132px; padding-top: 12px; padding-bottom: 12px; }
+  body[data-page="analysis"] .combinations-panel .panel-head { margin-bottom: 6px; }
+  body[data-page="analysis"] .combinations-panel > :not(.panel-head) { display: inline-grid; }
+}
+
+@media (min-width: 1180px) and (min-height: 640px) {
+  body[data-page="analysis"] .page.heat-compact .heat-activity { min-width: 0; }
+  body[data-page="analysis"] .page.heat-compact .heat-activity > span { flex: 0 1 auto; min-width: 0; }
+  body[data-page="analysis"] .page.heat-compact .heat-activity small { flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  body[data-page="analysis"] .heat-scroll::-webkit-scrollbar, body[data-page="analysis"] .combinations-panel > :not(.panel-head)::-webkit-scrollbar { width: 0; }
+}
+@media (min-width: 1180px) and (max-width: 1720px) and (min-height: 640px) {
+  body[data-page="analysis"] .combinations-panel { max-height: none; }
+  body[data-page="analysis"] .combinations-panel .combination-row { grid-template-columns: 10px minmax(0, 1fr) auto; padding: 6px 0; }
+  body[data-page="analysis"] .combinations-panel .combination-row strong { grid-column: auto; }
+}

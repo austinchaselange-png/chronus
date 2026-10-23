@@ -1,0 +1,240 @@
+/* ==========================================================================
+   Chrono 1.1 — window shell.
+   A Mac-style source-list sidebar, a unified title bar with page-drawn window
+   controls, and Inter as the interface face. Loaded after chrono.css; it only
+   restyles the shell and leaves timeline, page and dialog rules untouched.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/Inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --font: "SF Pro Text", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "SF Pro Display", "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --titlebar-h: 46px;
+  --sidebar-w: 216px;
+  --sidebar-compact-w: 60px;
+  --nav-tint: color-mix(in srgb, var(--accent) 62%, var(--label));
+}
+:root,
+:root[data-theme="dark"] {
+  --sidebar: #232325;
+  --side-sel: rgba(255, 255, 255, .095);
+  --side-hover: rgba(255, 255, 255, .05);
+  --track: rgba(255, 255, 255, .08);
+}
+:root[data-theme="light"] {
+  --sidebar: #f2f2f4;
+  --side-sel: rgba(0, 0, 0, .075);
+  --side-hover: rgba(0, 0, 0, .04);
+  --track: rgba(0, 0, 0, .07);
+}
+
+body { flex-direction: row; font-feature-settings: "cv11" 1, "ss01" 1; }
+
+/* ---------- Sidebar ---------- */
+.sidebar {
+  flex: none; width: var(--sidebar-w);
+  display: flex; flex-direction: column; min-height: 0;
+  background: var(--sidebar);
+  border-right: 1px solid var(--sep);
+  transition: width .24s var(--ease);
+  overflow: hidden;
+  position: relative; z-index: 30;
+}
+.side-top {
+  flex: none; height: var(--titlebar-h);
+  display: flex; align-items: center; gap: 8px;
+  padding: 0 8px 0 16px;
+  -webkit-app-region: drag;
+}
+:root[data-frame="darwin"] .side-top { padding-left: 82px; }
+:root[data-frame="darwin"] .side-top .brand { display: none; }
+.side-top .brand { flex: 1; min-width: 0; }
+.brand-mark { width: 22px; height: 22px; border-radius: 6px; }
+.brand-mark img { width: 16px; height: 16px; }
+.brand-title { color: var(--label-2); font-size: var(--t13); font-weight: 600; white-space: nowrap; }
+.side-toggle {
+  flex: none; display: grid; place-items: center;
+  width: 28px; height: 26px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--label-3);
+  -webkit-app-region: no-drag;
+  transition: background-color .12s, color .12s;
+}
+.side-toggle:hover { background: var(--side-hover); color: var(--label); }
+.side-toggle svg { width: 17px; height: 17px; }
+
+/* The view list: a source list, not a segmented control. */
+.side-nav {
+  position: relative; flex: none;
+  display: flex; flex-direction: column; align-items: stretch; gap: 1px;
+  padding: 2px 10px 6px;
+}
+.side-label { padding: 14px 10px 5px; color: var(--label-3); font-size: var(--t11); font-weight: 600; white-space: nowrap; }
+.side-sel + .side-label { padding-top: 4px; }
+.side-sel {
+  position: absolute; left: 10px; right: 10px; top: 0; height: 30px;
+  border-radius: 7px; background: var(--side-sel);
+  opacity: 0; pointer-events: none;
+}
+.side-sel.ready { transition: transform .26s cubic-bezier(.3, .7, .2, 1), height .2s; }
+.sidebar .nav-button,
+.sidebar .nav-button.active,
+.sidebar .settings-button,
+.sidebar .settings-button.active {
+  position: relative; z-index: 1;
+  display: flex; align-items: center; justify-content: flex-start; gap: 10px;
+  width: 100%; height: 30px; padding: 0 10px;
+  border-radius: 7px; background: transparent; box-shadow: none;
+  color: var(--label); font-size: var(--t13); font-weight: 500;
+  white-space: nowrap;
+}
+.sidebar .nav-button:hover:not(.active) { background: var(--side-hover); }
+.sidebar .nav-button:active { background: var(--side-sel); }
+.sidebar .nav-icon,
+body[data-compact-nav="true"] .sidebar .nav-icon { display: block; flex: none; width: 17px; height: 17px; color: var(--nav-tint); }
+.sidebar .nav-button.active .nav-icon { color: var(--accent); filter: saturate(1.15) brightness(1.15); }
+.sidebar .nav-label,
+body[data-compact-nav="true"] .sidebar .nav-label { display: inline; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Sidebar glance ---------- */
+.side-glance {
+  flex: 1; min-height: 0; overflow: hidden;
+  display: flex; flex-direction: column; justify-content: flex-end; gap: 2px;
+  padding: 12px 10px 6px;
+}
+.sg-block {
+  display: block; width: 100%; padding: 9px 10px 10px;
+  border: 0; border-radius: 8px; background: transparent;
+  color: var(--label); text-align: left; font: inherit;
+}
+.sg-block:hover { background: var(--side-hover); }
+.sg-block + .sg-block { border-top: 1px solid var(--sep); border-radius: 0 0 8px 8px; }
+.sg-block + .sg-block:hover { border-top-color: transparent; border-radius: 8px; }
+.sg-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 3px; color: var(--label-3); font-size: var(--t11); font-weight: 600; font-variant-numeric: tabular-nums; }
+.sg-head span + span { font-weight: 500; }
+.sg-big { font: 700 calc(22px * var(--text-scale)) / 1.15 var(--font-display); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.sg-big small { margin-left: 3px; color: var(--label-3); font: 500 var(--t11) var(--font); letter-spacing: 0; }
+.sg-sub { margin-top: 6px; color: var(--label-2); font-size: var(--t11); font-variant-numeric: tabular-nums; }
+.sg-bar, .sg-stack { display: flex; gap: 1px; height: 5px; margin-top: 8px; border-radius: 3px; background: var(--track); overflow: hidden; }
+.sg-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); filter: brightness(1.2); transition: width .5s var(--ease); }
+.sg-stack i { display: block; height: 100%; min-width: 2px; box-shadow: inset 0 0 0 .5px var(--swatch-ring); }
+.sg-rows { display: flex; flex-direction: column; gap: 5px; margin-top: 9px; }
+.sg-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 7px; font-size: var(--t11); }
+.sg-row .swatch { width: 8px; height: 8px; }
+.sg-row span { overflow: hidden; color: var(--label-2); white-space: nowrap; text-overflow: ellipsis; }
+.sg-row b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sg-empty { color: var(--label-3); font-size: var(--t11); margin-top: 6px; }
+
+/* ---------- Sidebar footer ---------- */
+.side-foot { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 10px; border-top: 1px solid var(--sep); }
+.sidebar .save-state { max-width: none; padding: 2px 10px 0 12px; height: 18px; font-size: var(--t11); }
+
+/* ---------- Compact sidebar (Settings → Compact sidebar, Ctrl+\) ---------- */
+body[data-compact-nav="true"] .sidebar { width: var(--sidebar-compact-w); }
+body[data-compact-nav="true"] .side-top { justify-content: center; padding: 0; }
+body[data-compact-nav="true"] .side-top .brand,
+body[data-compact-nav="true"] .side-glance > *,
+body[data-compact-nav="true"] .sidebar .nav-label { display: none; }
+body[data-compact-nav="true"] .side-label { height: 13px; padding: 0; font-size: 0; }
+body[data-compact-nav="true"] .side-label::after { content: ""; display: block; margin: 6px 10px 0; border-top: 1px solid var(--sep); }
+body[data-compact-nav="true"] .side-sel + .side-label { height: 0; }
+body[data-compact-nav="true"] .side-sel + .side-label::after { display: none; }
+body[data-compact-nav="true"] .side-nav, body[data-compact-nav="true"] .side-foot { padding-left: 10px; padding-right: 10px; }
+body[data-compact-nav="true"] .side-sel { left: 10px; right: 10px; }
+body[data-compact-nav="true"] .sidebar .nav-button { justify-content: center; padding: 0; }
+body[data-compact-nav="true"] .sidebar .save-state { justify-content: center; padding: 0; font-size: 0; gap: 0; }
+:root[data-frame="darwin"] body[data-compact-nav="true"] .side-top { padding-left: 0; padding-top: 28px; height: calc(var(--titlebar-h) + 22px); }
+
+/* ---------- Main column, title bar and window controls ---------- */
+.main-col { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.titlebar {
+  flex: none; display: flex; align-items: center;
+  height: var(--titlebar-h); padding: 0 120px 0 22px;
+  border-bottom: 1px solid transparent;
+  -webkit-app-region: drag;
+  transition: border-color .2s;
+}
+.titlebar.scrolled { border-bottom-color: var(--sep); }
+.titlebar-title { font: 600 var(--t15) var(--font-display); letter-spacing: -.01em; opacity: 0; transform: translateY(3px); transition: opacity .18s, transform .18s; white-space: nowrap; }
+.titlebar.scrolled .titlebar-title { opacity: 1; transform: none; }
+
+/* Grid views draw their own toolbar, which doubles as the title bar. */
+body[data-page="tracker"] .titlebar,
+body[data-page="monthly"] .titlebar,
+body[data-page="range"] .titlebar { display: none; }
+.tracker-toolbar { min-height: var(--titlebar-h); -webkit-app-region: drag; }
+.tracker-toolbar button, .tracker-toolbar input, .tracker-toolbar select, .tracker-toolbar label, .tracker-toolbar .selection-summary { -webkit-app-region: no-drag; }
+.rail-head { padding-top: 0; }
+.rail-title { display: flex; align-items: center; height: var(--titlebar-h); -webkit-app-region: drag; }
+
+/* Draggable areas stop short of the window controls (margin, not padding), so
+   Windows never mistakes a click on a control for the start of a window drag. */
+:root:not([data-platform="darwin"]):not([data-frame="native"]) .titlebar { margin-right: var(--wc-width); padding-right: 0; }
+:root:not([data-platform="darwin"]):not([data-frame="native"]) .rail-title { margin-right: calc(var(--wc-width) - 12px); }
+:root:not([data-platform="darwin"]):not([data-frame="native"]) body[data-rail="off"] .tracker-toolbar { margin-right: var(--wc-width); }
+
+/* Card pages start under the title bar instead of under the old top bar. */
+.page, .settings-page { padding-top: 4px; }
+
+:root { --wc-width: 92px; }
+.window-controls {
+  position: absolute; top: 0; right: 0; z-index: 60;
+  display: none; align-items: center; justify-content: flex-end; gap: 0;
+  width: var(--wc-width); height: var(--titlebar-h); padding: 0 12px 0 8px;
+  -webkit-app-region: no-drag;
+}
+/* Shown unless macOS draws its own traffic lights or the native-frame fallback is in use. */
+:root:not([data-frame="darwin"]):not([data-frame="native"]):not([data-platform="darwin"]) .window-controls { display: flex; }
+/* Each control has a 24px hit target around its 13px light. */
+.wc {
+  position: relative; display: grid; place-items: center; flex: none;
+  width: 24px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent;
+  -webkit-app-region: no-drag;
+}
+.wc::before {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px;
+  border-radius: 50%; background: var(--light);
+  box-shadow: inset 0 0 0 .5px rgba(0, 0, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .22);
+  transition: filter .12s, transform .12s var(--ease);
+}
+.wc svg { position: relative; width: 9px; height: 9px; opacity: 0; fill: none; stroke: rgba(0, 0, 0, .58); stroke-width: 1.5; stroke-linecap: round; transition: opacity .1s; }
+.wc svg .fill { fill: rgba(0, 0, 0, .58); stroke: none; }
+.wc-close { --light: #ff5f57; }
+.wc-min { --light: #febc2e; }
+.wc-zoom { --light: #28c840; }
+.window-controls:hover .wc svg, .wc:focus-visible svg { opacity: 1; }
+.wc:hover::before { filter: brightness(1.06); }
+.wc:active::before { filter: brightness(.8); transform: scale(.94); }
+.wc:focus-visible { outline: none; }
+.wc:focus-visible::before { box-shadow: 0 0 0 2.5px var(--focus-ring); }
+body.window-inactive .wc::before { background: var(--fill-press); box-shadow: inset 0 0 0 .5px var(--sep-strong); }
+body.window-inactive .window-controls:hover .wc::before { background: var(--light); }
+body.window-inactive .sidebar .nav-icon { color: var(--label-3); }
+@media (max-width: 1100px) {
+  :root { --sidebar-w: 196px; }
+}
+
+/* Narrow timeline panes: keep the toolbar to one row by dropping the idle hint
+   and letting the selection pill size itself. */
+.tracker-panel { container-type: inline-size; container-name: tracker; }
+@container tracker (max-width: 1060px) {
+  .selection-summary { width: auto; contain: none; }
+  .selection-hint { display: none; }
+}
+@container tracker (max-width: 820px) {
+  .zoom-control input { width: 64px; }
+  .toolbar-meta { display: none; }
+}
+
+/* The title bar continues whatever surface the page below uses. */
+.main-col { background: var(--window); }
+:root[data-theme="light"] body:is([data-page="dashboard"], [data-page="analysis"], [data-page="settings"]) .main-col { background: #f5f5f7; }
+
+.sidebar .side-foot .settings-button.active { background: var(--side-sel); }
+.sidebar .side-foot .settings-button.active .nav-icon { color: var(--accent); filter: saturate(1.15) brightness(1.15); }

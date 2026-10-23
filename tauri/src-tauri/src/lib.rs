@@ -1,0 +1,834 @@
+//! Chrono 2: the Electron main process (main.js) rebuilt on Tauri.
+//!
+//! Every command runs off the UI thread. In 1.x the main process did all
+//! tracker I/O synchronously; on Windows that held up keyboard input to the
+//! window, so typing in a cell could freeze for up to a second while a save or
+//! a recovery-folder scan ran.
+
+pub mod drive;
+pub mod gcal;
+pub mod integrity;
+pub mod jsjson;
+pub mod platform;
+pub mod repository;
+
+use integrity::{compare_payloads, validate_payload, CURRENT_SCHEMA};
+use platform::Kind;
+use repository::{Repository, SaveOptions};
+use serde_json::{json, Value};
+use std::fs;
+use std::io::Write as _;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+
+const INITIAL_DATA: &str = include_str!("../../ui/data/initial-data.json");
+
+pub struct App {
+    data_dir: PathBuf,
+    isolated: bool,
+    repo: Arc<Mutex<Repository>>,
+    // Bumped whenever the stored tracker is replaced from outside the page (a
+    // Drive pull). A save based on an older generation is refused.
+    generation: AtomicU64,
+    drive: OnceLock<Arc<drive::DriveSync>>,
+    close_approved: AtomicBool,
+    close_pending: AtomicBool,
+    page_ready: AtomicBool,
+    log_path: PathBuf,
+}
+
+impl App {
+    fn log(&self, message: &str) {
+        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&self.log_path) {
+            let _ = writeln!(file, "{} {message}", integrity::now_iso());
+        }
+    }
+    fn store_path(&self) -> PathBuf {
+        self.data_dir.join("time-tracker.json")
+    }
+    fn backups_path(&self) -> PathBuf {
+        self.data_dir.join("backups")
+    }
+    fn drive(&self) -> Arc<drive::DriveSync> {
+        self.drive.get().expect("drive sync is created at startup").clone()
+    }
+}
+
+type Shared<'a> = tauri::State<'a, Arc<App>>;
+type Res<T> = Result<T, String>;
+
+fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("main")
+}
+
+fn hwnd(window: Option<&WebviewWindow>) -> isize {
+    #[cfg(windows)]
+    {
+        window.and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize).unwrap_or(0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        0
+    }
+}
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+fn today_utc() -> String {
+    chrono::Utc::now().format("%Y-%m-%d").to_string()
+}
+
+fn initial_payload() -> Res<Value> {
+    let payload: Value = serde_json::from_str(INITIAL_DATA).map_err(|e| e.to_string())?;
+    let validation = validate_payload(&payload);
+    if !validation.valid {
+        return Err(format!("The bundled starter tracker is invalid: {}", validation.errors.join(" ")));
+    }
+    Ok(payload)
+}
+
+// ---------- store ----------
+
+#[tauri::command]
+async fn store_load(app: Shared<'_>) -> Res<Option<Value>> {
+    let repo = app.repo.clone();
+    blocking(move || repo.lock().unwrap().load()).await
+}
+
+#[tauri::command]
+async fn store_load_state(app: Shared<'_>) -> Res<Value> {
+    let app = app.inner().clone();
+    // Read under the repository lock, so the payload and its generation always belong together.
+    blocking(move || {
+        let mut repo = app.repo.lock().unwrap();
+        let generation = app.generation.load(Ordering::SeqCst);
+        let payload = repo.load()?;
+        Ok(json!({ "payload": payload, "generation": generation }))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn store_load_initial() -> Res<Value> {
+    initial_payload()
+}
+
+#[tauri::command]
+async fn store_save(handle: AppHandle, app: Shared<'_>, payload: Value, metadata: Option<Value>) -> Res<Value> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let metadata = metadata.unwrap_or(Value::Null);
+        let validation = validate_payload(&payload);
+        if !validation.valid {
+            return Err(format!("Refusing to save invalid tracker data: {}", validation.errors.join(" ")));
+        }
+        let changes = {
+            let mut repo = app.repo.lock().unwrap();
+            repo.load()?.map(|current| {
+                let schema_of = |p: &Value| match p.get("schemaVersion") {
+                    Some(v) if jsjson::truthy(Some(v)) => jsjson::to_number(Some(v)),
+                    _ => 1.0,
+                };
+                let upgrade = schema_of(&current) < CURRENT_SCHEMA as f64 && schema_of(&payload) >= CURRENT_SCHEMA as f64;
+                (compare_payloads(&current, &payload), upgrade)
+            })
+        };
+        if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
+            if generation != app.generation.load(Ordering::SeqCst) {
+                return Ok(json!({ "cancelled": true, "stale": true, "message": "Chrono loaded newer data from Google Drive, so that edit was not applied." }));
+            }
+        }
+        let source = match metadata.get("source").and_then(Value::as_str) {
+            Some("import") => "import",
+            _ => "save",
+        };
+        let (comparison, schema_upgrade) = match &changes {
+            Some((c, upgrade)) => (Some(c), *upgrade),
+            None => (None, false),
+        };
+        if source == "save" && comparison.is_some_and(|c| c.requires_confirmation) {
+            let window = main_window(&handle);
+            let detail = format!("{}\n\nChrono will create a protected recovery point before saving. Continue?", comparison.unwrap().warnings.join("\n"));
+            let response = platform::message_box(hwnd(window.as_ref()), Kind::Warning, "Confirm large tracker change", "This edit affects an unusually large amount of tracker data.", &detail, &["Save this edit", "Cancel edit"], 1, 1);
+            if response != 0 {
+                return Ok(json!({ "cancelled": true, "message": "Large edit canceled. Your saved tracker was reloaded." }));
+            }
+        }
+        let protect = source == "import" || schema_upgrade || comparison.is_some_and(|c| c.requires_confirmation || c.category_changes || c.changed_values > 1 || c.affected_dates > 1);
+        let reason = if source == "import" {
+            "import"
+        } else if schema_upgrade {
+            "schema-7-upgrade"
+        } else if comparison.is_some_and(|c| c.requires_confirmation) {
+            "confirmed-large-edit"
+        } else if comparison.is_some_and(|c| c.category_changes) {
+            "activity-definition-change"
+        } else if protect {
+            "bulk-edit"
+        } else {
+            "save"
+        };
+        let mut repo = app.repo.lock().unwrap();
+        // Checked again under the lock that the write itself holds: a Drive pull
+        // (or a restore) may have replaced the tracker while this save waited,
+        // or while the confirmation dialog above was open.
+        if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
+            if generation != app.generation.load(Ordering::SeqCst) {
+                return Ok(json!({ "cancelled": true, "stale": true, "message": "Chrono loaded newer data from Google Drive, so that edit was not applied." }));
+            }
+        }
+        let started = std::time::Instant::now();
+        let result = repo.save(&payload, SaveOptions { reason, protected_snapshot: protect });
+        if std::env::var("CHRONO_TRACE_MAIN_THREAD").as_deref() == Ok("1") {
+            app.log(&format!("save {reason} took {} ms", started.elapsed().as_millis()));
+        }
+        result
+    })
+    .await
+}
+
+// ---------- recovery ----------
+
+#[tauri::command]
+async fn recovery_list(app: Shared<'_>) -> Res<Vec<Value>> {
+    let repo = app.repo.clone();
+    // Settings shows the newest 25; only those are verified when the list opens.
+    blocking(move || Ok(repo.lock().unwrap().list_revisions(25))).await
+}
+
+#[tauri::command]
+async fn recovery_create(app: Shared<'_>, payload: Option<Value>) -> Res<Option<Value>> {
+    let repo = app.repo.clone();
+    blocking(move || {
+        let mut repo = repo.lock().unwrap();
+        if !repo.exists() {
+            let initial = match payload.filter(|p| !p.is_null()) {
+                Some(p) => p,
+                None => initial_payload()?,
+            };
+            repo.save(&initial, SaveOptions { reason: "manual-initial-checkpoint", protected_snapshot: true })?;
+        }
+        repo.create_snapshot("manual", true)
+    })
+    .await
+}
+
+/// Keeps edits the page couldn't save (e.g. made while Drive replaced the
+/// tracker) as a protected recovery point. The stored tracker is not changed.
+#[tauri::command]
+async fn recovery_keep_unsaved(app: Shared<'_>, payload: Value) -> Res<Value> {
+    let repo = app.repo.clone();
+    blocking(move || {
+        let validation = validate_payload(&payload);
+        if !validation.valid {
+            return Err(format!("Those edits can't be kept: {}", validation.errors.join(" ")));
+        }
+        repo.lock().unwrap().snapshot_payload(&payload, "unsaved-edit-during-sync")
+    })
+    .await
+}
+
+#[tauri::command]
+async fn recovery_restore(app: Shared<'_>, revision_id: String) -> Res<Value> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut repo = app.repo.lock().unwrap();
+        let restored = repo.restore(&revision_id)?;
+        // A restore replaces the tracker too: saves queued against the old data are refused.
+        app.generation.fetch_add(1, Ordering::SeqCst);
+        Ok(restored)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn recovery_protect(app: Shared<'_>, revision_id: String, is_protected: bool) -> Res<Value> {
+    let repo = app.repo.clone();
+    blocking(move || repo.lock().unwrap().set_protected(&revision_id, is_protected)).await
+}
+
+#[tauri::command]
+async fn recovery_export_revision(handle: AppHandle, app: Shared<'_>, revision_id: String) -> Res<Value> {
+    let repo = app.repo.clone();
+    blocking(move || {
+        let mut dialog = rfd::FileDialog::new().set_title("Export recovery point").set_file_name(format!("chrono-recovery-{}.json", today_utc())).add_filter("Chrono tracker backup", &["json"]);
+        if let Some(window) = main_window(&handle) {
+            dialog = dialog.set_parent(&window);
+        }
+        let Some(path) = dialog.save_file() else { return Ok(json!({ "canceled": true })) };
+        repo.lock().unwrap().export_revision(&revision_id, &path)?;
+        Ok(json!({ "canceled": false, "filePath": path.to_string_lossy() }))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn recovery_open_folder(app: Shared<'_>) -> Res<String> {
+    let path = app.backups_path();
+    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    // shell.openPath resolves to "" on success or an error message.
+    Ok(platform::open_path(&path).err().unwrap_or_default())
+}
+
+#[tauri::command]
+async fn recovery_data_path(app: Shared<'_>) -> Res<String> {
+    Ok(app.store_path().to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn app_version(handle: AppHandle) -> String {
+    handle.package_info().version.to_string()
+}
+
+// ---------- files ----------
+
+#[tauri::command]
+async fn file_export(handle: AppHandle, payload: Value) -> Res<Value> {
+    blocking(move || {
+        let validation = validate_payload(&payload);
+        if !validation.valid {
+            return Err(format!("Cannot export invalid tracker data: {}", validation.errors.join(" ")));
+        }
+        let mut dialog = rfd::FileDialog::new().set_title("Export time tracker backup").set_file_name(format!("time-tracker-{}.json", today_utc())).add_filter("Time Tracker backup", &["json"]);
+        if let Some(window) = main_window(&handle) {
+            dialog = dialog.set_parent(&window);
+        }
+        let Some(path) = dialog.save_file() else { return Ok(json!({ "canceled": true })) };
+        integrity::atomic_write_verified(&path, &payload)?;
+        Ok(json!({ "canceled": false, "filePath": path.to_string_lossy() }))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn file_import(handle: AppHandle) -> Res<Value> {
+    blocking(move || {
+        let mut dialog = rfd::FileDialog::new().set_title("Restore time tracker backup").add_filter("Time Tracker backup", &["json"]);
+        if let Some(window) = main_window(&handle) {
+            dialog = dialog.set_parent(&window);
+        }
+        let Some(path) = dialog.pick_file() else { return Ok(json!({ "canceled": true })) };
+        let imported = integrity::parse_file(&path)?;
+        Ok(json!({ "canceled": false, "filePath": path.to_string_lossy(), "payload": imported.payload, "validation": imported.validation }))
+    })
+    .await
+}
+
+// ---------- clipboard ----------
+
+#[tauri::command]
+async fn clipboard_read() -> Res<String> {
+    blocking(|| Ok(arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default())).await
+}
+
+#[tauri::command]
+async fn clipboard_write(text: String) -> Res<bool> {
+    blocking(move || {
+        arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| e.to_string())?;
+        Ok(true)
+    })
+    .await
+}
+
+// ---------- window ----------
+
+fn send_window_state(window: &tauri::Window) {
+    let state = json!({
+        "focused": window.is_focused().unwrap_or(true),
+        "maximized": window.is_maximized().unwrap_or(false),
+        "fullscreen": window.is_fullscreen().unwrap_or(false),
+    });
+    let _ = window.emit("window:state", state);
+}
+
+#[tauri::command]
+fn window_control(window: WebviewWindow, action: String) {
+    match action.as_str() {
+        // Goes through the save-before-close handshake.
+        "close" => {
+            let _ = window.close();
+        }
+        "minimize" => {
+            let _ = window.minimize();
+        }
+        "zoom" => {
+            if window.is_fullscreen().unwrap_or(false) {
+                let _ = window.set_fullscreen(false);
+            } else if window.is_maximized().unwrap_or(false) {
+                let _ = window.unmaximize();
+            } else {
+                let _ = window.maximize();
+            }
+        }
+        _ => {}
+    }
+}
+
+fn background_for(theme: tauri::Theme) -> tauri::window::Color {
+    match theme {
+        tauri::Theme::Dark => tauri::window::Color(0x1c, 0x1d, 0x1f, 0xff),
+        _ => tauri::window::Color(0xff, 0xff, 0xff, 0xff),
+    }
+}
+
+/// Appearance preference from Settings: 'system', 'light' or 'dark'.
+#[tauri::command]
+fn app_set_appearance(window: WebviewWindow, value: String) -> String {
+    let source = match value.as_str() {
+        "light" | "dark" => value,
+        _ => "system".to_string(),
+    };
+    let theme = match source.as_str() {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    };
+    let _ = window.set_theme(theme);
+    if let Ok(resolved) = window.theme() {
+        let _ = window.set_background_color(Some(background_for(resolved)));
+    }
+    source
+}
+
+#[tauri::command]
+fn app_ready(window: WebviewWindow, app: Shared<'_>) {
+    app.page_ready.store(true, Ordering::SeqCst);
+    if !window.is_visible().unwrap_or(true) {
+        app.log("showing window: page ready");
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn renderer_log(app: Shared<'_>, message: String) {
+    let message: String = message.chars().take(2000).collect();
+    app.log(&format!("renderer error: {message}"));
+}
+
+// ---------- Google Calendar side panel (read-only, separate from the tracker) ----------
+
+type CalState<'a> = tauri::State<'a, Arc<gcal::GCal>>;
+
+async fn cal_blocking<T: Send + 'static>(c: &CalState<'_>, f: impl FnOnce(&gcal::GCal) -> gcal::Res<T> + Send + 'static) -> gcal::Res<T> {
+    let c = Arc::clone(c.inner());
+    tauri::async_runtime::spawn_blocking(move || f(&c)).await.unwrap_or_else(|e| Err(json!({ "code": "storage", "message": format!("internal error: {e}") })))
+}
+
+#[tauri::command]
+async fn gcal_status(cal: CalState<'_>) -> gcal::Res<gcal::CalStatus> {
+    cal_blocking(&cal, |c| Ok(c.status())).await
+}
+
+#[tauri::command]
+async fn gcal_set_client(cal: CalState<'_>, client_id: String, client_secret: String) -> gcal::Res<gcal::CalStatus> {
+    cal_blocking(&cal, move |c| c.set_client(client_id, client_secret)).await
+}
+
+#[tauri::command]
+async fn gcal_connect(handle: AppHandle, cal: CalState<'_>) -> gcal::Res<gcal::CalStatus> {
+    let result = cal_blocking(&cal, |c| c.connect()).await;
+    if let Some(window) = main_window(&handle) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    result
+}
+
+#[tauri::command]
+async fn gcal_disconnect(cal: CalState<'_>) -> gcal::Res<gcal::CalStatus> {
+    cal_blocking(&cal, |c| c.disconnect()).await
+}
+
+#[tauri::command]
+async fn gcal_calendars(cal: CalState<'_>) -> gcal::Res<Vec<gcal::CalendarInfo>> {
+    cal_blocking(&cal, |c| c.calendars()).await
+}
+
+#[tauri::command]
+async fn gcal_set_visible(cal: CalState<'_>, id: String, visible: bool) -> gcal::Res<Vec<gcal::CalendarInfo>> {
+    cal_blocking(&cal, move |c| c.set_visible(id, visible)).await
+}
+
+#[tauri::command]
+async fn gcal_events(cal: CalState<'_>, time_min: String, time_max: String) -> gcal::Res<gcal::EventsResult> {
+    cal_blocking(&cal, move |c| c.events(time_min, time_max)).await
+}
+
+#[tauri::command]
+async fn open_external(url: String) -> Res<()> {
+    platform::open_url(&url)
+}
+
+#[tauri::command]
+async fn app_close_ready(handle: AppHandle, app: Shared<'_>, result: Option<Value>) -> Res<bool> {
+    let app = app.inner().clone();
+    let result = result.unwrap_or(Value::Null);
+    if jsjson::truthy(result.get("cancelled")) {
+        app.close_pending.store(false, Ordering::SeqCst);
+        return Ok(false);
+    }
+    let Some(window) = main_window(&handle) else { return Ok(false) };
+    if jsjson::truthy(result.get("saved")) {
+        app.close_approved.store(true, Ordering::SeqCst);
+        app.close_pending.store(false, Ordering::SeqCst);
+        let _ = window.close();
+        return Ok(true);
+    }
+    let parent = hwnd(Some(&window));
+    let choice = blocking(move || {
+        Ok(platform::message_box(parent, Kind::Error, "Chrono could not finish saving", "Your latest changes may not be saved.", "Keep Chrono open to retry the save, or close without saving those changes.", &["Keep Chrono open", "Close without saving"], 0, 0))
+    })
+    .await?;
+    if choice == 1 {
+        app.close_approved.store(true, Ordering::SeqCst);
+        app.close_pending.store(false, Ordering::SeqCst);
+        let _ = window.close();
+    } else {
+        app.close_pending.store(false, Ordering::SeqCst);
+    }
+    Ok(true)
+}
+
+// ---------- Google Drive ----------
+
+fn drive_err(error: drive::DriveError) -> String {
+    error.message
+}
+
+#[tauri::command]
+async fn drive_status(app: Shared<'_>) -> Res<Value> {
+    Ok(app.drive().status())
+}
+
+#[tauri::command]
+async fn drive_set_credentials(app: Shared<'_>, value: Value) -> Res<Value> {
+    let id = value.get("clientId").map(jsjson::js_string).unwrap_or_default();
+    let secret = value.get("clientSecret").map(jsjson::js_string).unwrap_or_default();
+    app.drive().set_credentials(&id, &secret).map_err(drive_err)
+}
+
+#[tauri::command]
+async fn drive_set_auto(app: Shared<'_>, enabled: bool) -> Res<Value> {
+    app.drive().set_auto_sync(enabled).map_err(drive_err)
+}
+
+#[tauri::command]
+async fn drive_connect(app: Shared<'_>) -> Res<Value> {
+    app.drive().connect().await.map_err(drive_err)
+}
+
+#[tauri::command]
+async fn drive_disconnect(app: Shared<'_>) -> Res<Value> {
+    app.drive().disconnect().await.map_err(drive_err)
+}
+
+#[tauri::command]
+async fn drive_sync(app: Shared<'_>, options: Option<Value>) -> Res<Value> {
+    let options = options.unwrap_or(Value::Null);
+    let interactive = jsjson::truthy(options.get("interactive"));
+    let push_only = jsjson::truthy(options.get("pushOnly"));
+    Ok(app.drive().sync(interactive, push_only).await)
+}
+
+#[tauri::command]
+async fn drive_open_conflicts(app: Shared<'_>) -> Res<String> {
+    let path = app.drive().conflicts_path.clone();
+    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    Ok(platform::open_path(&path).err().unwrap_or_default())
+}
+
+struct DriveHost {
+    handle: AppHandle,
+    app: Arc<App>,
+}
+
+impl drive::Host for DriveHost {
+    fn repository(&self) -> Arc<Mutex<Repository>> {
+        self.app.repo.clone()
+    }
+    fn ask_conflict(&self, message: String, detail: String) -> usize {
+        let window = main_window(&self.handle);
+        platform::message_box(hwnd(window.as_ref()), Kind::Question, "Google Drive sync", &message, &detail, &["Use Google Drive version", "Keep this computer’s version", "Decide later"], 0, 2)
+    }
+    fn focus_window(&self) {
+        if let Some(window) = main_window(&self.handle) {
+            if window.is_minimized().unwrap_or(false) {
+                let _ = window.unminimize();
+            }
+            let _ = window.set_focus();
+        }
+    }
+    fn advance_generation(&self) -> u64 {
+        self.app.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    fn on_applied(&self, generation: u64) {
+        let _ = self.handle.emit("drive:applied", json!({ "generation": generation }));
+    }
+    fn on_status(&self, status: Value) {
+        let _ = self.handle.emit("drive:status", status);
+    }
+    fn log(&self, message: &str) {
+        self.app.log(message);
+    }
+}
+
+// ---------- startup ----------
+
+fn data_dir() -> (PathBuf, bool) {
+    if let Ok(dir) = std::env::var("CHRONO_TEST_USER_DATA") {
+        if !dir.is_empty() {
+            let path = PathBuf::from(dir);
+            return (fs::canonicalize(&path).unwrap_or(path), true);
+        }
+    }
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    (base.join("Chrono"), false)
+}
+
+/// Chrono 1.x (Electron) holds `lockfile` in the profile open without sharing
+/// while it runs. Two apps writing one tracker would undo each other's edits.
+fn legacy_chrono_running(dir: &std::path::Path) -> bool {
+    let lock = dir.join("lockfile");
+    match fs::OpenOptions::new().read(true).open(&lock) {
+        Ok(_) => false,
+        Err(error) => error.raw_os_error() == Some(32),
+    }
+}
+
+fn migrate_legacy_store(app: &App) -> Res<()> {
+    if app.isolated || app.store_path().exists() {
+        return Ok(());
+    }
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
+    let source = ["Time Tracker", "time-tracker-desktop", "com.chasecoyne.timetracker"].iter().map(|name| base.join(name).join("time-tracker.json")).find(|candidate| *candidate != app.store_path() && candidate.exists());
+    if let Some(source) = source {
+        app.repo.lock().unwrap().migrate_from(&source)?;
+    }
+    Ok(())
+}
+
+fn prompt_for_recovery(app: &App, load_error: &str) -> Res<bool> {
+    let mut repo = app.repo.lock().unwrap();
+    let available: Vec<Value> = repo.list_revisions(usize::MAX).into_iter().filter(|r| r["valid"] == json!(true)).collect();
+    let backups = app.backups_path();
+    let Some(latest) = available.first() else {
+        let choice = platform::message_box(0, Kind::Error, "Chrono could not safely open your tracker", "Chrono found a tracker file it could not validate. It has left that file untouched.", &format!("{load_error}\n\nThe backup folder is: {}", backups.display()), &["Open recovery folder", "Exit"], 0, 1);
+        if choice == 0 {
+            let _ = platform::open_path(&backups);
+        }
+        return Ok(false);
+    };
+    let when = drive::locale_datetime(latest["timestamp"].as_str().unwrap_or(""));
+    let blocks = latest["summary"]["assignedBlocks"].as_u64().unwrap_or(0);
+    let detail = format!("{load_error}\n\nThe newest valid recovery point is {when} with {blocks} logged half-hours. You can restore it now; the damaged current file will be kept in the recovery folder first.");
+    let choice = platform::message_box(0, Kind::Warning, "Chrono could not safely open your tracker", "The current tracker file failed validation. Chrono has not overwritten it.", &detail, &["Restore newest valid recovery point", "Open recovery folder", "Exit"], 1, 2);
+    match choice {
+        0 => {
+            let id = latest["revisionId"].as_str().unwrap_or("").to_string();
+            repo.restore(&id)?;
+            Ok(true)
+        }
+        1 => {
+            let _ = platform::open_path(&backups);
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
+fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWindow> {
+    let test_size = |key: &str, fallback: f64, min: f64| if app.isolated { std::env::var(key).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(fallback).max(min) } else { fallback };
+    let mut builder = WebviewWindowBuilder::new(handle, "main", WebviewUrl::App("index.html".into()))
+        .title("Chrono")
+        .inner_size(test_size("CHRONO_TEST_WIDTH", 1680.0, 980.0), test_size("CHRONO_TEST_HEIGHT", 980.0, 680.0))
+        .min_inner_size(980.0, 680.0)
+        .decorations(false)
+        .shadow(true)
+        .visible(false)
+        .disable_drag_drop_handler()
+        .background_color(background_for(tauri::Theme::Light))
+        // The window only ever shows the bundled page.
+        .on_navigation(|url| matches!(url.scheme(), "tauri") || url.host_str() == Some("tauri.localhost"));
+    if app.isolated {
+        builder = builder.data_directory(app.data_dir.join("webview"));
+    }
+    let window = builder.build()?;
+    if let Ok(theme) = window.theme() {
+        let _ = window.set_background_color(Some(background_for(theme)));
+    }
+    app.log("window created (custom title bar)");
+    // Never leave the app running without a visible window.
+    let fallback = window.clone();
+    let log = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        if !fallback.is_visible().unwrap_or(true) {
+            log.log("showing window: timeout fallback");
+            let _ = fallback.show();
+        }
+    });
+    Ok(window)
+}
+
+pub fn run() {
+    let (dir, isolated) = data_dir();
+    let _ = fs::create_dir_all(&dir);
+    let log_path = dir.join("startup.log");
+    let _ = fs::write(&log_path, "");
+    let version = env!("CARGO_PKG_VERSION").to_string();
+    let repo = Repository::new(dir.join("time-tracker.json"), dir.join("backups"), version.clone());
+    let app = Arc::new(App {
+        data_dir: dir.clone(),
+        isolated,
+        repo: Arc::new(Mutex::new(repo)),
+        generation: AtomicU64::new(0),
+        drive: OnceLock::new(),
+        close_approved: AtomicBool::new(false),
+        close_pending: AtomicBool::new(false),
+        page_ready: AtomicBool::new(false),
+        log_path,
+    });
+    app.log(&format!("launch pid={} chrono={version} argv={:?}", std::process::id(), std::env::args().skip(1).collect::<Vec<_>>()));
+    let panic_log = app.clone();
+    std::panic::set_hook(Box::new(move |info| panic_log.log(&format!("panic {info}"))));
+
+    if legacy_chrono_running(&dir) {
+        app.log("Chrono 1.x is running; quitting");
+        platform::message_box(0, Kind::Warning, "Chrono", "The previous version of Chrono is still open.", "Close it first, then open Chrono again. Running both at once could undo your edits.", &["OK"], 0, 0);
+        return;
+    }
+
+    let setup_app = app.clone();
+    let event_app = app.clone();
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|handle, _args, _cwd| {
+            if let Some(window) = main_window(handle) {
+                if window.is_minimized().unwrap_or(false) {
+                    let _ = window.unminimize();
+                }
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
+        .manage(app.clone())
+        .manage(Arc::new(gcal::GCal::new(app.data_dir.clone())))
+        .setup(move |tauri_app| {
+            let app = setup_app;
+            app.log("instance lock acquired");
+            let host = Arc::new(DriveHost { handle: tauri_app.handle().clone(), app: app.clone() });
+            let bundled = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("google-oauth.json")));
+            let _ = app.drive.set(Arc::new(drive::DriveSync::new(app.data_dir.clone(), bundled, env!("CARGO_PKG_VERSION").to_string(), host)));
+            let loaded = migrate_legacy_store(&app).and_then(|_| app.repo.lock().unwrap().load().map(|_| ()));
+            if let Err(error) = loaded {
+                match prompt_for_recovery(&app, &error) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        tauri_app.handle().exit(0);
+                        return Ok(());
+                    }
+                    Err(recovery_error) => {
+                        platform::message_box(0, Kind::Error, "Chrono could not restore a recovery point", &recovery_error, "", &["OK"], 0, 0);
+                        tauri_app.handle().exit(0);
+                        return Ok(());
+                    }
+                }
+            }
+            app.log("store loaded; creating window");
+            create_window(tauri_app.handle(), &app)?;
+            // Index the recovery folder in the background so the first save's
+            // retention pass does not have to read every manifest first.
+            let indexer = app.clone();
+            std::thread::spawn(move || {
+                let index = Repository::scan_index(&indexer.backups_path());
+                indexer.repo.lock().unwrap().install_index(index);
+            });
+            // Diagnostics: CHRONO_TRACE_MAIN_THREAD=1 logs every main-thread stall over 40 ms.
+            if std::env::var("CHRONO_TRACE_MAIN_THREAD").as_deref() == Ok("1") {
+                let handle = tauri_app.handle().clone();
+                let log = app.clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    let started = std::time::Instant::now();
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    if handle.run_on_main_thread(move || { let _ = tx.send(()); }).is_err() {
+                        break;
+                    }
+                    let _ = rx.recv();
+                    let ms = started.elapsed().as_millis();
+                    if ms > 40 {
+                        log.log(&format!("main thread stalled {ms} ms"));
+                    }
+                });
+            }
+            Ok(())
+        })
+        .on_window_event(move |window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                if event_app.close_approved.load(Ordering::SeqCst) || !event_app.page_ready.load(Ordering::SeqCst) {
+                    return;
+                }
+                api.prevent_close();
+                if event_app.close_pending.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+                let _ = window.emit("app:prepare-close", ());
+            }
+            WindowEvent::Focused(_) | WindowEvent::Resized(_) => send_window_state(window),
+            WindowEvent::ThemeChanged(theme) => {
+                if let Some(webview) = window.get_webview_window(window.label()) {
+                    let _ = webview.set_background_color(Some(background_for(*theme)));
+                }
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            store_load,
+            store_load_state,
+            store_load_initial,
+            store_save,
+            recovery_list,
+            recovery_create,
+            recovery_keep_unsaved,
+            recovery_restore,
+            recovery_protect,
+            recovery_export_revision,
+            recovery_open_folder,
+            recovery_data_path,
+            app_version,
+            file_export,
+            file_import,
+            clipboard_read,
+            clipboard_write,
+            window_control,
+            app_set_appearance,
+            app_ready,
+            renderer_log,
+            open_external,
+            app_close_ready,
+            drive_status,
+            drive_set_credentials,
+            drive_set_auto,
+            drive_connect,
+            drive_disconnect,
+            drive_sync,
+            drive_open_conflicts,
+            gcal_status,
+            gcal_set_client,
+            gcal_connect,
+            gcal_disconnect,
+            gcal_calendars,
+            gcal_set_visible,
+            gcal_events,
+        ])
+        .run(tauri::generate_context!());
+    if let Err(error) = result {
+        app.log(&format!("tauri failed {error}"));
+    }
+}

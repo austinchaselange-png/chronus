@@ -1,0 +1,169 @@
+'use strict';
+
+// Title bar: File / Edit / View / Help menus and the three panel buttons. The
+// menus only call functions the page already has (export, undo, switchView…);
+// nothing here touches tracker data directly.
+(function () {
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const desktop = window.desktop || {};
+  const isMac = document.documentElement.dataset.platform === 'darwin' || /Mac/.test(navigator.platform || '');
+  // Page functions are top-level declarations in classic scripts, so they are
+  // reachable through the global eval; looked up at click time, never captured.
+  const globalEval = eval;
+  const call = (name, ...args) => { try { const fn = globalEval(name); if (typeof fn === 'function') return fn(...args); } catch (error) { console.error(error); } };
+  const appState = () => (typeof state !== 'undefined' && state && state.days ? state : null);
+  const key = spec => (typeof shortcutLabel === 'function' ? shortcutLabel(spec) : spec);
+  const page = () => document.body.dataset.page;
+  const RAIL_PAGES = ['tracker', 'range'];
+  const click = id => document.getElementById(id)?.click();
+  const view = name => () => call('switchView', name);
+
+  const checkIcon = '<svg class="mi-check" viewBox="0 0 14 14" aria-hidden="true"><path d="m3 7.4 2.6 2.6L11 4.4"/></svg>';
+  const SEP = 'sep';
+  const MENUS = {
+    File: () => [
+      { label: 'Export Backup…', run: () => call('exportBackup') },
+      { label: 'Restore from Backup…', run: () => call('restoreBackup') },
+      SEP,
+      { label: 'Create Recovery Point', run: async () => { try { await Storage.createRecoveryPoint(); call('toast', 'Protected recovery point created'); } catch (error) { call('toast', 'Could not create a recovery point'); } } },
+      { label: 'Open Recovery Folder', run: () => desktop.openRecoveryFolder && desktop.openRecoveryFolder() },
+      SEP,
+      { label: 'Settings…', shortcut: 'Mod+,', run: view('settings') },
+      SEP,
+      { label: 'Close Chrono', shortcut: 'Alt+F4', run: () => desktop.windowControl && desktop.windowControl('close') },
+    ],
+    Edit: () => {
+      const hist = typeof editHistory !== 'undefined' ? editHistory : null;
+      return [
+        { label: 'Undo', shortcut: 'Mod+Z', disabled: !(hist && hist.undo.length), run: () => call('undoEdit') },
+        { label: 'Redo', shortcut: isMac ? 'Shift+Mod+Z' : 'Mod+Y', disabled: !(hist && hist.redo.length), run: () => call('redoEdit') },
+        SEP,
+        { label: 'Copy Cells', shortcut: 'Mod+C', run: () => call('copySelection') },
+        { label: 'Paste Cells', shortcut: 'Mod+V', run: () => call('pasteSelection') },
+        SEP,
+        { label: 'Go to Today', run: () => { if (RAIL_PAGES.includes(page())) call('scrollToToday', 'smooth'); else view('tracker')(); } },
+      ];
+    },
+    View: () => {
+      const s = appState();
+      const compact = document.body.dataset.compactNav === 'true';
+      const railOn = !s || s.preferences.showActivityRail !== false;
+      const calOn = document.body.classList.contains('cal-open');
+      const v = (label, name, n) => ({ label, shortcut: n ? `Mod+${n}` : '', checked: page() === name, run: view(name) });
+      const scale = delta => () => { const cur = Number(s?.preferences.textScale) || 100; call('setPreference', 'textScale', Math.max(80, Math.min(140, delta === 0 ? 100 : cur + delta)), { rerender: true }); };
+      return [
+        v('Timeline', 'tracker', 1), v('Month', 'monthly', 2), v('Range', 'range', 3), v('Upcoming', 'events', 6),
+        v('Overview', 'dashboard', 4), v('Insights', 'analysis', 5),
+        SEP,
+        { label: 'Sidebar', shortcut: 'Mod+\\', checked: !compact, run: () => click('sidebar-toggle') },
+        { label: 'Activities', checked: railOn && RAIL_PAGES.includes(page()), disabled: !RAIL_PAGES.includes(page()), run: () => click('toggle-activities') },
+        { label: 'Calendar', shortcut: 'Ctrl+Alt+C', checked: calOn, run: () => click('toggle-calendar') },
+        SEP,
+        { label: 'Larger Text', run: scale(10) }, { label: 'Smaller Text', run: scale(-10) }, { label: 'Actual Size', run: scale(0) },
+        SEP,
+        { label: 'Maximize / Restore', run: () => desktop.windowControl && desktop.windowControl('zoom') },
+      ];
+    },
+    Help: () => [
+      { label: 'Keyboard Shortcuts', shortcut: '?', run: () => call('showShortcuts') },
+      { label: 'Google Drive & Calendar Settings', run: view('settings') },
+      SEP,
+      { label: 'About Chrono', run: async () => {
+        let version = ''; try { version = await desktop.getVersion(); } catch {}
+        call('showDialog', { title: 'Chrono', message: version ? `Version ${version}` : 'Chrono', detail: 'A private time tracker: half-hour cells, notes, moods and recovery points, kept on this computer and synced to your own Google Drive.' });
+      } },
+    ],
+  };
+
+  const bar = $('#menubar');
+  bar.innerHTML = Object.keys(MENUS).map(name => `<button type="button" class="menu-btn" data-menu="${name}" aria-haspopup="menu" aria-expanded="false">${name}</button>`).join('');
+  let pop = null, openName = null, entries = [];
+
+  function close() {
+    pop?.remove(); pop = null;
+    if (openName) { const b = bar.querySelector(`[data-menu="${openName}"]`); b?.classList.remove('open'); b?.setAttribute('aria-expanded', 'false'); }
+    openName = null;
+  }
+  function open(name) {
+    if (openName === name) return;
+    close();
+    const btn = bar.querySelector(`[data-menu="${name}"]`);
+    openName = name; btn.classList.add('open'); btn.setAttribute('aria-expanded', 'true');
+    entries = MENUS[name]();
+    pop = document.createElement('div');
+    pop.className = 'menu-pop'; pop.setAttribute('role', 'menu');
+    pop.innerHTML = entries.map((item, i) => item === SEP ? '<div class="menu-sep" role="separator"></div>'
+      : `<button type="button" role="menuitem" class="menu-item${item.checked ? ' checked' : ''}" data-i="${i}" ${item.disabled ? 'disabled' : ''}>${checkIcon}<span>${item.label}</span>${item.shortcut ? `<kbd>${key(item.shortcut)}</kbd>` : '<span></span>'}</button>`).join('');
+    document.body.appendChild(pop);
+    const r = btn.getBoundingClientRect();
+    pop.style.left = `${Math.max(6, Math.min(r.left, innerWidth - pop.offsetWidth - 6))}px`;
+    pop.style.top = `${r.bottom + 4}px`;
+  }
+  const items = () => [...(pop?.querySelectorAll('.menu-item:not(:disabled)') || [])];
+  function step(delta) {
+    const list = items(); if (!list.length) return;
+    const at = list.findIndex(el => el.classList.contains('active'));
+    list.forEach(el => el.classList.remove('active'));
+    const next = list[at < 0 ? (delta > 0 ? 0 : list.length - 1) : (at + delta + list.length) % list.length];
+    next.classList.add('active'); next.scrollIntoView({ block: 'nearest' });
+  }
+
+  bar.addEventListener('click', event => {
+    const btn = event.target.closest('.menu-btn'); if (!btn) return;
+    openName === btn.dataset.menu ? close() : open(btn.dataset.menu);
+  });
+  bar.addEventListener('mouseover', event => {
+    const btn = event.target.closest('.menu-btn');
+    if (btn && openName && openName !== btn.dataset.menu) open(btn.dataset.menu);
+  });
+  document.addEventListener('click', event => {
+    if (!pop) return;
+    const item = event.target.closest('.menu-item');
+    if (item && pop.contains(item)) {
+      if (item.disabled) return;
+      const entry = entries[Number(item.dataset.i)]; close(); entry?.run?.();
+    } else if (!event.target.closest('.menubar')) close();
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (!pop) {
+      // Alt+F / E / V / H open the menus, as in other Windows apps.
+      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+        const name = { f: 'File', e: 'Edit', v: 'View', h: 'Help' }[event.key.toLowerCase()];
+        if (name) { event.preventDefault(); open(name); step(1); }
+      }
+      return;
+    }
+    const names = Object.keys(MENUS);
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+    else if (event.key === 'ArrowDown') { event.preventDefault(); step(1); }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); step(-1); }
+    else if (event.key === 'ArrowRight') { event.preventDefault(); open(names[(names.indexOf(openName) + 1) % names.length]); step(1); }
+    else if (event.key === 'ArrowLeft') { event.preventDefault(); open(names[(names.indexOf(openName) + names.length - 1) % names.length]); step(1); }
+    else if (event.key === 'Enter' || event.key === ' ') { const el = pop.querySelector('.menu-item.active'); if (el) { event.preventDefault(); el.click(); } }
+  }, true);
+  window.addEventListener('blur', close);
+
+  /* ---- panel buttons ---- */
+  // The activities button lives here now (the grid toolbars redraw often); the
+  // calendar panel intercepts it first while the calendar is open.
+  document.addEventListener('click', event => {
+    if (!event.target.closest('#toggle-activities') || event.defaultPrevented) return;
+    const s = appState(); if (!s || !RAIL_PAGES.includes(page())) return;
+    s.preferences.showActivityRail = s.preferences.showActivityRail === false;
+    call('save'); call('render');
+  });
+  function syncButtons() {
+    const s = appState();
+    const btn = $('#toggle-activities'); if (!btn) return;
+    const usable = RAIL_PAGES.includes(page());
+    const withCalendar = document.body.classList.contains('cal-open');
+    const on = withCalendar ? document.body.classList.contains('rail-with-cal') : !s || s.preferences.showActivityRail !== false;
+    btn.disabled = !usable;
+    btn.setAttribute('aria-pressed', String(usable && on));
+    btn.title = usable ? (on ? 'Hide Activities' : 'Show Activities') : 'Activities (Timeline and Range)';
+    const cal = $('#toggle-calendar'); if (cal) cal.setAttribute('aria-pressed', String(withCalendar));
+  }
+  new MutationObserver(syncButtons).observe(document.body, { attributes: true, attributeFilter: ['data-page', 'class', 'data-compact-nav'] });
+  new MutationObserver(() => requestAnimationFrame(syncButtons)).observe($('#app'), { childList: true });
+  syncButtons();
+})();
