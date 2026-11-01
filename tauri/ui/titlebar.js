@@ -8,13 +8,14 @@
   const desktop = window.desktop || {};
   const isMac = document.documentElement.dataset.platform === 'darwin' || /Mac/.test(navigator.platform || '');
   // Page functions are top-level declarations in classic scripts, so they are
-  // reachable through the global eval; looked up at click time, never captured.
-  const globalEval = eval;
-  const call = (name, ...args) => { try { const fn = globalEval(name); if (typeof fn === 'function') return fn(...args); } catch (error) { console.error(error); } };
+  // properties of window; looked up at click time, never captured. (Not eval:
+  // the app's content security policy blocks it, which left these menus dead.)
+  const call = (name, ...args) => { try { const fn = window[name]; if (typeof fn === 'function') return fn(...args); console.error(`Menu action ${name} is missing`); } catch (error) { console.error(error); } };
   const appState = () => (typeof state !== 'undefined' && state && state.days ? state : null);
   const key = spec => (typeof shortcutLabel === 'function' ? shortcutLabel(spec) : spec);
   const page = () => document.body.dataset.page;
-  const RAIL_PAGES = ['tracker', 'range'];
+  // Every grid view draws the activities pane, so the button works on all three.
+  const RAIL_PAGES = ['tracker', 'monthly', 'range'];
   const click = id => document.getElementById(id)?.click();
   const view = name => () => call('switchView', name);
 
@@ -28,9 +29,9 @@
       { label: 'Create Recovery Point', run: async () => { try { await Storage.createRecoveryPoint(); call('toast', 'Protected recovery point created'); } catch (error) { call('toast', 'Could not create a recovery point'); } } },
       { label: 'Open Recovery Folder', run: () => desktop.openRecoveryFolder && desktop.openRecoveryFolder() },
       SEP,
-      { label: 'Settings…', shortcut: 'Mod+,', run: view('settings') },
+      { label: 'Settings…', shortcut: 'Mod+,', run: () => call('openSettings') },
       SEP,
-      { label: 'Close Chrono', shortcut: 'Alt+F4', run: () => desktop.windowControl && desktop.windowControl('close') },
+      { label: 'Close Chronus', shortcut: 'Alt+F4', run: () => desktop.windowControl && desktop.windowControl('close') },
     ],
     Edit: () => {
       const hist = typeof editHistory !== 'undefined' ? editHistory : null;
@@ -53,11 +54,13 @@
       const scale = delta => () => { const cur = Number(s?.preferences.textScale) || 100; call('setPreference', 'textScale', Math.max(80, Math.min(140, delta === 0 ? 100 : cur + delta)), { rerender: true }); };
       return [
         v('Timeline', 'tracker', 1), v('Month', 'monthly', 2), v('Range', 'range', 3), v('Upcoming', 'events', 6),
-        v('Overview', 'dashboard', 4), v('Insights', 'analysis', 5),
+        v('Overview', 'dashboard', 4), v('Insights', 'analysis', 5), v('Notes', 'notes', 7), v('Weekly Review', 'review', 8),
         SEP,
         { label: 'Sidebar', shortcut: 'Mod+\\', checked: !compact, run: () => click('sidebar-toggle') },
         { label: 'Activities', checked: railOn && RAIL_PAGES.includes(page()), disabled: !RAIL_PAGES.includes(page()), run: () => click('toggle-activities') },
         { label: 'Calendar', shortcut: 'Ctrl+Alt+C', checked: calOn, run: () => click('toggle-calendar') },
+        { label: 'Things', shortcut: 'Ctrl+Alt+T', checked: document.body.classList.contains('things-open'), run: () => click('toggle-things') },
+        { label: 'MacroTrack', shortcut: 'Ctrl+Alt+M', checked: document.body.classList.contains('macro-open'), run: () => click('toggle-macro') },
         SEP,
         { label: 'Larger Text', run: scale(10) }, { label: 'Smaller Text', run: scale(-10) }, { label: 'Actual Size', run: scale(0) },
         SEP,
@@ -66,11 +69,11 @@
     },
     Help: () => [
       { label: 'Keyboard Shortcuts', shortcut: '?', run: () => call('showShortcuts') },
-      { label: 'Google Drive & Calendar Settings', run: view('settings') },
+      { label: 'Google Drive Sync Settings', run: () => call('openSettings', 'sync') },
       SEP,
-      { label: 'About Chrono', run: async () => {
+      { label: 'About Chronus', run: async () => {
         let version = ''; try { version = await desktop.getVersion(); } catch {}
-        call('showDialog', { title: 'Chrono', message: version ? `Version ${version}` : 'Chrono', detail: 'A private time tracker: half-hour cells, notes, moods and recovery points, kept on this computer and synced to your own Google Drive.' });
+        call('showDialog', { title: 'Chronus', message: version ? `Version ${version}` : 'Chronus', detail: 'A private time tracker: half-hour cells, notes, moods and recovery points, kept on this computer and synced to your own Google Drive.' });
       } },
     ],
   };
@@ -144,26 +147,59 @@
   window.addEventListener('blur', close);
 
   /* ---- panel buttons ---- */
-  // The activities button lives here now (the grid toolbars redraw often); the
-  // calendar panel intercepts it first while the calendar is open.
-  document.addEventListener('click', event => {
-    if (!event.target.closest('#toggle-activities') || event.defaultPrevented) return;
+  // One setting decides whether the activities pane shows, whether or not the
+  // calendar is open. Showing or hiding it only flips a body attribute (the CSS
+  // does the rest), so it is instant and never redraws the grid.
+  function toggleActivities() {
     const s = appState(); if (!s || !RAIL_PAGES.includes(page())) return;
+    // No room beside the timeline: the button floats the pane over it instead.
+    if (squeezed()) { setPeek(document.body.dataset.railPeek !== 'true'); return; }
     s.preferences.showActivityRail = s.preferences.showActivityRail === false;
-    call('save'); call('render');
+    document.body.dataset.activityRail = s.preferences.showActivityRail ? 'visible' : 'hidden';
+    syncButtons();
+    call('save');
+  }
+  document.addEventListener('click', event => {
+    if (event.target.closest('#toggle-activities')) toggleActivities();
   });
   function syncButtons() {
     const s = appState();
     const btn = $('#toggle-activities'); if (!btn) return;
     const usable = RAIL_PAGES.includes(page());
-    const withCalendar = document.body.classList.contains('cal-open');
-    const on = withCalendar ? document.body.classList.contains('rail-with-cal') : !s || s.preferences.showActivityRail !== false;
+    const on = squeezed() ? document.body.dataset.railPeek === 'true' : !s || s.preferences.showActivityRail !== false;
     btn.disabled = !usable;
     btn.setAttribute('aria-pressed', String(usable && on));
-    btn.title = usable ? (on ? 'Hide Activities' : 'Show Activities') : 'Activities (Timeline and Range)';
-    const cal = $('#toggle-calendar'); if (cal) cal.setAttribute('aria-pressed', String(withCalendar));
+    btn.title = usable ? (on ? 'Hide Activities' : 'Show Activities') : 'Activities (Timeline, Month and Range)';
+    const cal = $('#toggle-calendar'); if (cal) cal.setAttribute('aria-pressed', String(document.body.classList.contains('cal-open')));
+    const th = $('#toggle-things'); if (th) th.setAttribute('aria-pressed', String(document.body.classList.contains('things-open')));
+    const mt = $('#toggle-macro'); if (mt) mt.setAttribute('aria-pressed', String(document.body.classList.contains('macro-open')));
   }
-  new MutationObserver(syncButtons).observe(document.body, { attributes: true, attributeFilter: ['data-page', 'class', 'data-compact-nav'] });
-  new MutationObserver(() => requestAnimationFrame(syncButtons)).observe($('#app'), { childList: true });
+  new MutationObserver(syncButtons).observe(document.body, { attributes: true, attributeFilter: ['data-page', 'class', 'data-compact-nav', 'data-activity-rail', 'data-rail-squeezed', 'data-rail-peek'] });
+
+  /* ---- room for the timeline ----
+     When the window (or the calendar) leaves the timeline too little room beside
+     the activities pane, the pane folds away by itself; the setting is left
+     alone, so it comes back as soon as there is room again. Meanwhile the
+     Activities button opens it as a floating panel over the grid. */
+  const FOLD_BELOW = 480, UNFOLD_AT = 540;
+  const squeezed = () => document.body.dataset.railSqueezed === 'true';
+  function setPeek(on) {
+    if (on) document.body.dataset.railPeek = 'true'; else delete document.body.dataset.railPeek;
+  }
+  function checkRoom() {
+    const main = $('.main-col'); if (!main) return;
+    const rail = parseFloat(getComputedStyle(document.body).getPropertyValue('--chrono-rail-width')) || 240;
+    const free = main.clientWidth - rail;
+    const next = squeezed() ? free < UNFOLD_AT : free < FOLD_BELOW;
+    if (next === squeezed()) return;
+    if (next) document.body.dataset.railSqueezed = 'true'; else { delete document.body.dataset.railSqueezed; setPeek(false); }
+    syncButtons();
+  }
+  if ('ResizeObserver' in window && $('.main-col')) new ResizeObserver(() => requestAnimationFrame(checkRoom)).observe($('.main-col'));
+  new MutationObserver(() => requestAnimationFrame(checkRoom)).observe(document.body, { attributes: true, attributeFilter: ['style'] });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && document.body.dataset.railPeek === 'true' && event.target.closest?.('.activity-rail')) { setPeek(false); event.stopPropagation(); }
+  }, true);
+  checkRoom();
   syncButtons();
 })();

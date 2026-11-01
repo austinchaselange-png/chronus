@@ -36,6 +36,8 @@ const MAX_IN_FLIGHT: usize = 6;
 /// Pages (of up to 2500 events) read per calendar and range before giving up.
 const MAX_PAGES: usize = 20;
 /// Only the fields the panel shows are downloaded.
+/// Same fields, plus the event's label (Google's custom labels and colours, July 2026).
+const EVENT_FIELDS_LABELS: &str = "items(id,status,summary,description,location,htmlLink,hangoutLink,colorId,eventLabelId,start,end,transparency,attendees(self,responseStatus),organizer(displayName,email,self)),nextPageToken";
 const EVENT_FIELDS: &str = "items(id,status,summary,description,location,htmlLink,hangoutLink,colorId,start,end,transparency,attendees(self,responseStatus),organizer(displayName,email,self)),nextPageToken";
 
 pub type Res<T> = Result<T, Value>;
@@ -141,6 +143,18 @@ pub struct CalendarInfo {
     pub color: String,
     pub primary: bool,
     pub visible: bool,
+    /// The calendar's custom event labels (name + colour), if it has any.
+    #[serde(default)]
+    pub labels: Vec<EventLabel>,
+}
+
+/// A custom label from Google Calendar: events with it show in its colour.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EventLabel {
+    pub id: String,
+    pub name: String,
+    pub color: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -158,6 +172,9 @@ pub struct CalEvent {
     pub link: Option<String>,
     pub meet: Option<String>,
     pub color: String,
+    /// The name of the event's custom label, if it has one.
+    #[serde(default)]
+    pub label: Option<String>,
     pub declined: bool,
     pub free: bool,
     pub organizer: Option<String>,
@@ -317,19 +334,19 @@ fn wait_for_code(listener: &TcpListener, state: &str) -> Res<String> {
                 // Only the browser we sent to Google carries our `state`. Anything
                 // else (another program, a favicon request) is ignored, errors included.
                 if param("state").as_deref() != Some(state) {
-                    respond(&mut stream, "Chrono", "Waiting for Google…");
+                    respond(&mut stream, "Chronus", "Waiting for Google…");
                     continue;
                 }
                 if let Some(e) = param("error") {
-                    respond(&mut stream, "Google Calendar wasn't connected", "You can close this tab and try again in Chrono.");
+                    respond(&mut stream, "Google Calendar wasn't connected", "You can close this tab and try again in Chronus.");
                     return Err(err("rejected", if e == "access_denied" { "You declined access to Google Calendar.".to_string() } else { format!("Google returned: {e}") }));
                 }
                 match param("code") {
                     Some(code) => {
-                        respond(&mut stream, "Google Calendar is connected", "You can close this tab and go back to Chrono.");
+                        respond(&mut stream, "Google Calendar is connected", "You can close this tab and go back to Chronus.");
                         return Ok(code);
                     }
-                    None => respond(&mut stream, "Chrono", "Waiting for Google…"),
+                    None => respond(&mut stream, "Chronus", "Waiting for Google…"),
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(150)),
@@ -378,6 +395,7 @@ fn parse_event(calendar: &CalendarInfo, item: &Value) -> Option<CalEvent> {
         _ => return None,
     };
     let me = item["attendees"].as_array().and_then(|a| a.iter().find(|x| x["self"] == true));
+    let label = item["eventLabelId"].as_str().filter(|id| !id.is_empty()).and_then(|id| calendar.labels.iter().find(|l| l.id == id));
     Some(CalEvent {
         id: str_of(&item["id"])?,
         calendar_id: calendar.id.clone(),
@@ -389,8 +407,12 @@ fn parse_event(calendar: &CalendarInfo, item: &Value) -> Option<CalEvent> {
         description: str_of(&item["description"]),
         link: str_of(&item["htmlLink"]).filter(|l| l.starts_with("https://")),
         meet: str_of(&item["hangoutLink"]).filter(|l| l.starts_with("https://")),
-        // An event's own colour wins; otherwise it shows in its calendar's colour.
-        color: item["colorId"].as_str().and_then(event_color).map(str::to_string).unwrap_or_else(|| calendar.color.clone()),
+        // A label's colour wins, then the event's own colour, then its calendar's.
+        color: label
+            .map(|l| l.color.clone())
+            .or_else(|| item["colorId"].as_str().and_then(event_color).map(str::to_string))
+            .unwrap_or_else(|| calendar.color.clone()),
+        label: label.map(|l| l.name.clone()).filter(|n| !n.is_empty()),
         declined: me.is_some_and(|m| m["responseStatus"] == "declined"),
         free: item["transparency"] == "transparent",
         organizer: str_of(&item["organizer"]["displayName"]).or_else(|| str_of(&item["organizer"]["email"])).filter(|_| item["organizer"]["self"] != true),
@@ -699,6 +721,7 @@ impl GCal {
                     color: calendar_color(c["colorId"].as_str(), c["backgroundColor"].as_str()),
                     primary: c["primary"] == true,
                     visible: vis.get(&id).copied().unwrap_or(c["selected"] == true || c["primary"] == true),
+                    labels: Vec::new(),
                     id,
                 });
             }
@@ -714,6 +737,16 @@ impl GCal {
             return Err(err("sync", "Google returned more calendars than expected. Try again later."));
         }
         out.sort_by(|a, b| b.primary.cmp(&a.primary).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        // Each calendar's custom labels live on the calendar itself (not the list).
+        // A calendar whose labels can't be read keeps the ones it had last time.
+        let before = self.with_cache(|c| c.calendars.clone());
+        for cal in out.iter_mut() {
+            cal.labels = match self.get_json(&format!("{API}/calendars/{}?eventLabelVersion=1&fields=labelProperties", urlencode(&cal.id))) {
+                Ok(v) => parse_labels(&v),
+                Err(e) if e["code"] == "noAccount" => return Err(e),
+                Err(_) => before.iter().find(|b| b.id == cal.id).map(|b| b.labels.clone()).unwrap_or_default(),
+            };
+        }
         if gen != self.account_gen.load(Ordering::Acquire) {
             return Err(err("noAccount", "The Google account changed. Try again."));
         }
@@ -863,15 +896,37 @@ fn get_google_json(token: &str, url: &str) -> Res<Value> {
 }
 
 fn fetch_calendar_events(gate: &Gate, token: &str, cal: &CalendarInfo, tmin: &str, tmax: &str) -> Res<Vec<CalEvent>> {
+    match fetch_calendar_events_with(gate, token, cal, tmin, tmax, true) {
+        // Google refused the label request (not a sign-in or network problem): ask the old way.
+        Err(e) if e["code"] == "sync" => fetch_calendar_events_with(gate, token, cal, tmin, tmax, false),
+        other => other,
+    }
+}
+
+/// The custom labels in a Calendars.get reply ("labelProperties.eventLabels").
+fn parse_labels(v: &Value) -> Vec<EventLabel> {
+    v["labelProperties"]["eventLabels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| {
+            let color = str_of(&l["backgroundColor"])?;
+            Some(EventLabel { id: str_of(&l["id"])?, name: str_of(&l["name"]).unwrap_or_default(), color: modern(&color) })
+        })
+        .collect()
+}
+
+fn fetch_calendar_events_with(gate: &Gate, token: &str, cal: &CalendarInfo, tmin: &str, tmax: &str, labels: bool) -> Res<Vec<CalEvent>> {
     let mut out = Vec::new();
     let mut page: Option<String> = None;
     for _ in 0..MAX_PAGES {
         let mut url = format!(
-            "{API}/calendars/{}/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin={}&timeMax={}&fields={}",
+            "{API}/calendars/{}/events?singleEvents=true&orderBy=startTime&maxResults=2500&timeMin={}&timeMax={}&fields={}{}",
             urlencode(&cal.id),
             urlencode(tmin),
             urlencode(tmax),
-            urlencode(EVENT_FIELDS)
+            urlencode(if labels { EVENT_FIELDS_LABELS } else { EVENT_FIELDS }),
+            if labels { "&eventLabelVersion=1" } else { "" }
         );
         if let Some(p) = &page {
             url.push_str(&format!("&pageToken={}", urlencode(p)));
@@ -899,7 +954,7 @@ mod tests {
     use super::*;
 
     fn cal() -> CalendarInfo {
-        CalendarInfo { id: "me@example.com".into(), name: "Me".into(), color: "#039be5".into(), primary: true, visible: true }
+        CalendarInfo { id: "me@example.com".into(), name: "Me".into(), color: "#039be5".into(), primary: true, visible: true, labels: vec![EventLabel { id: "lab-1".into(), name: "Classes".into(), color: "#4285f4".into() }] }
     }
 
     #[test]
@@ -944,6 +999,22 @@ mod tests {
     }
 
     #[test]
+    fn a_labelled_event_shows_in_its_label_colour() {
+        let base = json!({ "id": "x", "summary": "CIS", "start": { "dateTime": "2026-10-26T09:00:00Z" }, "end": { "dateTime": "2026-10-26T10:00:00Z" } });
+        let mut item = base.clone();
+        item["eventLabelId"] = json!("lab-1");
+        item["colorId"] = json!("11");
+        let e = parse_event(&cal(), &item).unwrap();
+        assert_eq!((e.color.as_str(), e.label.as_deref()), ("#4285f4", Some("Classes")), "the label wins over colorId");
+        let mut unknown = base.clone();
+        unknown["eventLabelId"] = json!("not-a-label");
+        let e = parse_event(&cal(), &unknown).unwrap();
+        assert_eq!((e.color.as_str(), e.label), ("#039be5", None), "an unknown label falls back to the calendar colour");
+        let labels = parse_labels(&json!({ "labelProperties": { "eventLabels": [{ "id": "a", "name": "Classes", "backgroundColor": "#4285F4" }, { "name": "no id", "backgroundColor": "#000000" }] } }));
+        assert_eq!(labels, vec![EventLabel { id: "a".into(), name: "Classes".into(), color: "#4285f4".into() }]);
+    }
+
+    #[test]
     fn a_failed_calendar_keeps_its_cached_events() {
         let dir = std::env::temp_dir().join(format!("chrono-gcal-test-{}", new_id()));
         let g = GCal::new(dir.clone());
@@ -960,6 +1031,7 @@ mod tests {
             link: None,
             meet: None,
             color: "#039be5".into(),
+            label: None,
             declined: false,
             free: false,
             organizer: None,

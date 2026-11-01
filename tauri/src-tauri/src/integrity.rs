@@ -142,7 +142,7 @@ pub fn validate_payload(payload: &Value) -> Validation {
     if !(schema.is_finite() && schema.fract() == 0.0) || schema < 1.0 {
         errors.push("The tracker schema version is invalid.".into());
     } else if schema > CURRENT_SCHEMA as f64 {
-        errors.push(format!("Schema version {} is newer than this Chrono build supports.", jsjson::float_to_string(schema)));
+        errors.push(format!("Schema version {} is newer than this Chronus build supports.", jsjson::float_to_string(schema)));
     }
 
     let categories = match root.get("categories") {

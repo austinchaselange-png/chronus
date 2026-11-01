@@ -177,7 +177,7 @@ async function mouse() {
   const press = async (key, code, vk, modifiers = 0) => { await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: vk, modifiers }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, modifiers }); };
   const typeChars = async value => { for (const c of value) { const up = c.toUpperCase(); await send('Input.dispatchKeyEvent', { type: 'keyDown', key: c, code: `Key${up}`, windowsVirtualKeyCode: up.charCodeAt(0), text: c, unmodifiedText: c }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: c, code: `Key${up}`, windowsVirtualKeyCode: up.charCodeAt(0) }); } };
   const type = async value => { await typeChars(value); await press('Enter', 'Enter', 13); };
-  const style = key => run(`document.querySelector('.slot[data-key="${key}"]')?.style.getPropertyValue('--cell-color') || null`);
+  const style = key => run(`(c => c ? getComputedStyle(c).getPropertyValue('--cell-color').trim() || null : null)(document.querySelector('.slot[data-key="${key}"]'))`);
   const has = (key, cls) => run(`Boolean(document.querySelector('.slot[data-key="${key}"]')?.classList.contains('${cls}'))`);
   const out = {};
 
@@ -206,15 +206,17 @@ async function mouse() {
   await wait(80);
   await press('v', 'KeyV', 86, 2);
   out.pastedColor = await style(k(d1, 5));
-  out.pastedPlanned = await has(k(d1, 5), 'preplanned');
+  // The fixture is in the past: only future plans get the preplanned CSS class.
+  // Check persisted planning metadata, rather than an intentionally expired tint.
+  out.pastedPlanned = await run(`Boolean(state.days.find(d => d.date === '${d1}').planned[5])`);
   out.pastedSplit = await has(k(d1, 5), 'split');
-  out.pastedTitle = await run(`document.querySelector('.slot[data-key="${k(d1, 5)}"]')?.title || ''`);
+  out.pastedTitle = await run(`(c => { c?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); return c?.title || ''; })(document.querySelector('.slot[data-key="${k(d1, 5)}"]'))`);
   // Chrono 2.1 shows notes in a hover card, not the tooltip, so check the cell's saved note.
   out.pastedNote = await run(`state.days.find(d => d.date === '${d1}').notes[5] || ''`);
   await press('z', 'KeyZ', 90, 2);
   out.pasteUndoCleared = !(await has(k(d1, 5), 'filled')) && !(await has(k(d1, 5), 'preplanned'));
   await press('z', 'KeyZ', 90, 10);
-  out.pasteRedoRestored = await has(k(d1, 5), 'preplanned');
+  out.pasteRedoRestored = await run(`Boolean(state.days.find(d => d.date === '${d1}').planned[5])`);
   // Note editor: Alt+N opens, Ctrl+Enter adds a line, Enter saves.
   await click(await center(k(d2, 1)));
   await press('n', 'KeyN', 78, 1);
@@ -247,11 +249,11 @@ async function mouse() {
   // Relaunch: everything above must have reached disk.
   app = await launch(profile, 9335);
   const reload = {
-    copiedTitle: await app.run(`document.querySelector('.slot[data-key="${k(d1, 5)}"]')?.title || ''`),
+    copiedTitle: await app.run(`(c => { c?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); return c?.title || ''; })(document.querySelector('.slot[data-key="${k(d1, 5)}"]'))`),
     copiedNote: await app.run(`state.days.find(d => d.date === '${d1}').notes[5] || ''`),
-    copiedPlanned: await app.run(`Boolean(document.querySelector('.slot[data-key="${k(d1, 5)}"]')?.classList.contains('preplanned'))`),
+    copiedPlanned: await app.run(`Boolean(state.days.find(d => d.date === '${d1}').planned[5])`),
     copiedSplit: await app.run(`Boolean(document.querySelector('.slot[data-key="${k(d1, 5)}"]')?.classList.contains('split'))`),
-    tabbedColor: await app.run(`document.querySelector('.slot[data-key="${k(d1, 4)}"]')?.style.getPropertyValue('--cell-color') || null`),
+    tabbedColor: await app.run(`(c => c ? getComputedStyle(c).getPropertyValue('--cell-color').trim() || null : null)(document.querySelector('.slot[data-key="${k(d1, 4)}"]'))`),
     note: await app.run(`state.days.find(d=>d.date==='${d2}').notes[1]`),
   };
   errors.push(...app.consoleErrors.filter(Boolean));

@@ -1,6 +1,6 @@
 [package]
 name = "chrono-app"
-version = "2.0.0"
+version = "1.0.0"
 description = "Chrono, a private half-hour time tracker with optional Google Drive sync"
 edition = "2021"
 rust-version = "1.80"
@@ -21,10 +21,12 @@ path = "src/bin/parity.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-single-instance = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-global-shortcut = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -37,9 +39,14 @@ base64 = "0.22"
 url = "2"
 gethostname = "0.5"
 arboard = { version = "3", default-features = false }
+# Things side panel: the Things Cloud connector and sync engine, copied from the
+# Things 3 app (thing3thing/crates) into ../crates so Chrono builds on its own.
+things-cloud = { path = "../crates/things-cloud" }
+things-sync = { path = "../crates/things-sync" }
+keyring = { version = "3", features = ["windows-native"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_System_LibraryLoader", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation"] }
 
 [dev-dependencies]
 tempfile = "3"

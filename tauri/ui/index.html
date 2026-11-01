@@ -3,33 +3,32 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Chrono</title>
+  <title>Chronus</title>
   <meta name="color-scheme" content="dark light" />
   <script src="desktop-bridge.js"></script>
   <script src="theme-boot.js"></script>
-  <link rel="stylesheet" href="styles/chrono.css" />
-  <link rel="stylesheet" href="styles/shell.css" />
-  <link rel="stylesheet" href="styles/design.css" />
-  <link rel="stylesheet" href="styles/macrotrack.css" />
-  <link rel="stylesheet" href="styles/things3.css" />
-  <link rel="stylesheet" href="styles/calendar.css" />
-  <link rel="stylesheet" href="styles/polish.css" />
-  <link rel="stylesheet" href="styles/titlebar.css" />
+  <link rel="stylesheet" href="styles/tokens.css" />
+  <link rel="stylesheet" href="styles/app.css" />
 </head>
 <body>
   <header class="app-titlebar" id="app-titlebar">
     <div class="tb-left">
-      <div class="brand"><span class="brand-mark"><img src="assets/chrono-mark.png" alt="" draggable="false"></span><span class="brand-title">Chrono</span><small class="brand-version"></small></div>
+      <div class="brand"><span class="brand-mark"><img src="assets/chrono-mark.png" alt="" draggable="false"></span><span class="brand-title">Chronus</span><small class="brand-version"></small></div>
       <nav class="menubar" id="menubar" aria-label="Application menu"></nav>
       <span class="tb-sep" aria-hidden="true"></span>
       <div class="tb-group" role="toolbar" aria-label="Panels">
         <button type="button" class="tb-btn side-toggle" id="sidebar-toggle" title="Hide Sidebar (Ctrl+\)" aria-label="Toggle sidebar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M9 4.5v15M5.5 8.5h1.5M5.5 11.5h1.5"/></svg></button>
-        <button type="button" class="tb-btn" id="toggle-activities" title="Hide activities" aria-label="Toggle activities" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M15 4.5v15M18 8.5h-1M18 11.5h-1"/></svg></button>
-        <button type="button" class="tb-btn" id="toggle-calendar" title="Calendar (Ctrl+Alt+C)" aria-label="Toggle calendar" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4M16.5 3v4M3 10.5h18"/><rect x="7" y="13.5" width="3" height="3" rx=".8" fill="currentColor" stroke="none"/></svg></button>
+        <button type="button" class="tb-btn" id="toggle-activities" title="Hide activities" aria-label="Toggle activities" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5.25" width="3.5" height="3.5" rx="1"/><rect x="4" y="10.25" width="3.5" height="3.5" rx="1"/><rect x="4" y="15.25" width="3.5" height="3.5" rx="1"/><path d="M11 7h9M11 12h9M11 17h6"/></svg></button>
+        <button type="button" class="tb-btn" id="toggle-autofit" title="Fit the day to the window (turn off to zoom)" aria-label="Fit timeline to window" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8.5v-3a2 2 0 0 1 2-2h3M20.5 8.5v-3a2 2 0 0 0-2-2h-3M3.5 15.5v3a2 2 0 0 0 2 2h3M20.5 15.5v3a2 2 0 0 1-2 2h-3"/><path d="M8 12h8M10.5 9.5 8 12l2.5 2.5M13.5 9.5 16 12l-2.5 2.5"/></svg></button>
       </div>
     </div>
     <div class="tb-center"><span class="titlebar-title" id="titlebar-title"></span></div>
     <div class="tb-right">
+      <div class="tb-group tb-actions" role="toolbar" aria-label="Panels and focus">
+        <button type="button" class="tb-btn" id="toggle-calendar" title="Calendar (Ctrl+Alt+C)" aria-label="Toggle calendar" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4M16.5 3v4M3 10.5h18"/><rect x="7" y="13.5" width="3" height="3" rx=".8" fill="currentColor" stroke="none"/></svg></button>
+        <button type="button" class="tb-btn" id="toggle-things" title="Things (Ctrl+Alt+T)" aria-label="Toggle Things" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><path d="m8 12.3 2.8 2.8 5.4-6"/></svg></button>
+        <button type="button" class="tb-btn" id="toggle-macro" title="MacroTrack (Ctrl+Alt+M)" aria-label="Toggle MacroTrack" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 4.5a7.5 7.5 0 0 1 6.5 3.75"/><path d="M19.4 13.6a7.5 7.5 0 0 1-5.2 5.6"/><path d="M9.8 19.2a7.5 7.5 0 0 1-5.2-5.6"/><path d="M5.5 8.25A7.5 7.5 0 0 1 10 4.8"/></svg></button>
+      </div>
       <div class="window-controls" id="window-controls">
       <button type="button" class="wc wc-min" data-window="minimize" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 6h6"/></svg></button>
       <button type="button" class="wc wc-zoom" data-window="zoom" title="Zoom" aria-label="Zoom"><svg viewBox="0 0 12 12" aria-hidden="true"><path class="fill" d="M3.6 8.4V4.6l3.8 3.8zM8.4 3.6v3.8L4.6 3.6z"/></svg></button>
@@ -38,7 +37,7 @@
     </div>
   </header>
   <div class="shell-body">
-  <aside class="sidebar" id="sidebar" aria-label="Chrono">
+  <aside class="sidebar" id="sidebar" aria-label="Chronus">
     <nav class="nav side-nav" aria-label="Views">
       <div class="side-sel" id="side-sel" aria-hidden="true"></div>
       <div class="side-label">Track</div>
@@ -49,6 +48,8 @@
       <div class="side-label">Review</div>
       <button type="button" data-view="dashboard" class="nav-button" title="Overview (Ctrl+4)"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg><span class="nav-label">Overview</span></button>
       <button type="button" data-view="analysis" class="nav-button" title="Insights (Ctrl+5)"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h17M8 15l4-5 4 3 5-7"/></svg><span class="nav-label">Insights</span></button>
+      <button type="button" data-view="notes" class="nav-button" title="Notes (Ctrl+7)"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h9l4 4V19a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 19V5a1.5 1.5 0 0 1 1-1.5Z"/><path d="M14.5 3.5V8H19M8.5 12h7M8.5 15.5h5"/></svg><span class="nav-label">Notes</span></button>
+      <button type="button" data-view="review" class="nav-button" title="Weekly Review (Ctrl+8)"><svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 3v3M16 3v3M7.5 15.5l2.5 2 5-5"/></svg><span class="nav-label">Weekly Review</span></button>
     </nav>
     <div class="side-glance" id="side-glance"></div>
     <div class="side-foot">
@@ -68,9 +69,27 @@
   <script src="layout.js"></script>
   <script src="storage.js"></script>
   <script src="events.js"></script>
+  <script src="notes-view.js"></script>
+  <script src="review-view.js"></script>
   <script src="app.js"></script>
+  <script src="settings-view.js"></script>
   <script src="shell.js"></script>
   <script src="titlebar.js"></script>
   <script src="calendar-panel.js"></script>
+  <script src="things-panel.js"></script>
+  <script src="macrotrack-foods.js"></script>
+  <script src="macrotrack-nutrition.js"></script>
+  <script src="macrotrack-panel.js"></script>
+  <script src="quick-find.js"></script>
+  <script src="timeline-events.js"></script>
+  <script src="reminders.js"></script>
+  <script src="beta-features.js"></script>
+  <script src="recurring.js"></script>
+  <script src="quick-log.js"></script>
+  <script src="calendar-rules.js"></script>
+  <script src="extras.js"></script>
+  <script src="app-icons.js"></script>
+  <script src="sleep-wrapped.js"></script>
+  <script src="range-picker.js"></script>
 </body>
 </html>

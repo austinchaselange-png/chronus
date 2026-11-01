@@ -171,11 +171,12 @@ impl Repository {
     }
 
     fn snapshot_bytes(&mut self, bytes: &[u8], reason: &str, is_protected: bool, source_path: Option<&Path>) -> Result<Value, String> {
-        let payload: Value = serde_json::from_slice(bytes).map_err(|e| format!("Refusing to snapshot invalid tracker data: {e}"))?;
-        let validation = validate_payload(&payload);
-        if !validation.valid {
-            return Err(format!("Refusing to snapshot invalid tracker data: {}", validation.errors.join(" ")));
-        }
+        // Use the same parser as loading and migration: a valid UTF-8 BOM must
+        // not make a loaded tracker impossible to checkpoint or save. Keep the
+        // original bytes below so the recovery point is an exact copy.
+        let parsed = integrity::parse_bytes(bytes.to_vec(), "recovery snapshot").map_err(|e| format!("Refusing to snapshot invalid tracker data: {e}"))?;
+        let payload = parsed.payload;
+        let validation = parsed.validation;
         fs::create_dir_all(&self.backups_path).map_err(|e| e.to_string())?;
         let revision_id = uuid::Uuid::new_v4().to_string();
         let filename = format!("revision-{}-{}.json", safe_timestamp(), revision_id);
@@ -366,11 +367,72 @@ impl Repository {
         Ok(())
     }
 
+/// Chrono protects some recovery points automatically (big edits, activity
+    /// changes, Drive pulls, imports, restores). After 30 days that protection
+    /// lapses and they are thinned out like any other point. Points protected by
+    /// the person (Protect button or Create Recovery Point) are kept forever.
+    fn expire_auto_protection(&mut self, now: i64) {
+        const AUTO: [&str; 8] = ["bulk-edit", "confirmed-large-edit", "activity-definition-change", "drive-sync", "import", "before-restore", "schema-7-upgrade", "legacy-migration"];
+        const DAYS_30: i64 = 30 * 24 * 60 * 60 * 1000;
+        let Some(index) = self.index.as_mut() else { return };
+        for entry in index.entries.iter_mut().filter(|e| e.protected && e.has_manifest) {
+            let Some(at) = integrity::parse_timestamp_ms(&entry.timestamp) else { continue };
+            if now - at < DAYS_30 {
+                continue;
+            }
+            let manifest_file = manifest_path(&entry.path);
+            let Some(mut manifest) = read_json(&manifest_file) else { continue };
+            let reason = manifest.get("reason").map(jsjson::js_string).unwrap_or_default();
+            if jsjson::truthy(manifest.get("protectedByUser")) || !AUTO.contains(&reason.as_str()) {
+                continue;
+            }
+            manifest["protected"] = json!(false);
+            manifest["protectionExpired"] = json!(now_iso());
+            let temp = temp_path(&manifest_file);
+            if write_durable(&temp, &pretty_bytes(&manifest)).is_ok() && fs::rename(&temp, &manifest_file).is_ok() {
+                entry.protected = false;
+            } else {
+                let _ = fs::remove_file(&temp);
+            }
+        }
+    }
+
+    /// Count and size of the recovery folder, for Settings › Backups.
+    pub fn backup_stats(&self) -> (usize, u64) {
+        let mut count = 0;
+        let mut bytes = 0;
+        if let Ok(dir) = fs::read_dir(&self.backups_path) {
+            for entry in dir.flatten() {
+                let Ok(meta) = entry.metadata() else { continue };
+                if meta.is_file() {
+                    bytes += meta.len();
+                    if entry.file_name().to_string_lossy().ends_with(".json") && !entry.file_name().to_string_lossy().ends_with(".manifest.json") {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        (count, bytes)
+    }
+
+    /// Runs pruning until nothing more can go (or a generous cap), returning how many went.
+    pub fn clean_up(&mut self, now: i64) -> usize {
+        let mut total = 0;
+        for _ in 0..5000 {
+            match self.prune_revisions(now) {
+                Ok(removed) if !removed.is_empty() => total += removed.len(),
+                _ => break,
+            }
+        }
+        total
+    }
+
     pub fn prune_revisions(&mut self, now: i64) -> Result<Vec<String>, String> {
         if !self.backups_path.exists() {
             return Ok(Vec::new());
         }
         self.build_index()?;
+        self.expire_auto_protection(now);
         let entries = self.index.as_ref().map(|i| i.entries.clone()).unwrap_or_default();
         let times: Vec<RevisionTime> = entries.iter().map(|e| RevisionTime { revision_id: &e.revision_id, timestamp: &e.timestamp, protected: e.protected }).collect();
         let keep = integrity::retained_revision_ids(&times, now);
@@ -615,6 +677,7 @@ impl Repository {
             })
         };
         manifest["protected"] = json!(is_protected);
+        manifest["protectedByUser"] = json!(is_protected);
         let temp = temp_path(&manifest_file);
         write_durable(&temp, &pretty_bytes(&manifest))?;
         fs::rename(&temp, &manifest_file).map_err(|e| e.to_string())?;
@@ -645,6 +708,32 @@ mod tests {
 
     fn repo(dir: &Path) -> Repository {
         Repository::new(dir.join("time-tracker.json"), dir.join("backups"), "test".into())
+    }
+
+    #[test]
+    fn automatic_protection_expires_after_30_days_but_manual_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = repo(dir.path());
+        r.save(&tracker(), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        let auto = r.create_snapshot("bulk-edit", true).unwrap().unwrap();
+        let manual = r.create_snapshot("manual", true).unwrap().unwrap();
+        let mine = r.create_snapshot("drive-sync", true).unwrap().unwrap();
+        let mine_id = mine["revisionId"].as_str().unwrap().to_string();
+        r.set_protected(&mine_id, true).unwrap(); // protected by the person: kept
+        let later = now_ms() + 31 * 24 * 60 * 60 * 1000;
+        r.build_index().unwrap();
+        r.expire_auto_protection(later);
+        let read = |v: &Value| read_json(&manifest_path(Path::new(v["path"].as_str().unwrap()))).unwrap();
+        assert_eq!(read(&auto)["protected"], json!(false), "automatic protection lapsed");
+        assert_eq!(read(&manual)["protected"], json!(true), "Create Recovery Point stays protected");
+        assert_eq!(read(&mine)["protected"], json!(true), "Protect button stays protected");
+        // and nothing expires before 30 days
+        let auto2 = r.create_snapshot("bulk-edit", true).unwrap().unwrap();
+        r.build_index().unwrap();
+        r.expire_auto_protection(now_ms() + 29 * 24 * 60 * 60 * 1000);
+        assert_eq!(read(&auto2)["protected"], json!(true));
+        let (count, bytes) = r.backup_stats();
+        assert!(count >= 4 && bytes > 0);
     }
 
     #[test]
@@ -680,6 +769,45 @@ mod tests {
         bad["days"][0]["date"] = json!("2026-02-30");
         assert!(r.save(&bad, SaveOptions { reason: "save", protected_snapshot: false }).is_err());
         assert_eq!(fs::read(&r.file_path).unwrap(), before);
+    }
+
+    #[test]
+    fn bom_tracker_can_be_checkpointed_edited_and_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = repo(dir.path());
+        let original = tracker();
+        let original_bytes = [vec![0xef, 0xbb, 0xbf], pretty_bytes(&original)].concat();
+        fs::write(&r.file_path, &original_bytes).unwrap();
+        assert_eq!(r.load().unwrap().unwrap(), original);
+
+        let checkpoint = r.create_snapshot("manual", true).unwrap().unwrap();
+        let checkpoint_path = Path::new(checkpoint["path"].as_str().unwrap());
+        assert_eq!(fs::read(checkpoint_path).unwrap(), original_bytes);
+
+        let mut edited = original.clone();
+        edited["days"][0]["slots"][4] = json!("S");
+        r.save(&edited, SaveOptions { reason: "bulk-edit", protected_snapshot: true }).unwrap();
+        assert_eq!(content_hash(&r.load().unwrap().unwrap()), content_hash(&edited));
+        r.restore(checkpoint["revisionId"].as_str().unwrap()).unwrap();
+        assert_eq!(content_hash(&r.load().unwrap().unwrap()), content_hash(&original));
+    }
+
+    #[test]
+    fn bom_legacy_migration_preserves_source_and_exact_recovery_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = repo(dir.path());
+        let original = tracker();
+        let original_bytes = [vec![0xef, 0xbb, 0xbf], pretty_bytes(&original)].concat();
+        let source = dir.path().join("legacy.json");
+        fs::write(&source, &original_bytes).unwrap();
+
+        assert_eq!(r.migrate_from(&source).unwrap().unwrap(), original);
+        assert_eq!(fs::read(&source).unwrap(), original_bytes);
+        assert_eq!(content_hash(&r.load().unwrap().unwrap()), content_hash(&original));
+        let revisions = r.list_revisions(25);
+        assert_eq!(revisions.len(), 1);
+        assert_eq!(revisions[0]["valid"], json!(true));
+        assert_eq!(fs::read(Path::new(revisions[0]["path"].as_str().unwrap())).unwrap(), original_bytes);
     }
 
     #[test]

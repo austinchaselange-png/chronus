@@ -1,0 +1,16 @@
+# Copied from thing3thing/crates/things-sync on 2026-10-27 so Chrono builds on its own.
+[package]
+name = "things-sync"
+description = "Local cache, sync engine and safe write pipeline for Things Cloud"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+things-cloud = { path = "../things-cloud", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+log = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }

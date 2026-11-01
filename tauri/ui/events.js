@@ -89,15 +89,16 @@ function renderEventsV3() {
     const months = new Map();
     for (const e of rest) { const key = e.date.slice(0, 7); months.set(key, [...(months.get(key) || []), e]); }
     const list = [...months.entries()].map(([key, items]) => `<div class="ev-month">${esc(eventDate(`${key}-01`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</div><div class="ev-list">${items.map(e => eventRowHTML(e, now)).join('')}</div>`).join('');
-    const empty = `<div class="ev-list ev-empty"><strong>Nothing coming up</strong>Add an exam, deadline or trip with <b>New Event</b>, or right-click a future day on the Timeline or Month view.</div>`;
+    const empty = emptyPageCard('Nothing coming up', 'Add an exam, deadline or trip to count down to. You can also right-click a future day on the Timeline or Month view.', '<button class="button primary" id="ev-new-empty">' + icon('plus', 14) + ' New Event</button>');
     const sidebarSetting = `<section class="setting-section ev-settings"><h2>Sidebar</h2><div class="form-group">${settingsRow('Upcoming events in the sidebar', 'The next events by date. Pinned events always show as well, however far away they are.', `<select id="ev-sidebar-count" aria-label="Number of upcoming events in the sidebar">${EVENT_SIDEBAR_COUNTS.map(n => `<option value="${n}" ${n === count ? 'selected' : ''}>${n === 0 ? 'Pinned only' : `Next ${n}`}</option>`).join('')}</select>`)}</div></section>`;
     const pastBlock = past.length ? `<details class="ev-past"><summary>Past events (${past.length})</summary><div class="ev-list">${past.map(e => eventRowHTML(e, now)).join('')}</div></details>` : '';
     const sub = next ? `${upcoming.length} upcoming · next ${eventDaysAway(next, now) === 0 ? 'today' : eventDaysAway(next, now) === 1 ? 'tomorrow' : `in ${eventDaysAway(next, now)} days`}` : 'Exams, deadlines and trips to count down to';
-    return `<div class="page events-page"><header class="page-head"><div><h1>Upcoming</h1><div class="page-sub">${esc(sub)}</div></div><button class="button primary" id="ev-new">${icon('plus', 14)} New Event</button></header>
-      ${hero}${upcoming.length ? list : empty}${pastBlock}${sidebarSetting}</div>`;
+    return `<div class="page events-page"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-yellow)">${icon('flagUp', 18)}</span>Upcoming</h1><div class="page-sub">${esc(sub)}</div></div><button class="button primary" id="ev-new">${icon('plus', 14)} New Event</button></header>
+      ${hero}${upcoming.length ? list : empty}${pastBlock}</div>`;
 }
 function bindEvents() {
     $('#ev-new')?.addEventListener('click', () => openEventEditor());
+    $('#ev-new-empty')?.addEventListener('click', () => openEventEditor());
     $('#ev-sidebar-count')?.addEventListener('change', e => { state.preferences.sidebarEventCount = Number(e.target.value); save(); render(); });
     $$('[data-ev-edit]').forEach(b => b.onclick = () => openEventEditor({ id: b.dataset.evEdit }));
     $$('[data-ev-pin]').forEach(b => b.onclick = () => { const e = state.events.find(x => x.id === b.dataset.evPin); if (!e) return; e.pinned = !e.pinned; save(e.pinned ? 'Pinned' : 'Unpinned'); render(); });

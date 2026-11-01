@@ -7,7 +7,7 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const desktop = window.desktop || {};
   const Core = window.TimeTrackerCore;
-  const TITLES = { tracker: 'Timeline', monthly: 'Month', range: 'Range', events: 'Upcoming', dashboard: 'Overview', analysis: 'Insights', settings: 'Settings' };
+  const TITLES = { tracker: 'Timeline', monthly: 'Month', range: 'Range', events: 'Upcoming', dashboard: 'Overview', analysis: 'Insights', notes: 'Notes', review: 'Weekly Review', settings: 'Settings' };
   const appState = () => (typeof state !== 'undefined' && state && state.days ? state : null);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
   const hours = value => (Math.round(value * 10) / 10).toFixed(1);
@@ -113,6 +113,30 @@
     const wake = last ? last.wake - 24 : avgWake;
     return { hours: Math.max(6, Math.min(22, bed - wake)), bed, wake, sleep, nights: nights.length };
   }
+  const TILE_IDS = ['today', 'week', 'upcoming', 'now', 'month', 'sleep', 'streak', 'goals', 'things', 'macro'];
+  const DEFAULT_TILES = ['today', 'week', 'upcoming'];
+  function tileOrder(s) {
+    const list = s?.preferences?.sidebarTiles;
+    return Array.isArray(list) ? list.filter(id => TILE_IDS.includes(id)) : DEFAULT_TILES;
+  }
+  const shortDate = key => new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  // Settings › Sidebar lists these; the sidebar redraws as soon as they change.
+  window.ChronoGlance = {
+    tiles: [
+      ['today', 'Today', 'Hours logged today and your top activities.', '#ffd60a'],
+      ['week', 'This week', 'The week so far as one colour bar. Hover a piece to see what it is.', '#0a84ff'],
+      ['upcoming', 'Upcoming', 'Your next exams, trips and pinned events.', '#ff453a'],
+      ['now', 'Right now', 'What this half-hour is logged as, how long it has run, and what’s next.', '#30d158'],
+      ['month', 'This month', 'The month so far as one colour bar.', '#5e5ce6'],
+      ['sleep', 'Last night', 'Last night’s sleep and the week of nights before it.', '#64d2ff'],
+      ['streak', 'Streak', 'Complete days in a row, with the last two weeks as dots.', '#ff9f0a'],
+      ['goals', 'Weekly goals', 'Progress on your weekly goal groups.', '#bf5af2'],
+      ['things', 'Things', 'What’s left in your Things Today list. Click to open the Things panel.', '#0a84ff'],
+      ['macro', 'MacroTrack', 'Calories left today and your protein, fat and carbs. Click to log food.', '#30d158'],
+    ],
+    defaults: DEFAULT_TILES,
+    refresh: () => { lastGlanceMarkup = null; renderGlance(); },
+  };
   let lastGlanceMarkup = null;
   function renderGlance() {
     const el = $('#side-glance');
@@ -123,7 +147,8 @@
     // The sidebar only needs this week and the previous seven nights. Avoid
     // cloning every historical day whenever an edit updates the save indicator.
     const start = weekStart(today, s.preferences.weekStartsOn);
-    const firstNeeded = [start, addDays(today, -7)].sort()[0];
+    const tiles = tileOrder(s);
+    const firstNeeded = [start, addDays(today, -7), ...(tiles.includes('month') ? [`${today.slice(0, 8)}01`] : [])].sort()[0];
     const realizedDays = Core.realizedDays(s.days.filter(d => d.date >= firstNeeded && d.date <= today), now);
     const byDate = new Map(realizedDays.map(d => [d.date, d]));
     const historicalByDate = new Map(s.days.map(d => [d.date, d]));
@@ -167,27 +192,255 @@
     }
 
     const dateLabel = now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-    const markup = `
+    const nowSlot = Math.min(47, Math.floor(elapsedToday * 2));
+    const topCount = Math.max(0, Math.min(10, Number(s.preferences.sidebarTodayCount ?? 5) || 0));
+    const catOf = code => categories.get(code);
+    const nameOf = code => catOf(code)?.name || code;
+    const colorOf = code => catOf(code)?.color || 'var(--label-3)';
+    const slotTime = i => clock(i / 2);
+    const builders = {
+      today: () => `
       <button type="button" class="sg-block" data-go="tracker" title="Open the timeline">
         <div class="sg-head"><span>Today</span><span>${esc(dateLabel)}</span></div>
         <div class="sg-big">${hours(loggedToday)}<small>h logged</small></div>
         ${ranked.length ? `<div class="sg-stack">${ranked.map(segment).join('')}<i style="flex:${Math.max(0, elapsedToday * 2 - todaySlots.length)};background:transparent;box-shadow:none"></i></div>` : '<div class="sg-bar"></div>'}
         <div class="sg-sub"${waking ? ` title="Awake from ${clock(waking.wake)} to a projected ${clock(waking.bed)} bedtime (average of the last ${waking.nights} nights). Sleep isn't counted toward the percentage."` : ''}>${waking ? `${Math.round(Math.min(1, awakeLogged / waking.hours) * 100)}% of ${hours(waking.hours)} h waking day` : elapsedToday > 0 ? `${Math.round(Math.min(1, loggedToday / elapsedToday) * 100)}% of the ${hours(elapsedToday)} h so far` : 'The day has just started'}</div>
-        ${awakeRanked.length ? `<div class="sg-rows">${awakeRanked.slice(0, 5).map(row).join('')}</div>` : `<div class="sg-empty">${ranked.length ? 'Only sleep logged so far today.' : 'Nothing logged yet today.'}</div>`}
-      </button>
-      <button type="button" class="sg-block" data-go="dashboard" title="Open Overview">
-        <div class="sg-head"><span>This week</span><span>${Math.round(coverage * 100)}% covered</span></div>
-        <div class="sg-big">${hours(weekLogged)}<small>h logged</small></div>
-        <div class="sg-bar"><i style="width:${coverage * 100}%"></i></div>
-        <div class="sg-sub">${complete} complete day${complete === 1 ? '' : 's'}${streak >= 2 ? ` · ${streak} in a row` : ''}</div>
-      </button>
-      ${typeof eventsGlanceHTML === 'function' ? eventsGlanceHTML() : ''}`;
+        ${topCount === 0 ? '' : awakeRanked.length ? `<div class="sg-rows">${awakeRanked.slice(0, topCount).map(row).join('')}</div>` : `<div class="sg-empty">${ranked.length ? 'Only sleep logged so far today.' : 'Nothing logged yet today.'}</div>`}
+      </button>`,
+      // The week (or month) so far as one bar: each activity's share of the time
+      // that has passed, untracked time left clear. Hovering a piece names it.
+      week: () => stackTile({ title: 'This week', right: `${shortDate(start)} – ${shortDate(addDays(start, 6))}`, go: 'dashboard', goTitle: 'Open Overview', days: weekDays, elapsed: weekElapsed }),
+      month: () => {
+        const first = `${today.slice(0, 8)}01`;
+        const days = realizedDays.filter(d => d.date >= first && d.date <= today);
+        const elapsed = (Number(today.slice(8)) - 1) * 24 + elapsedToday;
+        return stackTile({ title: 'This month', right: now.toLocaleDateString(undefined, { month: 'long' }), go: 'monthly', goTitle: 'Open Month', days, elapsed });
+      },
+      upcoming: () => (typeof eventsGlanceHTML === 'function' ? eventsGlanceHTML() : ''),
+      now: () => {
+        const raw = historicalByDate.get(today)?.slots || [];
+        const at = raw[nowSlot];
+        const current = at && at !== 'X' ? at : null;
+        let from = nowSlot;
+        if (current) while (from > 0 && raw[from - 1] === current) from--;
+        let last = -1;
+        if (!current) for (let i = nowSlot - 1; i >= 0; i--) if (raw[i] && raw[i] !== 'X') { last = i; break; }
+        let next = null;
+        for (let i = nowSlot + 1; i < 48; i++) if (raw[i] && raw[i] !== 'X' && raw[i] !== current) { next = i; break; }
+        const nowLabel = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+        const runHours = current ? (elapsedToday - from / 2) : 0;
+        return `
+      <button type="button" class="sg-block sg-now" data-go="tracker" title="Open the timeline">
+        <div class="sg-head"><span>Right now</span><span>${esc(nowLabel)}</span></div>
+        ${current
+          ? `<div class="sg-now-act"><i class="swatch" style="background:${esc(colorOf(current))}"></i><span>${esc(nameOf(current))}</span></div><div class="sg-sub">Since ${slotTime(from)} · ${hours(runHours)} h so far</div>`
+          : `<div class="sg-now-act is-empty"><span>Nothing logged yet</span></div><div class="sg-sub">${last >= 0 ? `Last: ${esc(nameOf(raw[last]))}, until ${slotTime(last + 1)}` : 'Select this half-hour to log it.'}</div>`}
+        ${next != null ? `<div class="sg-next"><span>Up next</span><i class="swatch" style="background:${esc(colorOf(raw[next]))}"></i><b>${esc(nameOf(raw[next]))}</b><em>${slotTime(next)}</em></div>` : ''}
+      </button>`;
+      },
+      sleep: () => {
+        const sleep = sleepCodes;
+        const nights = [];
+        for (let n = 7; n >= 1; n--) { const date = addDays(today, -n); const map = date >= firstNeeded ? byDate : historicalByDate; const night = sleep.size ? nightOf(map, date, sleep) : null; nights.push({ date, night }); }
+        const lastIndex = nights.map(x => !!x.night).lastIndexOf(true), last = lastIndex >= 0 ? nights[lastIndex].night : null;
+        const lastName = lastIndex === 6 || lastIndex < 0 ? 'Last night' : `${new Date(`${nights[lastIndex].date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long' })} night`;
+        const logged = nights.filter(x => x.night);
+        const avg = logged.length ? logged.reduce((t, x) => t + x.night.wake - x.night.bed, 0) / logged.length : 0;
+        const bars = nights.map(({ date, night }, i) => { const h = night ? night.wake - night.bed : 0; const day = new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' }); return `<i class="${i === lastIndex ? 'last' : ''}${night ? '' : ' none'}" style="--h:${Math.min(1, h / 10)}" data-seg="${esc(night ? `${day} night · ${hours(h)} h, ${clock(night.bed)} – ${clock(night.wake)}` : `${day} night · not logged`)}"></i>`; }).join('');
+        return `
+      <button type="button" class="sg-block sg-sleep" data-go="analysis" title="Open Insights">
+        <div class="sg-head"><span>${lastName}</span><span>${last ? `${clock(last.bed)} – ${clock(last.wake)}` : ''}</span></div>
+        <div class="sg-big">${last ? hours(last.wake - last.bed) : '–'}<small>h asleep</small></div>
+        <div class="sg-nights" aria-hidden="true">${bars}</div>
+        <div class="sg-sub">${logged.length ? `${hours(avg)} h average over ${logged.length} night${logged.length === 1 ? '' : 's'}` : sleep.size ? 'No sleep logged this week.' : 'Add an activity with “sleep” in its name.'}</div>
+      </button>`;
+      },
+      streak: () => {
+        const dots = [];
+        for (let n = 13; n >= 0; n--) {
+          const date = addDays(today, -n), day = date === today ? byDate.get(date) : historicalByDate.get(date);
+          const ratio = day ? Core.completion(day).ratio : 0;
+          const label = new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+          dots.push(`<i class="${ratio === 1 ? 'full' : ratio > 0 ? 'part' : ''}${date === today ? ' today' : ''}" data-seg="${esc(`${label} · ${ratio === 1 ? 'complete' : `${Math.round(ratio * 100)}% logged`}`)}"></i>`);
+        }
+        let best = 0, run = 0;
+        for (let n = 60; n >= 0; n--) { const date = addDays(today, -n), day = date === today ? byDate.get(date) : historicalByDate.get(date); run = day && Core.completion(day).ratio === 1 ? run + 1 : 0; best = Math.max(best, run); }
+        // Badges for streak lengths ever reached, and the next one to aim for.
+        const MILESTONES = [3, 7, 14, 30, 60, 100, 365];
+        let ever = 0, r2 = 0, prevDate = null;
+        for (const d of [...(state.days || [])].sort((x, y) => (x.date < y.date ? -1 : 1))) {
+          if (d.date > today) break;
+          const ok = Core.completion(d).ratio === 1;
+          r2 = ok ? (prevDate && addDays(prevDate, 1) === d.date ? r2 + 1 : 1) : 0;
+          prevDate = ok ? d.date : null;
+          ever = Math.max(ever, r2);
+        }
+        ever = Math.max(ever, best, streak);
+        const earned = MILESTONES.filter(m => ever >= m), next = MILESTONES.find(m => streak < m);
+        const badges = earned.length ? `<div class="sg-badges">${earned.map(m => `<span class="sg-badge${streak >= m ? ' live' : ''}" title="${m}-day streak ${streak >= m ? '(now)' : 'reached'}">${m}</span>`).join('')}</div>` : '';
+        return `
+      <button type="button" class="sg-block sg-streak" data-go="monthly" title="Open Month">
+        <div class="sg-head"><span>Streak</span><span>${best > streak ? `best ${best}` : ''}</span></div>
+        <div class="sg-big">${streak}<small>day${streak === 1 ? '' : 's'} in a row</small></div>
+        <div class="sg-dots" aria-hidden="true">${dots.join('')}</div>
+        ${badges}<div class="sg-sub">${streak ? (next ? `${next - streak} more for the ${next}-day badge.` : 'Fill in today to keep it going.') : 'Fill in every half-hour of a day to start one.'}</div>
+      </button>`;
+      },
+      // From the Things panel (things-panel.js keeps window.ChronoThings current).
+      things: () => {
+        const T = window.ChronoThings, v = T?.view;
+        if (!v || !T.status?.connected) return `
+      <button type="button" class="sg-block sg-things" data-things title="Open the Things panel">
+        <div class="sg-head"><span>Things</span><span></span></div>
+        <div class="sg-empty">Open the Things panel to connect your account.</div>
+      </button>`;
+        const all = [...v.day, ...v.evening], left = all.filter(i => !i.done);
+        const due = i => i.deadline && i.deadline <= v.today;
+        const rows = left.slice(0, 4).map(i => `<div class="sg-row sg-todo"><i class="sg-box"></i><span>${esc(i.title)}</span>${due(i) ? '<b class="now">Due</b>' : '<b></b>'}</div>`).join('');
+        return `
+      <button type="button" class="sg-block sg-things" data-things title="Open the Things panel">
+        <div class="sg-head"><span>Things</span><span>${all.length ? `${all.length - left.length} of ${all.length} done` : 'Today'}</span></div>
+        <div class="sg-big">${left.length}<small>to-do${left.length === 1 ? '' : 's'} left today</small></div>
+        ${all.length ? `<div class="sg-bar"><i style="width:${(all.length - left.length) / all.length * 100}%;background:var(--t-blue)"></i></div>` : ''}
+        ${rows ? `<div class="sg-rows">${rows}</div>` : `<div class="sg-empty">${all.length ? 'All done for today.' : 'Nothing in Today.'}</div>`}
+        ${left.length > 4 ? `<div class="sg-sub">and ${left.length - 4} more</div>` : ''}
+      </button>`;
+      },
+      // From the MacroTrack panel (macrotrack-panel.js keeps window.ChronoMacro current).
+      macro: () => {
+        const M = window.ChronoMacro;
+        if (!M || !M.found) return `
+      <button type="button" class="sg-block sg-macro" data-macro title="Open the MacroTrack panel">
+        <div class="sg-head"><span>MacroTrack</span><span></span></div>
+        <div class="sg-empty">${M?.error ? esc(M.error) : 'Open MacroTrack once to set it up.'}</div>
+      </button>`;
+        const t = M.totals, tg = M.targets, left = tg ? Math.round(tg.kcal - t.kcal) : null;
+        const bar = (k, label, col) => { const f = tg?.[k] ? Math.min(1, t[k] / tg[k]) : 0; return `<div class="sg-goal"><div class="sg-goal-top"><span>${label}</span><b>${Math.round(t[k])}${tg ? ` / ${Math.round(tg[k])}` : ''}${k === 'kcal' ? '' : ' g'}</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${col}"></i></div></div>`; };
+        return `
+      <button type="button" class="sg-block sg-macro" data-macro title="Open the MacroTrack panel">
+        <div class="sg-head"><span>MacroTrack</span><span>${M.entries ? `${M.entries} logged` : 'Today'}</span></div>
+        <div class="sg-big">${left == null ? Math.round(t.kcal) : Math.abs(left).toLocaleString()}<small>${left == null ? 'kcal eaten' : left >= 0 ? 'kcal left' : 'kcal over'}</small></div>
+        ${bar('p', 'Protein', 'var(--mt-pro)')}${bar('f', 'Fat', 'var(--mt-fat)')}${bar('c', 'Carbs', 'var(--mt-carb)')}
+      </button>`;
+      },
+      goals: () => {
+        const targets = (s.goals?.groupTargets || []).filter(g => g.weeklyHours > 0);
+        const actGoals = (s.goals?.activityTargets || []).filter(g => g.hours > 0 && categories.get(g.code));
+        const byGroup = new Map();
+        for (const d of weekDays) for (const code of loggedSlots(d)) { const g = catOf(code)?.group; if (g) byGroup.set(g, (byGroup.get(g) || 0) + 0.5); }
+        const colorOfGroup = g => (s.categories || []).find(c => c.group === g && c.active && c.code !== 'X')?.color || 'var(--t-blue)';
+        const rows = targets.slice(0, 4).map(g => { const got = byGroup.get(g.group) || 0, f = Math.min(1, got / g.weeklyHours); return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(g.group)}</span><b>${hours(got)} / ${hours(g.weeklyHours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOfGroup(g.group))}"></i></div></div>`; }).join('');
+        const todayCodes = loggedSlots(byDate.get(today)), weekCodes = weekDays.flatMap(d => loggedSlots(d));
+        const actRows = actGoals.slice(0, 4).map(g => { const got = (g.period === 'day' ? todayCodes : weekCodes).filter(c => c === g.code).length / 2, f = Math.min(1, got / g.hours); return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(nameOf(g.code))}${g.period === 'day' ? ' today' : ''}</span><b>${hours(got)} / ${hours(g.hours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOf(g.code))}"></i></div></div>`; }).join('');
+        return `
+      <button type="button" class="sg-block sg-goals" data-go="dashboard" title="Open Overview">
+        <div class="sg-head"><span>Weekly goals</span><span>${targets.length ? `${targets.filter(g => (byGroup.get(g.group) || 0) >= g.weeklyHours).length} of ${targets.length} met` : ''}</span></div>
+        ${rows + actRows || '<div class="sg-empty">Set goals in Settings › Goals.</div>'}
+      </button>`;
+      },
+    };
+    function stackTile({ title, right, go, goTitle, days, elapsed }) {
+      const counts = new Map();
+      for (const d of days) for (const code of loggedSlots(d)) counts.set(code, (counts.get(code) || 0) + 1);
+      const ranked = [...counts.entries()].sort((x, y) => y[1] - x[1]);
+      const logged = ranked.reduce((t, [, n]) => t + n, 0) / 2;
+      const total = Math.max(elapsed, logged, 0.5);
+      const pct = h => `${Math.round(h / total * 100)}%`;
+      const pieces = ranked.map(([code, n]) => `<i style="flex:${n};background:${esc(colorOf(code))}" data-seg="${esc(nameOf(code))}" data-val="${hours(n / 2)} h · ${pct(n / 2)}" data-color="${esc(colorOf(code))}"></i>`).join('');
+      const gap = Math.max(0, elapsed - logged);
+      const rest = gap > 0 ? `<i class="sg-gap" style="flex:${gap * 2}" data-seg="Not logged" data-val="${hours(gap)} h · ${pct(gap)}"></i>` : '';
+      return `
+      <button type="button" class="sg-block sg-span" data-go="${go}" title="${goTitle}">
+        <div class="sg-head"><span>${title}</span><span>${esc(right)}</span></div>
+        <div class="sg-big">${hours(logged)}<small>h logged</small></div>
+        <div class="sg-stack sg-hover">${pieces}${rest}</div>
+        <div class="sg-sub" data-idle="">${elapsed > 0 ? `${Math.round(Math.min(1, logged / elapsed) * 100)}% of the ${hours(elapsed)} h so far` : 'Just started'}</div>
+      </button>`;
+    }
+    // Unlogged-time nudge above the tiles (Settings › General › Reminders).
+    let nudge = '';
+    if (s.preferences.gapNudge !== false && typeof unloggedRunsToday === 'function') {
+      const raw = historicalByDate.get(today)?.slots || [];
+      const first = raw.findIndex(v => v && v !== 'X');
+      const runs = unloggedRunsToday(first >= 0 ? first : 16);
+      const slots = runs.reduce((n, r) => n + r.to - r.from + 1, 0);
+      let dismissed = '';
+      try { dismissed = sessionStorage.getItem('chrono.nudge') || ''; } catch {}
+      if (slots >= 3 && dismissed !== `${today}:${slots}`) nudge = `<div class="sg-nudge" data-nudge-key="${today}:${slots}"><span><b>${hours(slots / 2)} h</b> unlogged today</span><button type="button" data-nudge="fill" title="Select the latest unlogged time and choose an activity">Fill</button><button type="button" class="x" data-nudge="x" aria-label="Dismiss">×</button></div>`;
+    }
+    // Each tile sits in a wrapper that can be dragged to reorder (saved to sidebarTiles).
+    const markup = nudge + tiles.map(id => { const html = builders[id]?.() || ''; return html.trim() ? `<div class="sg-tile" data-tile="${id}" draggable="true">${html}</div>` : ''; }).join('');
     if (markup !== lastGlanceMarkup) {
       el.innerHTML = markup;
       lastGlanceMarkup = markup;
     }
   }
+  // Hovering a piece of a bar (or a night, or a day dot) shows what it is in the
+  // tile's bottom line; leaving puts the usual line back.
+  const glance = $('#side-glance');
+  function readout(piece) {
+    const block = piece?.closest('.sg-block'), sub = block?.querySelector('.sg-sub');
+    if (!sub) return;
+    if (!block.classList.contains('is-reading')) sub.dataset.idle = sub.innerHTML;
+    block.classList.add('is-reading');
+    block.querySelectorAll('[data-seg].on').forEach(el => el.classList.remove('on'));
+    piece.classList.add('on');
+    sub.innerHTML = `<span class="sg-read">${piece.dataset.color ? `<i class="swatch" style="background:${esc(piece.dataset.color)}"></i>` : ''}<span>${esc(piece.dataset.seg)}</span>${piece.dataset.val ? `<b>${esc(piece.dataset.val)}</b>` : ''}</span>`;
+  }
+  function endReadout(block) {
+    if (!block?.classList.contains('is-reading')) return;
+    block.classList.remove('is-reading');
+    block.querySelectorAll('[data-seg].on').forEach(el => el.classList.remove('on'));
+    const sub = block.querySelector('.sg-sub');
+    if (sub && sub.dataset.idle != null) sub.innerHTML = sub.dataset.idle;
+  }
+  glance.addEventListener('mouseover', event => { const piece = event.target.closest('[data-seg]'); if (piece) readout(piece); else endReadout(event.target.closest('.sg-block')); });
+  glance.addEventListener('mouseout', event => { const block = event.target.closest('.sg-block'); if (block && !block.contains(event.relatedTarget)) endReadout(block); });
+  // Drag a tile to move it; the order is saved like Settings › Sidebar's arrows.
+  let dragTile = null;
+  glance.addEventListener('dragstart', event => {
+    const tile = event.target.closest?.('.sg-tile');
+    if (!tile) return;
+    dragTile = tile.dataset.tile;
+    tile.classList.add('dragging');
+    event.dataTransfer.effectAllowed = 'move';
+    try { event.dataTransfer.setData('text/plain', dragTile); } catch {}
+  });
+  glance.addEventListener('dragover', event => {
+    const over = event.target.closest?.('.sg-tile');
+    if (!dragTile || !over) return;
+    event.preventDefault();
+    const r = over.getBoundingClientRect(), after = event.clientY > r.top + r.height / 2;
+    glance.querySelectorAll('.drop-before, .drop-after').forEach(el => el.classList.remove('drop-before', 'drop-after'));
+    if (over.dataset.tile !== dragTile) over.classList.add(after ? 'drop-after' : 'drop-before');
+  });
+  const endDrag = () => { glance.querySelectorAll('.dragging, .drop-before, .drop-after').forEach(el => el.classList.remove('dragging', 'drop-before', 'drop-after')); dragTile = null; };
+  glance.addEventListener('drop', event => {
+    const over = event.target.closest?.('.sg-tile');
+    if (!dragTile || !over || over.dataset.tile === dragTile) { endDrag(); return; }
+    event.preventDefault();
+    const after = over.classList.contains('drop-after'), order = tileOrder(appState()).filter(id => id !== dragTile);
+    order.splice(order.indexOf(over.dataset.tile) + (after ? 1 : 0), 0, dragTile);
+    endDrag();
+    if (typeof setPreference === 'function') setPreference('sidebarTiles', order);
+    window.ChronoGlance.refresh();
+  });
+  glance.addEventListener('dragend', endDrag);
+  window.addEventListener('chrono:things', () => { if (tileOrder(appState()).includes('things')) window.ChronoGlance.refresh(); });
+  window.addEventListener('chrono:macro', () => { if (tileOrder(appState()).includes('macro')) window.ChronoGlance.refresh(); });
   $('#side-glance').addEventListener('click', event => {
+    const nudgeBtn = event.target.closest('[data-nudge]');
+    if (nudgeBtn) {
+      const box = nudgeBtn.closest('.sg-nudge');
+      if (nudgeBtn.dataset.nudge === 'x') { try { sessionStorage.setItem('chrono.nudge', box.dataset.nudgeKey); } catch {} box.remove(); return; }
+      const raw = appState()?.days.find(d => d.date === Core.localDateKey(new Date()))?.slots || [];
+      const first = raw.findIndex(v => v && v !== 'X');
+      const run = unloggedRunsToday(first >= 0 ? first : 16).at(-1);
+      if (run) selectSlots(Core.localDateKey(new Date()), run.from, run.to, { pick: true });
+      return;
+    }
+    if (event.target.closest('[data-things]')) { window.ChronoThings?.open?.() ?? document.getElementById('toggle-things')?.click(); return; }
+    if (event.target.closest('[data-macro]')) { window.ChronoMacro?.open?.() ?? document.getElementById('toggle-macro')?.click(); return; }
     const target = event.target.closest('[data-go]');
     if (target && typeof switchView === 'function') switchView(target.dataset.go);
   });
@@ -213,6 +466,12 @@
       if (!pill) { pill = document.createElement('span'); pill.className = 'now-pill'; pill.setAttribute('aria-hidden', 'true'); head.appendChild(pill); }
       pill.style.left = left;
       pill.textContent = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).replace(/\s?([AP])M$/i, (_, p) => p.toLowerCase());
+      // An hour label the pill would cover (e.g. "Noon" around midday) steps aside.
+      const box = pill.getBoundingClientRect();
+      for (const label of head.querySelectorAll('.time-head.labeled span')) {
+        const r = label.getBoundingClientRect();
+        label.classList.toggle('under-now', r.width > 0 && r.right > box.left - 4 && r.left < box.right + 4);
+      }
     }
   }
   function watchGrid() {
@@ -370,6 +629,9 @@
   }
   new MutationObserver(update).observe($('#app'), { childList: true });
   new MutationObserver(update).observe(document.body, { attributes: true, attributeFilter: ['data-page', 'data-compact-nav'] });
+  // Showing or hiding the activities pane (or the calendar) changes no markup, so
+  // only the pane flag needs refreshing.
+  new MutationObserver(updateRailFlag).observe(document.body, { attributes: true, attributeFilter: ['data-activity-rail', 'class'] });
   let glanceQueued = false;
   new MutationObserver(() => {
     if (glanceQueued) return;

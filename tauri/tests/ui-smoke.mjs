@@ -1,0 +1,100 @@
+// UI smoke test: serves ui/ on a local port, opens it in headless Edge (or
+// Chrome), visits every page, every Settings tab, both side panels, Quick Find
+// and the Weekly Review, and fails if the page throws or logs an error.
+// Uses sample data only; it never touches %APPDATA%\Chrono.
+//   node tests/ui-smoke.mjs            (exit code 0 = pass)
+//   node tests/ui-smoke.mjs --shots    (also saves screenshots to tests/results/smoke)
+import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, '..', 'ui');
+const shots = process.argv.includes('--shots') ? join(here, 'results', 'smoke') : null;
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const server = createServer((req, res) => {
+  const path = normalize(join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname === '/' ? '/index.html' : new URL(req.url, 'http://x').pathname)));
+  if (!path.startsWith(root) || !existsSync(path)) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'content-type': types[extname(path)] || 'application/octet-stream' });
+  res.end(readFileSync(path));
+}).listen(0);
+const port = server.address().port;
+
+const browsers = ['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Google/Chrome/Application/chrome.exe'];
+const exe = browsers.find(existsSync);
+if (!exe) { console.error('No Edge or Chrome found.'); process.exit(2); }
+const debugPort = 9800 + Math.floor(Math.random() * 150);
+const browser = spawn(exe, ['--headless=new', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'chrono-smoke-'))}`, '--window-size=1440,900', 'about:blank'], { stdio: 'ignore' });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let target;
+for (let i = 0; i < 60 && !target; i++) { try { target = (await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json()).find(t => t.type === 'page'); } catch {} if (!target) await sleep(200); }
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise(r => ws.addEventListener('open', r));
+let id = 0; const waits = new Map(), problems = [];
+ws.addEventListener('message', m => {
+  const d = JSON.parse(m.data);
+  if (d.id && waits.has(d.id)) { waits.get(d.id)(d); waits.delete(d.id); }
+  if (d.method === 'Runtime.exceptionThrown') problems.push('exception: ' + (d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text).split('\n')[0]);
+  if (d.method === 'Runtime.consoleAPICalled' && d.params.type === 'error') problems.push('console.error: ' + d.params.args.map(a => a.value ?? a.description).join(' ').slice(0, 200));
+});
+const send = (method, params = {}) => new Promise(r => { const i = ++id; waits.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const run = async (label, expr) => {
+  const r = await send('Runtime.evaluate', { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true });
+  if (r.result?.exceptionDetails) problems.push(`${label}: ` + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text).split('\n')[0]);
+  return r.result?.result?.value;
+};
+const shot = async name => { if (!shots) return; mkdirSync(shots, { recursive: true }); const r = await send('Page.captureScreenshot', { format: 'png' }); writeFileSync(join(shots, name + '.png'), Buffer.from(r.result.data, 'base64')); };
+
+await send('Page.enable'); await send('Runtime.enable');
+await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await send('Page.navigate', { url: `http://localhost:${port}/` });
+await sleep(2500);
+const checks = [];
+const step = async (label, expr, expect) => { const before = problems.length; const value = await run(label, expr); await sleep(350); const ok = problems.length === before && (expect ? expect(value) : true); checks.push([ok, label, ok ? '' : JSON.stringify(value)]); await shot(label.replace(/[^a-z0-9]+/gi, '-')); };
+
+for (const theme of ['dark', 'light']) {
+  await step(`${theme} appearance`, `state.preferences.appearance = '${theme}'; applyTheme(); render(); return document.documentElement.dataset.theme`, v => v === theme);
+  for (const view of ['tracker', 'monthly', 'range', 'events', 'dashboard', 'analysis', 'notes', 'review'])
+    await step(`${theme} ${view}`, `await switchView('${view}'); return document.querySelector('#app').children.length`, n => n > 0);
+  for (const tab of ['general', 'timeline', 'goals', 'activities', 'sidebar', 'accounts', 'data', 'recurring', 'beta', 'about'])
+    await step(`${theme} settings ${tab}`, `await openSettings('${tab}'); return !!document.querySelector('[data-pane="${tab}"]:not([hidden])')`, v => v === true);
+}
+await step('calendar panel', `await switchView('tracker'); document.getElementById('toggle-calendar').click(); await new Promise(r => setTimeout(r, 900)); return !!document.querySelector('.cal-panel')`, v => v);
+await step('things panel', `document.getElementById('toggle-things').click(); await new Promise(r => setTimeout(r, 900)); return !!document.querySelector('.th-panel') && !document.querySelector('.cal-panel')`, v => v);
+await step('things open a to-do', `document.querySelector('[data-expand]')?.click(); await new Promise(r => setTimeout(r, 300)); return !!document.querySelector('.th-item.open')`, v => v);
+await step('macrotrack panel', `document.getElementById('toggle-macro').click(); await new Promise(r => setTimeout(r, 900)); return !!document.querySelector('.mt-panel') && !document.querySelector('.th-panel:not(.mt-panel)') && !!document.querySelector('.mt-summary')`, v => v);
+await step('macrotrack search shows matches', `document.querySelector('[data-act=add]').click(); await new Promise(r => setTimeout(r, 300)); const q = document.getElementById('mt-q'); q.value = 'pb & j'; q.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(r => setTimeout(r, 400)); const first = document.querySelector('[data-food] .th-title')?.textContent || ''; await new Promise(r => setTimeout(r, 50)); globalThis.__mtFirst = first; return [first, [...document.querySelectorAll('.mt-results .th-sub')].map(h => h.textContent).join('|')]`, ([t, heads]) => /peanut butter/i.test(t) && heads.includes('Common foods'));
+await step('macrotrack search and log', `const before = document.querySelectorAll('.mt-entry').length; if (!document.getElementById('mt-q')) document.querySelector('[data-act=add]').click(); await new Promise(r => setTimeout(r, 300)); const q = document.getElementById('mt-q'); q.value = 'cup of coffee'; q.dispatchEvent(new Event('input', { bubbles: true })); await new Promise(r => setTimeout(r, 300)); document.querySelector('[data-food]').click(); await new Promise(r => setTimeout(r, 300)); document.querySelector('[data-act=log]').click(); await new Promise(r => setTimeout(r, 500)); return document.querySelectorAll('.mt-entry').length - before`, n => n === 1);
+await step('macrotrack quick add', `document.querySelector('[data-tab=quick]').click(); await new Promise(r => setTimeout(r, 300)); const k = document.getElementById('mt-q-kcal'); k.value = '450'; k.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-act=log-quick]').click(); await new Promise(r => setTimeout(r, 500)); return [...document.querySelectorAll('.mt-entry .th-title')].some(e => e.textContent === 'Quick add')`, v => v);
+await step('macrotrack edit and delete', `const n = document.querySelectorAll('.mt-entry').length; document.querySelector('.mt-entry [data-expand]').click(); await new Promise(r => setTimeout(r, 300)); document.querySelector('[data-del]').click(); await new Promise(r => setTimeout(r, 500)); return n - document.querySelectorAll('.mt-entry').length`, n => n === 1);
+await step('macrotrack closes when things opens', `document.getElementById('toggle-things').click(); await new Promise(r => setTimeout(r, 600)); const ok = !document.querySelector('.mt-panel'); document.getElementById('toggle-things').click(); await new Promise(r => setTimeout(r, 300)); return ok`, v => v);
+await step('quick find', `window.ChronoQuickFind.open(); const i = document.getElementById('qf-input'); i.value = 'time'; i.dispatchEvent(new Event('input')); await new Promise(r => setTimeout(r, 200)); const n = document.querySelectorAll('.qf-item').length; window.ChronoQuickFind.close(); return n`, n => n > 0);
+await step('edit a cell and save', `await switchView('tracker'); const before = localStorage.getItem('time-tracker-state'); const code = state.categories.find(c => c.code !== 'X' && c.active).code; await selectSlots(localDateKey(), 2, 3); assignSelection(code); for (let i = 0; i < 20 && localStorage.getItem('time-tracker-state') === before; i++) await new Promise(r => setTimeout(r, 250)); const saved = JSON.parse(localStorage.getItem('time-tracker-state') || 'null'); return !!saved && saved.days.find(d => d.date === localDateKey())?.slots[2] === code`, v => v === true);
+await step('recurring block shows', `await switchView('tracker'); const c = state.categories.find(x => x.active && x.code !== 'X').code; state.recurring.push({ id: 'rtest', code: c, days: [0,1,2,3,4,5,6], from: 46, to: 47, start: null, end: null, paused: false, skip: [] }); window.ChronoRecurring.refresh(); await new Promise(r => setTimeout(r, 300)); const n = document.querySelectorAll('.rec-pill').length; state.recurring = state.recurring.filter(r => r.id !== 'rtest'); return n`, n => n > 0);
+await step('project picker', `await selectSlots(localDateKey(), 4, 5); window.ChronoBeta.openProjectPicker(); const ok = !!document.querySelector('.project-picker'); document.querySelector('.project-picker')?.remove(); return ok`, v => v);
+await step('csv round trip', `const rows = window.ChronoExtras.parseCSV(window.ChronoExtras.toCSV().slice(1)); return rows.length > 1 && rows[0][0] === 'date'`, v => v);
+await step('phone summary', `return window.ChronoExtras.phoneHTML().length`, n => n > 500);
+await step('mood panel', `await switchView('analysis'); await new Promise(r => setTimeout(r, 300)); return !!document.querySelector('.mood-panel')`, v => v);
+await step('month review', `reviewMode = 'month'; await switchView('review'); const ok = !!document.querySelector('.rv-mode'); reviewMode = 'year'; render(); await new Promise(r => setTimeout(r, 200)); const y = !!document.querySelector('.rv-mode'); reviewMode = 'week'; return ok && y`, v => v);
+await step('app icon picker', `await openSettings('general'); await new Promise(r => setTimeout(r, 300)); const n = document.querySelectorAll('[data-app-icon]').length; document.querySelector('[data-app-icon="ring-hands"]').click(); await new Promise(r => setTimeout(r, 300)); const ok = state.preferences.appIcon === 'ring-hands'; document.querySelector('[data-app-icon="dial"]').click(); document.querySelector('#app-icon-group').scrollIntoView(); return ok && n`, n => n >= 20);
+await step('insights heatmap fits', `selectedPeriod = 'Last 90 Days'; await switchView('analysis'); await new Promise(r => setTimeout(r, 400)); const s = document.querySelector('.heat-scroll'); const ok = !!s && s.scrollWidth <= s.clientWidth + 1; return ok`, v => v === true);
+await step('sleep panel', `selectedPeriod = 'Last 90 Days'; await switchView('analysis'); await new Promise(r => setTimeout(r, 300)); return !!document.querySelector('.sleep-panel')`, v => v);
+await step('year wrapped', `reviewMode = 'year'; await switchView('review'); await new Promise(r => setTimeout(r, 300)); document.getElementById('open-wrapped')?.click(); await new Promise(r => setTimeout(r, 300)); const ok = !!document.querySelector('.page-wrapped'); reviewMode = 'week'; return ok`, v => v);
+await step('overview all time fits', `selectedPeriod = 'All Time'; await switchView('dashboard'); await new Promise(r => setTimeout(r, 400)); const b = document.querySelector('.ovd-bars'); const ok = !!b && b.scrollWidth <= b.clientWidth + 1; selectedPeriod = 'Last 7 Days'; return ok`, v => v === true);
+await step('hide notes page', `await openSettings('sidebar'); const sw = document.querySelector('[data-sidebar-page="notes"]'); sw.checked = false; sw.dispatchEvent(new Event('change', { bubbles: true })); const hid = document.querySelector('.side-nav [data-view="notes"]').hidden; sw.checked = true; sw.dispatchEvent(new Event('change', { bubbles: true })); return hid && !document.querySelector('.side-nav [data-view="notes"]').hidden`, v => v === true);
+await step('autofit off shows zoom', `await switchView('tracker'); document.getElementById('toggle-autofit').click(); await new Promise(r => setTimeout(r, 400)); const ok = !!document.getElementById('grid-zoom'); document.getElementById('toggle-autofit').click(); await new Promise(r => setTimeout(r, 300)); return ok && !document.getElementById('grid-zoom')`, v => v === true);
+await step('zoom slider look', `setAutoFit(false); await new Promise(r => setTimeout(r, 400)); return !!document.getElementById('grid-zoom')`, v => v);
+await step('autofit back on', `setAutoFit(true); await new Promise(r => setTimeout(r, 300)); return !document.getElementById('grid-zoom')`, v => v);
+await step('range picker', `await switchView('range'); await new Promise(r => setTimeout(r, 300)); document.getElementById('range-pill').click(); await new Promise(r => setTimeout(r, 200)); const ok = document.querySelectorAll('.rp-day').length === 42 && window.ChronoRangePicker.parse('10/5/2026') === '2026-10-05' && window.ChronoRangePicker.parse('Oct 5 2026') === '2026-10-05'; return ok`, v => v === true);
+await step('insights top', `selectedPeriod = 'Last 90 Days'; await switchView('analysis'); await new Promise(r => setTimeout(r, 300)); document.getElementById('app').scrollTop = 0; document.querySelector('#app > .page').scrollTop = 0; const c = document.querySelector('.combinations-panel'); return c ? [...c.querySelectorAll('*')].filter(e => { const s = getComputedStyle(e); return (parseFloat(s.borderTopWidth) > 0 || parseFloat(s.borderBottomWidth) > 0) && e.offsetHeight < 4; }).map(e => e.className).join('|') + ' :: ' + c.nextElementSibling?.className : 'none'`, v => true);
+await step('every sidebar tile', `state.preferences.sidebarTiles = ['today','week','upcoming','now','month','sleep','streak','goals','things','macro']; window.ChronoGlance.refresh(); await new Promise(r => setTimeout(r, 300)); return document.querySelectorAll('#side-glance .sg-tile').length`, n => n >= 9);
+
+ws.close(); browser.kill(); server.close();
+for (const [ok, label, extra] of checks) console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${extra ? '  ' + extra : ''}`);
+if (problems.length) { console.log('\nErrors seen:'); for (const p of [...new Set(problems)]) console.log('  ' + p); }
+const failed = checks.filter(c => !c[0]).length + (problems.length ? 1 : 0);
+console.log(`\n${checks.length - checks.filter(c => !c[0]).length}/${checks.length} checks passed${problems.length ? `, ${new Set(problems).size} error(s)` : ''}.`);
+process.exit(failed ? 1 : 0);

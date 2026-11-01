@@ -17,6 +17,10 @@ function shortcutLabel(spec) {
 }
 const svgIcon = (body, size = 16) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const ICONS = {
+    grid: '<g transform="scale(.6667)" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></g>',
+    chart: '<g transform="scale(.6667)" stroke-width="2"><path d="M4 4v16h17M8 15l4-5 4 3 5-7"/></g>',
+    notes: '<g transform="scale(.6667)" stroke-width="2"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></g>',
+    flagUp: '<g transform="scale(.6667)" stroke-width="2"><path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/></g>',
     plus: '<path d="M8 3.25v9.5M3.25 8h9.5"/>',
     layers: '<rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M2.9 13.1 13.1 2.9"/>',
     minusCircle: '<circle cx="8" cy="8" r="5.75"/><path d="M5.5 8h5"/>',
@@ -112,6 +116,37 @@ function readableText(hex) {
     readableTextCache.set(hex, out);
     return out;
 }
+// Cell colours come from one generated stylesheet with a rule per activity
+// (class k<id> for the main colour, q<id> for the second activity), not from an
+// inline style on each of the thousands of cells: much less markup to parse
+// and style on every redraw. Ids are per code and never reused.
+const cellColorIds = new Map();
+let cellColorKey = '';
+function cellColorId(code) { if (!cellColorIds.has(code))
+    cellColorIds.set(code, cellColorIds.size + 1); return cellColorIds.get(code); }
+function cellColorClasses(category, secondaryCategory, filled, split) {
+    return `${filled ? ` k${category ? cellColorId(category.code) : 0}` : ''}${split ? ` q${secondaryCategory ? cellColorId(secondaryCategory.code) : 0}` : ''}`;
+}
+function ensureCellColorSheet() {
+    if (!state)
+        return;
+    const key = document.documentElement.dataset.theme + '|' + state.categories.map(c => `${c.code}=${c.color}`).join('|');
+    if (key === cellColorKey)
+        return;
+    cellColorKey = key;
+    let css = '.slot.k0{--cell-color:#636366;--cell-text:#ffffff}.slot.q0{--secondary-color:#636366}';
+    for (const c of state.categories) {
+        const id = cellColorId(c.code), color = uiColor(c.color) || '#636366';
+        css += `.slot.k${id}{--cell-color:${color};--cell-text:${readableText(color)}}.slot.q${id}{--secondary-color:${color}}`;
+    }
+    let sheet = document.getElementById('cell-colors');
+    if (!sheet) {
+        sheet = document.createElement('style');
+        sheet.id = 'cell-colors';
+        document.head.appendChild(sheet);
+    }
+    sheet.textContent = css;
+}
 function uiColor(hex) {
     hex = hexColor(hex);
     if (!hex || document.documentElement.dataset.theme !== 'dark')
@@ -205,7 +240,7 @@ const dateLabel = d => FORMAT.short.format(dateObj(d));
 const localDateKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 let toastTimer = null;
 // The tracker grows with the calendar: days through the end of the current year are
-// added when needed, and the view refreshes when the date changes while Chrono is open.
+// added when needed, and the view refreshes when the date changes while Chronus is open.
 function emptyDay(date) { return { date, slots: Array(Core.SLOT_COUNT).fill(null), secondarySlots: Array(Core.SLOT_COUNT).fill(null), notes: Array(Core.SLOT_COUNT).fill(null), planned: Array(Core.SLOT_COUNT).fill(false), mood: null, energy: null, legacyMood: null }; }
 function ensureDaysThroughToday() {
     const today = localDateKey();
@@ -288,12 +323,15 @@ function applyPreferences() {
         setVar(root, '--text-' + value, value * textScale + 'px');
     setData('compactNav', String(state.preferences.compactNav));
     setData('shadeToday', String(state.preferences.shadeToday !== false));
+    setData('gridPalette', state.preferences.gridPalette === 'classic' ? 'classic' : 'things');
+    setData('navIcons', state.preferences.navIcons === 'mono' ? 'mono' : 'color');
     setData('layoutProfile', profile);
     setData('activityRail', state.preferences.showActivityRail === false ? 'hidden' : 'visible');
     setData('page', currentView);
     $('#app').classList.toggle('full-width', ['tracker', 'range', 'monthly', 'analysis'].includes(currentView));
     $('#app').classList.toggle('grid-view', ['tracker', 'range', 'monthly'].includes(currentView));
     applyTheme();
+    ensureCellColorSheet();
     fitCells();
     scheduleViewportFit();
 }
@@ -316,7 +354,11 @@ function fitCells() {
         }
     }
     const css = getComputedStyle(root), fixed = ['--day-col', '--date-col', '--mood-col'].reduce((total, name) => total + (parseFloat(css.getPropertyValue(name)) || 0), 0);
-    const width = Math.max(MIN_CELL_WIDTH, Math.floor((view.clientWidth - fixed - 4) / Core.SLOT_COUNT * 100) / 100);
+    // Auto-fit (default) fills the window; with it off, the zoom slider sets the width
+    // (100% = 30 px per half-hour) and the grid scrolls sideways.
+    const width = state.preferences.autoFit === false
+        ? Math.max(8, Math.round(30 * state.preferences.timelineZoom) / 100)
+        : Math.max(MIN_CELL_WIDTH, Math.floor((view.clientWidth - fixed - 4) / Core.SLOT_COUNT * 100) / 100);
     const height = Math.round(Math.max(16, Math.min(cellHeightCap, width * 1.2)) * 10) / 10;
     const key = `${width}/${height}`;
     if (key === lastFit)
@@ -339,6 +381,10 @@ function scheduleViewportFit() {
         renderFillHandle(); });
 }
 window.addEventListener('resize', scheduleViewportFit);
+// Cell tooltips are filled in as the pointer arrives, so grid markup stays small.
+document.addEventListener('pointerover', event => { const cell = event.target.closest?.('.slot[data-key]'); if (!cell || !state)
+    return; const [date, raw] = cell.dataset.key.split('|'), day = dayByDate(date); if (day)
+    cell.title = cellTitle(day, Number(raw)); }, { passive: true });
 // Each grid view remembers where it was scrolled; a view opened for the first time
 // lands on today (or the latest logged day) instead of the first of January.
 const viewScroll = new Map();
@@ -386,14 +432,16 @@ async function keepUnsavedCopy(snapshot, version) { if (version <= keptUnsavedVe
 catch {
     return false;
 } }
-async function persistPendingSave(version, metadata = {}) { const snapshot = JSON.parse(JSON.stringify(state)); snapshot.updatedAt = new Date().toISOString();
+async function persistPendingSave(version, metadata = {}) {
+// One JSON.stringify of the tracker, sent as is: no deep copy of the whole state first.
+const updatedAt = new Date().toISOString(), text = JSON.stringify({ ...state, updatedAt }), snapshot = { updatedAt, get payload() { return JSON.parse(text); } };
 // The generation this snapshot was taken from travels with it through the queue.
 const generation = Storage.currentGeneration?.(); if (Number.isInteger(generation)) metadata = { ...metadata, generation };
-const operation = saveQueue.catch(() => { }).then(() => Storage.save(snapshot, metadata)); saveQueue = operation; try {
+const operation = saveQueue.catch(() => { }).then(() => Storage.save(text, metadata)); saveQueue = operation; try {
     const result = await operation;
     if (result?.cancelled) {
         // Refused because Drive replaced the tracker meanwhile: the edit is kept as a recovery point, not dropped.
-        const kept = result.stale ? await keepUnsavedCopy(snapshot, version) : false;
+        const kept = result.stale ? await keepUnsavedCopy(snapshot.payload, version) : false;
         if (version === saveVersion) {
             savePending = false;
             const stored = await Storage.load() || await Storage.loadInitial();
@@ -468,7 +516,12 @@ function selectedPoint() { const days = visibleGridDays(); if (activePoint) {
         return activePoint;
 } return selectionBounds?.current || selectionBounds?.anchor || Core.selectionBoundsFromKeys(selection, days)?.anchor || null; }
 function setActivePoint(point) { activePoint = point ? { row: Number(point.row), slot: Number(point.slot) } : null; paintSelection(); }
-function snapshotKeys(keys) { return [...new Set(keys)].map(key => { const [date, raw] = String(key).split('|'), day = dayByDate(date), index = Number(raw); return day && index >= 0 && index < Core.SLOT_COUNT ? { key, day, index, before: { slot: day.slots[index] ?? null, secondarySlot: day.secondarySlots?.[index] ?? null, note: day.notes[index] ?? null, planned: Boolean(day.planned?.[index]) } } : null; }).filter(Boolean); }
+// Per-cell extras (Beta): planned code and project tag. Arrays are created only when needed.
+function setCellExtras(day, index, plan, project) {
+    if (plan !== undefined && (plan !== null || Array.isArray(day.plan))) { if (!Array.isArray(day.plan)) day.plan = Array(48).fill(null); day.plan[index] = plan; }
+    if (project !== undefined && (project !== null || Array.isArray(day.projects))) { if (!Array.isArray(day.projects)) day.projects = Array(48).fill(null); day.projects[index] = project; }
+}
+function snapshotKeys(keys) { return [...new Set(keys)].map(key => { const [date, raw] = String(key).split('|'), day = dayByDate(date), index = Number(raw); return day && index >= 0 && index < Core.SLOT_COUNT ? { key, day, index, before: { slot: day.slots[index] ?? null, secondarySlot: day.secondarySlots?.[index] ?? null, note: day.notes[index] ?? null, planned: Boolean(day.planned?.[index]), plan: day.plan?.[index] ?? null, project: day.projects?.[index] ?? null } } : null; }).filter(Boolean); }
 function updateHistoryControls() { const undo = $('#undo-edit'), redo = $('#redo-edit'); if (undo)
     undo.disabled = !editHistory.undo.length; if (redo)
     redo.disabled = !editHistory.redo.length; }
@@ -478,7 +531,7 @@ function performEdit({ label, affectedKeys, apply, recordHistory = true, persist
     const snapshots = snapshotKeys(affectedKeys), categoriesBefore = state.categories.map(category => ({ ...category }));
     try {
         apply(snapshots);
-        const changes = snapshots.map(item => ({ key: item.key, before: item.before, after: { slot: item.day.slots[item.index] ?? null, secondarySlot: item.day.secondarySlots?.[item.index] ?? null, note: item.day.notes[item.index] ?? null, planned: Boolean(item.day.planned?.[item.index]) } })).filter(change => change.before.slot !== change.after.slot || change.before.secondarySlot !== change.after.secondarySlot || change.before.note !== change.after.note || change.before.planned !== change.after.planned);
+        const changes = snapshots.map(item => ({ key: item.key, before: item.before, after: { slot: item.day.slots[item.index] ?? null, secondarySlot: item.day.secondarySlots?.[item.index] ?? null, note: item.day.notes[item.index] ?? null, planned: Boolean(item.day.planned?.[item.index]), plan: item.day.plan?.[item.index] ?? null, project: item.day.projects?.[item.index] ?? null } })).filter(change => change.before.slot !== change.after.slot || change.before.secondarySlot !== change.after.secondarySlot || change.before.note !== change.after.note || change.before.planned !== change.after.planned || change.before.plan !== change.after.plan || change.before.project !== change.after.project);
         for (const change of changes) {
             if (change.after.slot !== null && change.after.slot !== undefined && !cat(change.after.slot))
                 throw new Error(`Edit contains unknown activity code “${change.after.slot}”.`);
@@ -497,8 +550,11 @@ function performEdit({ label, affectedKeys, apply, recordHistory = true, persist
         if (recordHistory && (changes.length || categoriesChanged))
             Core.recordEdit(editHistory, { label, changes, metadata: categoriesChanged ? { categoriesBefore, categoriesAfter: state.categories.map(category => ({ ...category })) } : null });
         updateHistoryControls();
+        if (selection.size)
+            paintSelectionShapes();
         if (persist && (changes.length || categoriesChanged))
             save('Saving…', saveMetadata);
+        window.ChronoBeta?.refreshAway();
         return changes;
     }
     catch (error) {
@@ -507,6 +563,7 @@ function performEdit({ label, affectedKeys, apply, recordHistory = true, persist
             Core.ensureSecondarySlots(item.day)[item.index] = item.before.secondarySlot;
             item.day.notes[item.index] = item.before.note;
             item.day.planned[item.index] = item.before.planned;
+            setCellExtras(item.day, item.index, item.before.plan, item.before.project);
         }
         state.categories = categoriesBefore;
         for (const item of snapshots)
@@ -579,6 +636,48 @@ function syncGridFocus(key) {
     if (focused !== next && (!focused || focused === document.body || focused.classList?.contains('slot')))
         next.focus({ preventScroll: true });
 }
+// The selection is drawn as rounded shapes, one per run of selected cells in a row,
+// inset and rounded like the activity blocks (not as squares over whole cells). They
+// are placed with the same arithmetic as the now line, so resizing keeps them aligned.
+let selectionShapes = [];
+const cellPad = (cell, side) => {
+    const filled = cell.classList.contains('filled');
+    if (side === 'left')
+        return filled ? (cell.classList.contains('run-start') ? 'calc(var(--gx) + .75px)' : '0px') : (cell.classList.contains('hour-start') ? 'calc(var(--gx) + .75px)' : 'var(--gx)');
+    return filled ? (cell.classList.contains('run-end') ? 'calc(var(--gx) + .75px)' : '0px') : 'var(--gx)';
+};
+function paintSelectionShapes() {
+    for (const shape of selectionShapes)
+        shape.remove();
+    selectionShapes = [];
+    if (!selection.size)
+        return;
+    const rows = new Map();
+    for (const key of selection) {
+        const cell = cellByKey(key);
+        if (!cell?.parentElement)
+            continue;
+        if (!rows.has(cell.parentElement))
+            rows.set(cell.parentElement, []);
+        rows.get(cell.parentElement).push([Number(cell.dataset.slot), cell]);
+    }
+    for (const [row, cells] of rows) {
+        cells.sort((a, b) => a[0] - b[0]);
+        for (let start = 0, k = 1; k <= cells.length; k++) {
+            if (k < cells.length && cells[k][0] === cells[k - 1][0] + 1)
+                continue;
+            const [first, firstCell] = cells[start], [last, lastCell] = cells[k - 1], padLeft = cellPad(firstCell, 'left');
+            const shape = document.createElement('i');
+            shape.className = 'sel-shape';
+            shape.setAttribute('aria-hidden', 'true');
+            shape.style.left = `calc(var(--day-col) + var(--date-col) + var(--slot-w, var(--slot)) * ${first} + ${padLeft})`;
+            shape.style.width = `calc(var(--slot-w, var(--slot)) * ${last - first + 1} - ${padLeft} - ${cellPad(lastCell, 'right')})`;
+            row.appendChild(shape);
+            selectionShapes.push(shape);
+            start = k;
+        }
+    }
+}
 function paintSelection() {
     for (const key of paintedSelection) {
         if (selection.has(key))
@@ -628,6 +727,7 @@ function paintSelection() {
     paintedSelection = selection;
     paintedBoundary = nextBoundary;
     paintedActiveKey = visibleActiveKey;
+    paintSelectionShapes();
     renderFillHandle();
 }
 function updateRectangle(cell) { if (!dragState)
@@ -636,6 +736,39 @@ function updateRectangle(cell) { if (!dragState)
     dragState.moved = true; dragState.current = p; activePoint = p; selectionBounds = { anchor: dragState.anchor, current: p }; selection = new Set(Core.rectangleKeys(dragState.days, dragState.anchor, p)); paintSelection(); updateSelectionUI(); }
 function finishDrag() { if (!dragState)
     return; dragState = null; paintSelection(); }
+// Selects half-hours on the Timeline (switching to it, and loading earlier days if
+// needed) and optionally opens the activity picker on them. Used by Quick Find, the
+// unlogged-time nudge and the calendar blocks on the grid.
+async function selectSlots(date, from, to, { pick = false } = {}) {
+    if (!['tracker', 'monthly', 'range'].includes(currentView)) await switchView('tracker');
+    let days = visibleGridDays(), row = days.findIndex(d => d.date === date);
+    for (let tries = 0; row < 0 && tries < 24 && document.getElementById('load-earlier') && (!days[0] || days[0].date > date); tries++) { showEarlierDays(); days = visibleGridDays(); row = days.findIndex(d => d.date === date); }
+    if (row < 0) { toast('That day isn’t on the Timeline'); return false; }
+    const a = { row, slot: Math.min(from, to) }, b = { row, slot: Math.max(from, to) };
+    selection = new Set(Core.rectangleKeys(days, a, b));
+    selectionBounds = { anchor: a, current: b };
+    activePoint = b;
+    paintSelection();
+    updateSelectionUI();
+    const cell = cellByKey(`${date}|${a.slot}`);
+    cell?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    cell?.focus({ preventScroll: true });
+    if (pick && cell) openPicker(cell, 'actual');
+    return true;
+}
+// Today's unlogged half-hours from waking until now: [{from, to}] runs, longest first.
+function unloggedRunsToday(minSlot = 0) {
+    const today = state.days.find(d => d.date === localDateKey());
+    if (!today) return [];
+    const now = new Date(), upto = Math.min(47, now.getHours() * 2 + Math.floor(now.getMinutes() / 30) - 1), runs = [];
+    let start = -1;
+    for (let i = minSlot; i <= upto + 1; i++) {
+        const empty = i <= upto && !today.slots[i];
+        if (empty && start < 0) start = i;
+        if (!empty && start >= 0) { runs.push({ from: start, to: i - 1 }); start = -1; }
+    }
+    return runs;
+}
 function resetSelection() { selection = new Set(); selectionBounds = null; dragState = null; fillState = null; activePoint = null; paintSelection(); updateSelectionUI(); }
 function boundsForCurrentSelection() { return selectionBounds ? Core.selectionBounds(selectionBounds.anchor, selectionBounds.current) : Core.selectionBoundsFromKeys(selection, visibleGridDays()); }
 function renderFillHandle() {
@@ -792,6 +925,7 @@ function undoEdit() { const edit = Core.undoEdit(editHistory); if (!edit) {
             Core.ensureSecondarySlots(item.day)[item.index] = change.before.secondarySlot ?? null;
             item.day.notes[item.index] = change.before.note;
             item.day.planned[item.index] = change.before.planned;
+            setCellExtras(item.day, item.index, change.before.plan, change.before.project);
         }
     } if (edit.metadata?.categoriesBefore)
         state.categories = edit.metadata.categoriesBefore.map(category => ({ ...category })); } }); selection = new Set(changeByKey.keys()); selectionBounds = Core.selectionBoundsFromKeys(selection, visibleGridDays()); paintSelection(); updateSelectionUI(); restoreScrollPosition(scroll); updateHistoryControls(); toast(`Undid ${edit.label || 'edit'}`); return true; }
@@ -805,11 +939,19 @@ function redoEdit() { const edit = Core.redoEdit(editHistory); if (!edit) {
             Core.ensureSecondarySlots(item.day)[item.index] = change.after.secondarySlot ?? null;
             item.day.notes[item.index] = change.after.note;
             item.day.planned[item.index] = change.after.planned;
+            setCellExtras(item.day, item.index, change.after.plan, change.after.project);
         }
     } if (edit.metadata?.categoriesAfter)
         state.categories = edit.metadata.categoriesAfter.map(category => ({ ...category })); } }); selection = new Set(changeByKey.keys()); selectionBounds = Core.selectionBoundsFromKeys(selection, visibleGridDays()); paintSelection(); updateSelectionUI(); restoreScrollPosition(scroll); updateHistoryControls(); toast(`Redid ${edit.label || 'edit'}`); return true; }
 function clearSelection() { resetSelection(); $('#floating-picker')?.classList.add('hidden'); closeQuickEntry(); }
-function setZoom(value) { const next = Number(value); state.preferences.timelineZoom = Math.max(20, Math.min(150, Number.isFinite(next) ? next : 54)); applyPreferences(); $$('#grid-zoom,#settings-zoom').forEach(i => i.value = state.preferences.timelineZoom); $$('.zoom-value').forEach(e => e.textContent = `${state.preferences.timelineZoom}%`); save(); }
+function setAutoFit(on) {
+    state.preferences.autoFit = on; lastFit = ''; save(); render(); fitCells();
+    const b = document.getElementById('toggle-autofit'); if (b) b.setAttribute('aria-pressed', String(on));
+    toast(on ? 'Timeline fits the window' : 'Zoom with the slider next to Undo');
+}
+document.getElementById('toggle-autofit')?.addEventListener('click', () => setAutoFit(state.preferences.autoFit === false));
+window.addEventListener('chrono:ready', () => document.getElementById('toggle-autofit')?.setAttribute('aria-pressed', String(state.preferences.autoFit !== false)));
+function setZoom(value) { const next = Number(value); state.preferences.timelineZoom = Math.max(20, Math.min(150, Number.isFinite(next) ? next : 54)); applyPreferences(); lastFit = ''; fitCells(); $$('#grid-zoom,#settings-zoom').forEach(i => i.value = state.preferences.timelineZoom); $$('.zoom-value').forEach(e => e.textContent = `${state.preferences.timelineZoom}%`); save(); }
 function bindRailResize() { if (window.__chronoRailResizeBound)
     return; window.__chronoRailResizeBound = true; let startX = 0, startWidth = 0, pointerId = null; const stop = e => { if (pointerId === null || e?.pointerId !== undefined && e.pointerId !== pointerId)
     return; pointerId = null; dispatchEditor({ type: 'END_RESIZE_RAIL' }); document.body.classList.remove('resizing-rail'); window.removeEventListener('pointermove', move, true); window.removeEventListener('pointerup', stop, true); window.removeEventListener('pointercancel', stop, true); window.removeEventListener('blur', stop); save(); paintSelection(); }; const move = e => { if (pointerId === null || e.pointerId !== pointerId)
@@ -823,9 +965,12 @@ catch { } window.addEventListener('pointermove', move, true); window.addEventLis
 function scrollToTodayOrLatest() { scrollToToday('auto'); }
 // Adjacent half-hours with the same primary, secondary and planned state read as one
 // continuous block. Edges are recomputed for an edited cell and its two neighbours.
+// Neighbouring half-hours draw as one block only when they match in every way that
+// shows: activity, second activity, pre-planned and note. A stretch with its own note
+// (or none, inside a noted block) therefore reads as its own piece of the same activity.
 function sameRun(day, a, b) { if (b < 0 || b >= Core.SLOT_COUNT)
     return false; const va = day.slots[a], vb = day.slots[b]; if (!va || va === 'X' || va !== vb)
-    return false; return (day.secondarySlots?.[a] ?? null) === (day.secondarySlots?.[b] ?? null) && Boolean(day.planned?.[a]) === Boolean(day.planned?.[b]); }
+    return false; return (day.secondarySlots?.[a] ?? null) === (day.secondarySlots?.[b] ?? null) && Boolean(day.planned?.[a]) === Boolean(day.planned?.[b]) && (day.notes[a] || null) === (day.notes[b] || null); }
 const noteEnds = (day, index) => Boolean(day.notes[index]) && !(day.notes[index + 1] === day.notes[index] && sameRun(day, index, index + 1));
 function runClasses(day, index) { const value = day.slots[index]; if (!value || value === 'X')
     return noteEnds(day, index) ? ' note-end' : ''; return `${sameRun(day, index, index - 1) ? '' : ' run-start'}${sameRun(day, index, index + 1) ? '' : ' run-end'}${noteEnds(day, index) ? ' note-end' : ''}`; }
@@ -842,17 +987,11 @@ function syncRunEdges(day, index) { for (const i of [index - 1, index, index + 1
 } }
 function syncCell(day, index) { syncRunEdges(day, index); const cell = cellByKey(`${day.date}|${index}`); if (!cell)
     return; if (focusedGridKey === `${day.date}|${index}`)
-    cell.setAttribute('aria-label', cellSpokenName(focusedGridKey)); const value = day.slots[index], secondary = day.secondarySlots?.[index] ?? null, category = cat(value), secondaryCategory = cat(secondary), filled = value && value !== 'X', split = filled && Core.validSecondary(value, secondary), planned = Boolean(day.planned?.[index]); cell.classList.toggle('filled', Boolean(filled)); cell.classList.toggle('split', Boolean(split)); cell.classList.toggle('slot-x', value === 'X'); cell.classList.toggle('has-note', Boolean(day.notes[index])); cell.classList.toggle('preplanned', planned); if (filled) {
-    cell.style.setProperty('--cell-color', uiColor(category?.color) || '#636366');
-    cell.style.setProperty('--cell-text', readableText(uiColor(category?.color) || '#636366'));
-}
-else {
-    cell.style.removeProperty('--cell-color');
-    cell.style.removeProperty('--cell-text');
-} if (split)
-    cell.style.setProperty('--secondary-color', uiColor(secondaryCategory?.color) || '#636366');
-else
-    cell.style.removeProperty('--secondary-color'); cell.innerHTML = state.preferences.showCodes ? (split ? `<span class="primary-code">${esc(value)}</span><span class="secondary-code">${esc(secondary)}</span>` : esc(value ?? '')) : ''; const description = split ? `${category?.name || value} and ${secondaryCategory?.name || secondary} (simultaneous)` : category?.name || (value === 'X' ? 'Not tracked' : 'Unlogged'); cell.title = `${slotLabels[index]} · ${description}${planned ? ' · Pre-planned' : ''}${day.notes[index] ? ' · Note' : ''}`; }
+    cell.setAttribute('aria-label', cellSpokenName(focusedGridKey)); const value = day.slots[index], secondary = day.secondarySlots?.[index] ?? null, category = cat(value), secondaryCategory = cat(secondary), filled = value && value !== 'X', split = filled && Core.validSecondary(value, secondary), planned = Core.isFuturePlanned(day, index); cell.classList.toggle('filled', Boolean(filled)); cell.classList.toggle('split', Boolean(split)); cell.classList.toggle('slot-x', value === 'X'); cell.classList.toggle('has-note', Boolean(day.notes[index])); cell.classList.toggle('preplanned', planned); for (const name of [...cell.classList])
+    if (/^[kq]\d+$/.test(name))
+        cell.classList.remove(name); const colors = cellColorClasses(category, secondaryCategory, filled, split).trim(); if (colors)
+    cell.classList.add(...colors.split(' ')); cell.innerHTML = state.preferences.showCodes ? (split ? `<span class="primary-code">${esc(value)}</span><span class="secondary-code">${esc(secondary)}</span>` : esc(value ?? '')) : ''; if (cell.hasAttribute('title'))
+    cell.title = cellTitle(day, index); }
 function assignSelection(code, planned = false) { if (!selection.size) {
     toast('Select time first');
     return;
@@ -860,7 +999,23 @@ function assignSelection(code, planned = false) { if (!selection.size) {
         day.slots[index] = code;
         Core.ensureSecondarySlots(day)[index] = null;
         day.planned[index] = Boolean(planned);
+        // Plan vs actual (Beta): remember what was planned, even after it is logged over.
+        if (planned) { if (!Array.isArray(day.plan)) day.plan = Array(48).fill(null); day.plan[index] = code; }
     } } }); Core.updateRecent(state, code); assignmentMode = 'actual'; pickerPurpose = 'primary'; closeQuickEntry(); $('#floating-picker')?.classList.add('hidden'); paintSelection(); restoreScrollPosition(scroll); toast(`${cells.length} block${cells.length === 1 ? '' : 's'} ${planned ? 'pre-planned' : 'updated'}`); }
+// Log a range on one date without touching the selection or view (calendar
+// rules, background tools). Only empty cells are filled unless overwrite is set.
+function logSlots(date, from, to, code, { planned = false, overwrite = false, label = 'Log activity', history = true } = {}) {
+    const day = dayByDate(date);
+    if (!day || !cat(code)) return 0;
+    const keys = [];
+    for (let i = Math.max(0, from); i <= Math.min(47, to); i++) if (overwrite || !day.slots[i] || (day.planned[i] && !planned)) keys.push(`${date}|${i}`);
+    if (!keys.length) return 0;
+    performEdit({ label, affectedKeys: keys, recordHistory: history, apply: items => { for (const { day: d, index } of items) {
+        d.slots[index] = code; Core.ensureSecondarySlots(d)[index] = null; d.planned[index] = Boolean(planned);
+        if (planned) { if (!Array.isArray(d.plan)) d.plan = Array(48).fill(null); d.plan[index] = code; }
+    } } });
+    return keys.length;
+}
 function assignSecondary(code) { if (!selection.size)
     return toast('Select time first'); const keys = [...selection], eligible = selectedCells().every(({ day, index }) => Core.validSecondary(day.slots[index], code)); if (!eligible)
     return toast('Every selected cell needs a different primary activity'); const scroll = captureScrollPosition(); performEdit({ label: 'Assign secondary activity', affectedKeys: keys, apply: items => { for (const { day, index } of items)
@@ -998,15 +1153,18 @@ function showNoteCard(cell) {
     while (right < Core.SLOT_COUNT - 1 && day.notes[right + 1] === note) right++;
     const keys = Array.from({ length: right - left + 1 }, (_, n) => `${date}|${left + n}`), act = noteActivity(keys);
     hideNoteCard();
-    document.body.insertAdjacentHTML('beforeend', `<div class="note-card" id="note-card" role="tooltip"><div class="note-card-head"><span class="note-swatch" style="${act.color ? `background:${act.color}` : ''}"></span><strong>${esc(act.name)}</strong><span>${esc(`${slotLabels[left]}–${slotLabels[right + 1] || '12:00 AM'}`)}</span></div><p>${esc(note)}</p></div>`);
+    document.body.insertAdjacentHTML('beforeend', `<div class="note-card" id="note-card" role="tooltip" style="--note-tint:${act.color || 'var(--label-3)'}"><div class="note-card-head"><span class="note-swatch"></span><strong>${esc(act.name)}</strong><span>${esc(`${slotLabels[left]}–${slotLabels[right + 1] || '12:00 AM'}`)}</span></div><p>${esc(note)}</p></div>`);
     const card = document.getElementById('note-card'), r = cell.getBoundingClientRect();
     card.style.left = `${Math.max(8, Math.min(innerWidth - card.offsetWidth - 8, r.left + r.width / 2 - card.offsetWidth / 2))}px`;
     card.style.top = `${r.top - card.offsetHeight - 8 < 48 ? r.bottom + 8 : r.top - card.offsetHeight - 8}px`;
 }
-document.addEventListener('mouseover', e => { const cell = e.target.closest?.('.time-grid .slot.has-note'); if (!cell) { if (!e.target.closest?.('#note-card')) hideNoteCard(); return; } if (document.getElementById('note-card')?.dataset.key === cell.dataset.key) return; clearTimeout(noteCardTimer); noteCardTimer = setTimeout(() => { if (cell.isConnected && cell.matches(':hover') && !dragState) { showNoteCard(cell); const card = document.getElementById('note-card'); if (card) card.dataset.key = cell.dataset.key; } }, 380); }, { passive: true });
+document.addEventListener('mouseover', e => { const cell = e.target.closest?.('.time-grid .slot.has-note'); if (!cell) { if (!e.target.closest?.('#note-card')) hideNoteCard(); return; } if (document.getElementById('note-card')?.dataset.key === cell.dataset.key) return; clearTimeout(noteCardTimer); noteCardTimer = setTimeout(() => { if (cell.isConnected && cell.matches(':hover') && !dragState) { showNoteCard(cell); const card = document.getElementById('note-card'); if (card) card.dataset.key = cell.dataset.key; } }, 260); }, { passive: true });
 document.addEventListener('pointerdown', hideNoteCard, true);
 document.addEventListener('scroll', hideNoteCard, { capture: true, passive: true });
-function closeNoteEditor() { commitActiveNote = null; document.querySelector('#note-sheet')?.remove(); dispatchEditor({ type: 'CLOSE_NOTE' }); }
+// When the note editor closes, an Enter that follows straight after (a double press, or the
+// key still repeating) must not open the activity picker and overwrite the block.
+let noteClosedAt = 0;
+function closeNoteEditor() { commitActiveNote = null; if (document.querySelector('#note-sheet')) noteClosedAt = Date.now(); document.querySelector('#note-sheet')?.remove(); dispatchEditor({ type: 'CLOSE_NOTE' }); }
 // Notes. A note belongs to half-hours, so it can cover a whole block of the same
 // activity or just part of it. The editor asks which: one cell or its whole block, and
 // for a selection across several blocks, one shared note or a separate note per block.
@@ -1032,6 +1190,48 @@ function noteSpanLabel(keys) {
 function noteActivity(keys) { const [date, i] = keys[0].split('|'), day = dayByDate(date), code = day?.slots[Number(i)], c = cat(code); return { name: code === 'X' ? 'Not tracked' : c?.name || 'Unlogged', color: c && code !== 'X' ? uiColor(c.color) : null }; }
 function notesIn(keys) { return keys.map(key => { const [date, i] = key.split('|'); return { key, note: dayByDate(date)?.notes[Number(i)] || '' }; }); }
 let noteScope = null;
+// Note suggestions: after two typed letters that begin one of your earlier notes,
+// one quiet line offers it ("Tab to use"). Tab or a click accepts; anything else
+// ignores it. Most recent and most used notes come first.
+function noteSuggestionPool() {
+    const seen = new Map();
+    for (let d = state.days.length - 1, age = 0; d >= 0 && seen.size < 400; d--, age++) {
+        for (const n of state.days[d].notes || []) {
+            if (!n || n.length > 200) continue;
+            const line = n.split('\n')[0].trim();
+            if (line.length < 3) continue;
+            const hit = seen.get(line);
+            seen.set(line, (hit || 0) + 1 / (1 + age / 30));
+        }
+    }
+    return [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+}
+function attachNoteSuggestions(sheet) {
+    const pool = noteSuggestionPool();
+    if (!pool.length) return;
+    sheet.querySelectorAll('.note-input').forEach(input => {
+        const hint = document.createElement('div');
+        hint.className = 'note-suggest';
+        hint.hidden = true;
+        input.after(hint);
+        let current = '';
+        const update = () => {
+            const typed = input.value;
+            current = '';
+            if (typed.length >= 2 && !typed.includes('\n') && input.selectionStart === typed.length) {
+                const low = typed.toLowerCase();
+                current = pool.find(t => t.toLowerCase().startsWith(low) && t.length > typed.length) || '';
+            }
+            hint.hidden = !current;
+            if (current) hint.innerHTML = `<kbd>Tab</kbd> to use <b>${esc(current.slice(0, 60))}</b>${current.length > 60 ? '…' : ''}`;
+        };
+        const accept = () => { input.value = current; input.dispatchEvent(new Event('input', { bubbles: true })); hint.hidden = true; current = ''; input.focus(); };
+        input.addEventListener('input', update);
+        input.addEventListener('keydown', e => { if (e.key === 'Tab' && current && !e.shiftKey) { e.preventDefault(); accept(); } });
+        input.addEventListener('blur', () => setTimeout(() => { hint.hidden = true; }, 150));
+        hint.addEventListener('mousedown', e => { e.preventDefault(); accept(); });
+    });
+}
 function openNoteEditor(preferredScope) { const initial = selectedCells(); if (!initial.length) {
     toast('Select time first');
     return;
@@ -1044,7 +1244,10 @@ function openNoteEditor(preferredScope) { const initial = selectedCells(); if (!
     const scopes = single ? (block.length > 1 ? (mixedBlock && run.length > 1 ? ['block', 'run', 'cell'] : ['block', 'cell']) : ['cell']) : (groups.length > 1 ? ['together', 'separate'] : ['together']);
     let scope = preferredScope && scopes.includes(preferredScope) ? preferredScope : null;
     if (!scope)
-        scope = !single ? scopes[0] : !mixedBlock ? scopes[0] : run.length > 1 ? 'run' : 'cell';
+        // Default to exactly what is selected. Only a half-hour that already has a note
+        // opens on the stretch sharing that note, so editing a note keeps it whole.
+        { const [d, i] = selectedKeys[0].split('|'), existing = single && state.days.find(x => x.date === d)?.notes?.[Number(i)];
+          scope = !single ? scopes[0] : !existing ? 'cell' : !mixedBlock ? scopes[0] : run.length > 1 ? 'run' : 'cell'; }
     noteScope = scope;
     const sections = scope === 'block' ? [{ keys: block }] : scope === 'run' ? [{ keys: run }] : scope === 'cell' ? [{ keys: selectedKeys }] : scope === 'separate' ? groups : [{ keys: selectedKeys }];
     const targetKeys = sections.flatMap(section => section.keys);
@@ -1058,19 +1261,22 @@ function openNoteEditor(preferredScope) { const initial = selectedCells(); if (!
     closeQuickEntry(); closeNoteEditor(); $('#floating-picker')?.classList.add('hidden');
     const draftKey = `chrono-note-draft:${scope}:${targetKeys.join(',')}`;
     dispatchEditor({ type: 'OPEN_NOTE', value: { keys: targetKeys, draftKey } });
-    const scopeLabels = { block: `Whole block · ${block ? (block.length / 2 >= 1 ? `${block.length / 2} hr` : '30 min') : ''}`, run: `This note · ${run ? (run.length / 2 >= 1 ? `${run.length / 2} hr` : '30 min') : ''}`, cell: single ? 'Just this half-hour' : 'Just these', together: 'One note for all', separate: `Separate per block · ${groups?.length || 0}` };
+    const scopeLabels = { block: `Whole block · ${block ? (block.length / 2 >= 1 ? `${block.length / 2} hr` : '30 min') : ''}`, run: `This part · ${run ? (run.length / 2 >= 1 ? `${run.length / 2} hr` : '30 min') : ''}`, cell: single ? 'Just this half-hour' : 'Just these', together: 'One note for all', separate: `Separate per block · ${groups?.length || 0}` };
     const scopeControl = scopes.length > 1 ? `<div class="segmented note-scope" role="radiogroup" aria-label="Note covers">${scopes.map(id => `<button type="button" role="radio" data-note-scope="${id}" aria-checked="${id === scope}" class="${id === scope ? 'active' : ''}">${esc(scopeLabels[id])}</button>`).join('')}</div>` : '';
     let draftIndex = 0;
     const field = (section, primary) => {
-        const values = [...new Set(notesIn(section.keys).map(n => n.note))], mixed = values.length > 1, shared = mixed ? '' : values[0], key = draftIndex ? `${draftKey}#${draftIndex}` : draftKey, _next = draftIndex++, draft = sessionStorage.getItem(key);
+        const values = [...new Set(notesIn(section.keys).map(n => n.note))], mixed = values.length > 1, shared = mixed ? '' : values[0],
+            // Different notes inside the target are combined into the box (in time order), so
+            // one note for the whole stretch keeps every word: nothing is replaced unseen.
+            combined = mixed ? [...new Set(noteRuns(section.keys).map(run => run.note).filter(Boolean))].join('\n') : shared, key = draftIndex ? `${draftKey}#${draftIndex}` : draftKey, _next = draftIndex++, draft = sessionStorage.getItem(key);
         const act = noteActivity(section.keys);
         const head = scope === 'separate' ? `<div class="note-block-head"><span class="note-swatch" style="${act.color ? `background:${act.color}` : ''}"></span><strong>${esc(act.name)}</strong><span>${esc(noteSpanLabel(section.keys))}</span></div>` : '';
         // Different notes already inside the target are listed, so nothing is replaced unseen.
-        const others = mixed ? `<div class="note-existing"><div class="note-existing-title">${scope === 'block' ? 'This block has separate notes. Typing a note below replaces them with one note; leave it empty to keep them.' : 'These half-hours have different notes. Typing a note below replaces them with one note; leave it empty to keep them.'}</div>${noteRuns(section.keys).filter(run => run.note).map(run => `<button type="button" class="note-existing-row" data-note-edit="${esc(run.keys.join(','))}"><span class="note-existing-time">${esc(slotLabels[Number(run.keys[0].split('|')[1])])}</span><span class="note-existing-text">${esc(run.note)}</span>${icon('chevronRight', 12)}</button>`).join('')}</div>` : '';
-        return `<div class="note-field" data-section="${draftIndex - 1}">${head}${others}<textarea class="note-input"${primary ? ' id="note-text"' : ''} rows="${scope === 'separate' ? 2 : 4}" data-draft-key="${esc(key)}" data-initial-value="${esc(shared)}" placeholder="${scope === 'separate' ? 'Note for this block' : 'What did you do during this time?'}">${esc(draft ?? shared)}</textarea></div>`;
+        const others = mixed ? `<div class="note-existing"><div class="note-existing-title">${scope === 'block' ? 'This block has separate notes. They are combined below; saving gives the whole block that one note. Leave the box empty to keep them separate.' : 'These half-hours have different notes. They are combined below; saving gives them all that one note. Leave the box empty to keep them separate.'}</div>${noteRuns(section.keys).filter(run => run.note).map(run => `<button type="button" class="note-existing-row" data-note-edit="${esc(run.keys.join(','))}"><span class="note-existing-time">${esc(slotLabels[Number(run.keys[0].split('|')[1])])}</span><span class="note-existing-text">${esc(run.note)}</span>${icon('chevronRight', 12)}</button>`).join('')}</div>` : '';
+        return `<div class="note-field" data-section="${draftIndex - 1}">${head}${others}<textarea class="note-input"${primary ? ' id="note-text"' : ''} rows="${scope === 'separate' ? 2 : 4}" data-draft-key="${esc(key)}" data-initial-value="${esc(mixed ? '\u0000mixed' : shared)}"${mixed ? ' data-mixed="1"' : ''} placeholder="${scope === 'separate' ? 'Note for this block' : 'What happened during this time?'}">${esc(draft ?? combined)}</textarea></div>`;
     };
-    const title = scope === 'separate' ? `${groups.length} blocks` : noteActivity(targetKeys).name, act = noteActivity(targetKeys);
-    document.body.insertAdjacentHTML('beforeend', `<section class="note-sheet note-popover" id="note-sheet" role="dialog" aria-labelledby="note-title"><div class="note-sheet-head"><div class="note-title-wrap">${scope !== 'separate' ? `<span class="note-swatch" style="${act.color ? `background:${act.color}` : ''}"></span>` : ''}<div><h2 id="note-title">${esc(title)}</h2><div class="eyebrow">${esc(scope === 'separate' ? `${targetKeys.length / 2} hr selected` : noteSpanLabel(targetKeys))}</div></div></div><button class="note-close" id="note-close" aria-label="Close">${icon('close', 14)}</button></div>${scopeControl}<div class="note-fields">${sections.map((section, i) => field(section, i === 0)).join('')}</div><div class="note-actions"><span class="note-hint"><kbd>${shortcutLabel('Enter')}</kbd> save · <kbd>${shortcutLabel('Mod+Enter')}</kbd> new line</span><button class="button" id="note-remove">${scope === 'separate' ? 'Remove all' : 'Remove'}</button><button class="button primary" id="note-save">Save</button></div></section>`);
+    const title = scope === 'separate' ? `${groups.length} blocks` : noteActivity(targetKeys).name, act = noteActivity(targetKeys), hasNotes = notesIn(targetKeys).some(n => n.note);
+    document.body.insertAdjacentHTML('beforeend', `<section class="note-sheet note-popover" id="note-sheet" role="dialog" aria-labelledby="note-title" style="--note-tint:${scope !== 'separate' && act.color ? act.color : 'var(--label-3)'}"><div class="note-sheet-head"><div class="note-title-wrap"><div><h2 id="note-title">${scope !== 'separate' ? '<span class="note-swatch"></span>' : ''}${esc(title)}</h2><div class="eyebrow">${esc(scope === 'separate' ? `${targetKeys.length / 2} hr selected` : noteSpanLabel(targetKeys))}</div></div></div><button class="note-close" id="note-close" aria-label="Close" title="Close (Esc)">${icon('close', 14)}</button></div>${scopeControl ? `<div class="note-scope-row"><span>Applies to</span>${scopeControl}</div>` : ''}<div class="note-fields">${sections.map((section, i) => field(section, i === 0)).join('')}</div><div class="note-actions"><span class="note-hint"><kbd>${shortcutLabel('Enter')}</kbd> Save <kbd>${shortcutLabel('Mod+Enter')}</kbd> New line</span>${hasNotes ? `<button class="button" id="note-remove">${scope === 'separate' ? 'Remove All' : 'Remove'}</button>` : ''}<button class="button primary" id="note-save">${hasNotes ? 'Save' : 'Add Note'}</button></div></section>`);
     const sheet = $('#note-sheet'), anchor = cellByKey(targetKeys.at(-1)) || cellByKey(targetKeys[0]);
     const place = () => { if (!anchor) return; const r = anchor.getBoundingClientRect(), w = sheet.offsetWidth, h = sheet.offsetHeight; let left = r.right + 10; if (left + w > innerWidth - 10) left = Math.max(10, cellByKey(targetKeys[0])?.getBoundingClientRect().left - w - 10 || 10); sheet.style.left = `${Math.max(10, Math.min(innerWidth - w - 10, left))}px`; sheet.style.top = `${Math.max(52, Math.min(innerHeight - h - 10, r.top - 18))}px`; };
     place();
@@ -1078,6 +1284,8 @@ function openNoteEditor(preferredScope) { const initial = selectedCells(); if (!
     const commit = clear => { const valueFor = new Map(); sections.forEach((section, i) => {
         // A box left as it opened keeps its half-hours as they are, so a block's separate notes are never cleared by accident.
         if (!clear && inputs[i].value === inputs[i].dataset.initialValue) return;
+        // An emptied box over different notes keeps them; only Remove clears them.
+        if (!clear && inputs[i].dataset.mixed && !inputs[i].value.trim()) return;
         const value = clear ? null : (inputs[i].value.trim() || null); for (const key of section.keys) valueFor.set(key, value); });
     if (!valueFor.size) { inputs.forEach(input => sessionStorage.removeItem(input.dataset.draftKey)); closeNoteEditor(); return; }
     const scroll = captureScrollPosition(), changes = editChanges([...valueFor.keys()], items => { for (const { day, index } of items) {
@@ -1087,19 +1295,23 @@ function openNoteEditor(preferredScope) { const initial = selectedCells(); if (!
         save(); const kept = [...valueFor.values()].some(Boolean); toast(clear || !kept ? 'Note removed' : sections.length > 1 ? `Saved ${sections.length} notes` : 'Note saved'); };
     commitActiveNote = () => commit(false);
     $('#note-close').onclick = closeNoteEditor;
-    $('#note-remove').onclick = () => commit(true);
+    if ($('#note-remove'))
+        $('#note-remove').onclick = () => commit(true);
     $('#note-save').onclick = () => commit(false);
-    sheet.querySelectorAll('[data-note-scope]').forEach(button => button.onclick = () => { if (button.dataset.noteScope === scope) return; const typed = inputs[0].value, carry = inputs.length === 1 && typed !== inputs[0].dataset.initialValue ? typed : null; selection = new Set(selectedKeys); openNoteEditor(button.dataset.noteScope); if (carry !== null && $('#note-text')) { $('#note-text').value = carry; $('#note-text').dispatchEvent(new Event('input', { bubbles: true })); } });
+    sheet.querySelectorAll('[data-note-scope]').forEach(button => button.onclick = () => { if (button.dataset.noteScope === scope) return; const typed = inputs[0].value, carry = inputs.length === 1 && typed !== inputs[0].dataset.initialValue ? typed : null; selection = new Set(selectedKeys); openNoteEditor(button.dataset.noteScope); const box = $('#note-text'); if (carry !== null && box) { if (!box.dataset.mixed) box.value = carry; else if (carry.trim() && !box.value.includes(carry.trim())) box.value = `${box.value}\n${carry.trim()}`; box.dispatchEvent(new Event('input', { bubbles: true })); } });
     sheet.querySelectorAll('[data-note-edit]').forEach(button => button.onclick = () => { selection = new Set([button.dataset.noteEdit.split(',')[0]]); openNoteEditor('cell'); });
     for (const input of inputs) {
-        input.oninput = e => sessionStorage.setItem(e.currentTarget.dataset.draftKey, e.currentTarget.value);
+        // The box grows with its text, up to a limit, then scrolls.
+        const grow = () => { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 280)}px`; };
+        input.oninput = e => { sessionStorage.setItem(e.currentTarget.dataset.draftKey, e.currentTarget.value); grow(); };
+        requestAnimationFrame(() => { grow(); place(); });
         input.onkeydown = e => { if (e.key === 'Escape') {
             e.preventDefault();
             closeNoteEditor();
         }
         else if (e.key === 'Enter') {
             e.preventDefault();
-            if (e.ctrlKey || e.metaKey) {
+            if (e.ctrlKey || e.metaKey || e.shiftKey) {
                 const start = input.selectionStart, end = input.selectionEnd;
                 input.setRangeText('\n', start, end, 'end');
                 input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1108,12 +1320,15 @@ function openNoteEditor(preferredScope) { const initial = selectedCells(); if (!
                 commit(false);
         } };
     }
+    sheet.addEventListener('keydown', e => { if (e.key !== 'Enter' || e.defaultPrevented || e.target.closest('textarea') || e.target.closest('#note-remove, #note-close, [data-note-edit]'))
+        return; e.preventDefault(); commit(false); });
+    attachNoteSuggestions(sheet);
     inputs[0].focus(); }
 // Consecutive half-hours that share one note, for listing a block's notes.
 function noteRuns(keys) { const runs = []; for (const { key, note } of notesIn(keys)) { const prev = runs.at(-1); if (prev && prev.note === note) prev.keys.push(key); else runs.push({ note, keys: [key] }); } return runs; }
 const signalValue = v => typeof v === 'number' && Number.isFinite(v) ? Math.max(-2, Math.min(2, v)) : null;
 const signalText = v => v === null ? '—' : v > 0 ? `+${v}` : String(v);
-function moodGlyph(day) { const mood = signalValue(day.mood), energy = signalValue(day.energy), x = (mood ?? 0) + 2, y = 2 - (energy ?? 0), color = mood === null ? '#73737a' : ['#ef6a6a', '#d89955', '#a1a1aa', '#62a0ea', '#57c785'][x]; return `<span class="mood-mini${mood === null && energy === null ? '' : ' is-set'}" aria-hidden="true"><i style="--mood-x:${x * 25}%;--energy-y:${y * 25}%;--mood-color:${color}"></i></span>`; }
+function moodGlyph(day) { const mood = signalValue(day.mood), energy = signalValue(day.energy); if (mood === null && energy === null) return '<span class="mood-chip empty" aria-hidden="true"></span>'; const color = mood === null ? '#8e8e93' : ['#ef6a6a', '#e89a4f', '#9a9aa2', '#62a0ea', '#4cc777'][mood + 2], level = energy === null ? 0 : energy + 3; return `<span class="mood-chip" style="--mood-color:${color}" aria-hidden="true"><b>${mood === null ? '·' : signalText(mood)}</b>${energy === null ? '' : `<i class="mood-energy" style="--e:${level / 5}"></i>`}</span>`; }
 function moodTitle(day) { return `Mood ${signalText(typeof day.mood === 'number' ? day.mood : null)} · Energy ${signalText(typeof day.energy === 'number' ? day.energy : null)}`; }
 let moodTrigger = null;
 function closeMoodEditor() { const popover = document.querySelector('#mood-popover'); if (!popover)
@@ -1176,22 +1391,96 @@ function overviewDek(report) {
         text += " <span class='dek-note'>" + (days - logged) + " of the " + days + " days in this period have nothing logged.</span>";
     return "<p class='overview-dek'>" + text + "</p>";
 }
+// Time per activity group for each day, for the stacked daily chart.
+function groupColor(group) { return uiColor(state.categories.find(c => c.group === group && c.code !== 'X' && c.active)?.color || state.categories.find(c => c.group === group)?.color) || '#8e8e93'; }
+function dayGroupHours(days) {
+    const groupOf = new Map(state.categories.map(c => [c.code, c.group]));
+    return Core.realizedDays(days).map(d => { const by = new Map(); for (const v of d.slots) { if (!v || v === 'X') continue; const g = groupOf.get(v) || 'Other'; by.set(g, (by.get(g) || 0) + 0.5); } return { date: d.date, by, total: [...by.values()].reduce((n, h) => n + h, 0) }; });
+}
+// Stacked bars, one per day, split by activity group. Hovering shows the breakdown.
+function stackedDays(perDay, order) {
+    if (!perDay.some(d => d.total > 0)) return '<div class="panel-empty">No activity logged in this period.</div>';
+    // Long ranges: one bar per week (or month) showing the average day, so it always fits.
+    if (perDay.length > 70) {
+        const byMonth = perDay.length > 400, buckets = new Map();
+        for (const d of perDay) {
+            const dt = dateObj(d.date), key = byMonth ? d.date.slice(0, 7) : (() => { const m = new Date(dt); m.setDate(m.getDate() - (m.getDay() + 6) % 7); return localDateKey(m); })();
+            if (!buckets.has(key)) buckets.set(key, { date: byMonth ? key + '-01' : key, n: 0, by: new Map(), total: 0 });
+            const b = buckets.get(key); b.n++; b.total += d.total;
+            for (const [g, h] of d.by) b.by.set(g, (b.by.get(g) || 0) + h);
+        }
+        const avg = [...buckets.values()].map(b => ({ date: b.date, total: b.total / b.n, by: new Map([...b.by].map(([g, h]) => [g, h / b.n])), bucket: byMonth ? 'month' : 'week' }));
+        perDay = avg;
+    }
+    const max = Math.max(24, ...perDay.map(d => d.total)), n = perDay.length, wide = n <= 14;
+    const bucket = perDay[0]?.bucket;
+    const label = d => dateObj(d).toLocaleDateString(undefined, bucket === 'month' ? { month: 'short', year: '2-digit' } : n <= 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
+    const every = n <= 14 ? 1 : Math.ceil(n / 10);
+    const bars = perDay.map((d, i) => {
+        const segs = order.filter(g => d.by.get(g)).map(g => '<i style="height:' + (d.by.get(g) / max * 100).toFixed(2) + '%;background:' + groupColor(g) + '"></i>').join('');
+        const tip = [(bucket ? (bucket === 'month' ? 'Month of ' : 'Week of ') : '') + dateLabel(d.date) + ' · ' + d.total.toFixed(1) + ' h' + (bucket ? ' a day' : ''), ...order.filter(g => d.by.get(g)).map(g => g + ' ' + d.by.get(g).toFixed(1) + ' h')].join('\n');
+        return '<div class="ovd-col' + (d.date === localDateKey() ? ' today' : '') + '" title="' + esc(tip) + '"><div class="ovd-stack">' + segs + '</div><span class="ovd-x">' + (i % every === 0 ? esc(label(d.date)) : '') + '</span>' + (wide && d.total ? '<span class="ovd-v">' + d.total.toFixed(d.total % 1 ? 1 : 0) + '</span>' : '') + '</div>';
+    }).join('');
+    const lines = [24, 16, 8].filter(h => h <= max).map(h => '<i style="bottom:' + (h / max * 100).toFixed(2) + '%"><span>' + h + 'h</span></i>').join('');
+    return '<div class="ovd"><div class="ovd-grid">' + lines + '</div><div class="ovd-bars' + (wide ? ' wide' : '') + '">' + bars + '</div></div>';
+}
+// One friendly card instead of a page of zeros.
+// Once, after 2.4: clear the backlog of old recovery points the new 30-day rule allows.
+async function oneTimeBackupCleanup() {
+    try { if (localStorage.getItem('chrono.cleanup.2.4') || !window.desktop?.recoveryCleanup) return; localStorage.setItem('chrono.cleanup.2.4', '1'); } catch { return; }
+    try { const r = await window.desktop.recoveryCleanup(); if (r.removed) toast('Cleared ' + r.removed + ' old recovery point' + (r.removed === 1 ? '' : 's')); } catch { }
+}
+function emptyPageCard(title, text, action = '') {
+    return '<section class="empty-card"><div class="empty-card-art">' + icon('clock', 30) + '</div><h2>' + title + '</h2><p>' + text + '</p>' + action + '</section>';
+}
 function renderDashboardV3() {
     const report = Analysis.dashboard(Core, viewDays(), state.categories, state.goals, state.preferences.accent);
-    const { days, counts, hours, loggedDays, completeDays, coverage, productiveHours, sleepHoursPerLoggedDay, longestCompleteStreak, averageMood, averageEnergy, moodEntries, energyEntries, activities, groups, dailyPoints, moodPoints, concurrentHours } = report;
+    const { days, counts, hours, loggedDays, completeDays, coverage, productiveHours, sleepHoursPerLoggedDay, longestCompleteStreak, averageMood, averageEnergy, moodEntries, activities, groups, moodPoints } = report;
     const sleep = report.sleepHours || 0, awake = hours - sleep, productiveShare = awake > 0 ? Math.min(1, productiveHours / awake) : 0;
-    const range = days.length ? `${dateLabel(days[0].date)} – ${dateLabel(days.at(-1).date)}` : '';
-    // Coverage and goals are measured over the dates the tracker holds. Say so when the calendar has gaps.
+    const range = days.length ? dateLabel(days[0].date) + ' – ' + dateLabel(days.at(-1).date) : '';
     const spanDays = days.length ? Math.round((dateObj(days.at(-1).date) - dateObj(days[0].date)) / 86400000) + 1 : 0, missingDates = Math.max(0, spanDays - days.length);
-    const hero = (label, value, unit, foot, extra = '') => `<div class="metric metric-featured">${extra}<div class="kpi-label">${label}</div><div class="kpi-value">${value}<span class="kpi-unit">${unit}</span></div><div class="kpi-delta">${foot}</div></div>`;
-    const stat = (label, value, foot) => `<div class="metric"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-delta">${foot}</div></div>`;
-    const moodValue = averageMood === null ? '—' : signalText(Number(averageMood.toFixed(1))), energyValue = averageEnergy === null ? '—' : signalText(Number(averageEnergy.toFixed(1)));
-    const metricMarkup = `<div class="overview-hero">${hero('Tracked', hours.toFixed(1), 'h', `${(hours / (loggedDays.length || 1)).toFixed(1)} h per logged day`)}${hero('Coverage', coverage.toFixed(0), '%', `of the ${days.length} day${days.length === 1 ? '' : 's'} in this period${missingDates ? ` · ${missingDates} date${missingDates === 1 ? '' : 's'} missing from the tracker` : ''}`, `<div class="metric-ring">${ringGauge(coverage / 100, 'Coverage')}</div>`)}${hero('Productive', productiveHours.toFixed(1), 'h', `${Math.round(productiveShare * 100)}% of logged waking time`, `<div class="metric-ring accent">${ringGauge(productiveShare, 'Productive share')}</div>`)}</div><div class="overview-stats">${stat('Complete days', completeDays, `of ${days.length}`)}${stat('Sleep', sleepHoursPerLoggedDay.toFixed(1) + '<small>h</small>', 'per logged day')}${stat('Mood', moodValue, `${moodEntries} check-in${moodEntries === 1 ? '' : 's'}`)}${stat('Energy', energyValue, `${energyEntries} check-in${energyEntries === 1 ? '' : 's'}`)}${stat('Best streak', longestCompleteStreak, 'complete days')}${stat('Concurrent', concurrentHours.toFixed(1) + '<small>h</small>', 'with two activities')}</div>`;
-    const dailyMarkup = dailyPoints.length ? chartBar(dailyPoints.map(point => ({ label: dateLabel(point.date), value: point.value }))) : `<div class="panel-empty">No activity logged in this period.</div>`;
-    const moodMarkup = moodPoints.length ? chartLine(moodPoints.map(point => ({ label: dateLabel(point.date), value: point.value })), { w: 340, h: 210 }) : `<div class="panel-empty">No mood check-ins yet. Click the dot at the end of a timeline row to add one.</div>`;
-    return `<div class="page"><header class="page-head"><div><h1>Overview</h1><div class="page-sub">${esc(range)}</div></div><div class="toolbar">${periodSelect()}<button class="button" id="export-btn">Export…</button></div></header>${overviewDek(report)}<div class="overview-kpis">${metricMarkup}</div><div class="grid overview-main"><section class="panel"><div class="panel-head"><h2>Daily tracked hours</h2></div><div class="chart-wrap">${dailyMarkup}</div></section><section class="panel"><div class="panel-head"><h2>Time allocation</h2><span class="panel-meta">by group</span></div>${rankRows(groups)}</section></div><div class="grid overview-lower"><section class="panel"><div class="panel-head"><h2>Top activities</h2></div>${rankRows(activities, undefined, 8)}</section><section class="panel"><div class="panel-head"><h2>Goals</h2><span class="panel-meta">scaled to ${days.length} day${days.length === 1 ? '' : 's'}</span></div>${groupGoalRows(counts, days)}</section><section class="panel"><div class="panel-head"><h2>Mood trend</h2></div><div class="chart-wrap small-chart">${moodMarkup}</div></section></div></div>`;
+    if (!hours) return '<div class="page page-overview"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-green)">' + icon('grid', 18) + '</span>Overview</h1><div class="page-sub">' + esc(range) + '</div></div><div class="toolbar">' + periodSelect() + '</div></header>' + emptyPageCard('Nothing logged in this period', 'Choose a longer period above, or log some time on the Timeline and it shows up here.', '<button class="button primary" data-go-view="tracker">Open the Timeline</button>') + '</div>';
+    const perDay = dayGroupHours(days), order = groups.map(g => g.label);
+    const gcol = g => uiColor(g.color) || groupColor(g.label);
+    // Hero: the total, one bar of where the time went (by group), and its legend.
+    const total = groups.reduce((n, g) => n + g.value, 0) || 1;
+    const heroBar = groups.length
+        ? '<div class="ovh-bar">' + groups.map(g => '<i style="flex:' + g.value + ';background:' + gcol(g) + '" title="' + esc(g.label) + ' · ' + g.value.toFixed(1) + ' h · ' + Math.round(g.value / total * 100) + '%"></i>').join('') + '</div><div class="ovh-legend">' + groups.slice(0, 6).map(g => '<span><i style="background:' + gcol(g) + '"></i>' + esc(g.label) + '<b>' + Math.round(g.value / total * 100) + '%</b></span>').join('') + '</div>'
+        : '<div class="ovh-bar empty"></div>';
+    const hero = '<section class="ovh"><div class="ov-label">Tracked</div><div class="ovh-value">' + hours.toFixed(1) + '<span>h</span></div><div class="ov-foot">' + loggedDays.length + ' logged day' + (loggedDays.length === 1 ? '' : 's') + ' · ' + (hours / (loggedDays.length || 1)).toFixed(1) + ' h a day</div>' + heroBar + '</section>';
+    const ring = (label, frac, value, unit, foot) => '<div class="ov-card ov-ring"><div class="ov-ring-g">' + ringGauge(frac, label) + '<span class="ov-ring-v">' + Math.round(frac * 100) + '<small>%</small></span></div><div><div class="ov-label">' + label + '</div><div class="ov-value">' + value + '<span class="ov-unit">' + unit + '</span></div><div class="ov-foot">' + foot + '</div></div></div>';
+    // A tiny line of the last days (null = no data) under a stat.
+    const spark = values => { const v = values.map((x, i) => [i, x]).filter(p => p[1] !== null); if (v.length < 3) return ''; const lo = Math.min(...v.map(p => p[1])), hi = Math.max(...v.map(p => p[1])), span = hi - lo || 1, w = 100 / Math.max(1, values.length - 1); return '<svg class="ov-spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polyline points="' + v.map(([i, x]) => (i * w).toFixed(1) + ',' + (21 - (x - lo) / span * 18).toFixed(1)).join(' ') + '"/></svg>'; };
+    const lastDays = Core.realizedDays(days).slice(-14);
+    const small = (label, value, unit, foot, line = '') => '<div class="ov-card"><div class="ov-label">' + label + '</div><div class="ov-value">' + value + (unit ? '<span class="ov-unit">' + unit + '</span>' : '') + '</div>' + line + '<div class="ov-foot">' + foot + '</div></div>';
+    const cards = ring('Coverage', coverage / 100, completeDays, completeDays === 1 ? 'day' : 'days', 'complete of ' + days.length + (missingDates ? ' · ' + missingDates + ' missing' : ''))
+        + ring('Productive', productiveShare, productiveHours.toFixed(1), 'h', 'of waking time')
+        + small('Sleep', sleepHoursPerLoggedDay.toFixed(1), 'h', 'a night on average', spark(lastDays.map(d => { const h = d.slots.filter(v => v && (state.categories.find(c => c.code === v)?.group === 'Sleep' || /sleep/i.test(cat(v)?.name || ''))).length / 2; return h || null; })))
+        + small('Mood', averageMood === null ? '—' : signalText(Number(averageMood.toFixed(1))), '', moodEntries ? 'Energy ' + (averageEnergy === null ? '—' : signalText(Number(averageEnergy.toFixed(1)))) + ' · ' + moodEntries + ' check-in' + (moodEntries === 1 ? '' : 's') : 'No check-ins yet', spark(lastDays.map(d => typeof d.mood === 'number' ? d.mood : null)));
+    // Highlights: most and least productive day, and where most waking time went.
+    const prodCodes = new Set(state.categories.filter(c => c.group === 'Productive').map(c => c.code));
+    const sleepCodes = new Set(state.categories.filter(c => c.group === 'Sleep' || /sleep/i.test(c.name)).map(c => c.code));
+    const prodDays = Core.realizedDays(days).filter(d => d.slots.some(v => v && v !== 'X')).map(d => ({ date: d.date, h: d.slots.filter(v => prodCodes.has(v)).length / 2 }));
+    const most = prodDays.reduce((m, d) => (!m || d.h > m.h ? d : m), null), least = prodDays.reduce((m, d) => (!m || d.h < m.h ? d : m), null);
+    const awakeTop = activities.find(x => !sleepCodes.has(x.code) && !/sleep/i.test(x.label));
+    const weekday = d => esc(dateObj(d).toLocaleDateString(undefined, { weekday: 'long' }));
+    const hl = (label, value, sub) => '<div class="ovl-item"><div class="ov-label">' + label + '</div><div class="ovl-value">' + value + '</div><div class="ov-foot">' + sub + '</div></div>';
+    const highlights = prodDays.length ? '<section class="panel ovl"><div class="panel-head"><h2>Highlights</h2></div><div class="ovl-grid">'
+        + hl('Most productive day', weekday(most.date), dateLabel(most.date) + ' · ' + most.h.toFixed(1) + ' h productive')
+        + hl('Least productive day', prodDays.length > 1 ? weekday(least.date) : '—', prodDays.length > 1 ? dateLabel(least.date) + ' · ' + least.h.toFixed(1) + ' h productive' : '')
+        + hl('Most waking time on', awakeTop ? '<span class="swatch" style="background:' + uiColor(awakeTop.color) + '"></span>' + esc(awakeTop.label) : '—', awakeTop ? awakeTop.value.toFixed(1) + ' h · ' + Math.round(awakeTop.value / (awake || 1) * 100) + '% of waking time' : '')
+        + '</div></section>' : '';
+    const moodPanel = moodPoints.length ? '<section class="panel"><div class="panel-head"><h2>Mood trend</h2><span class="panel-meta">' + moodEntries + ' check-in' + (moodEntries === 1 ? '' : 's') + '</span></div><div class="chart-wrap small-chart">' + chartLine(moodPoints.map(point => ({ label: dateLabel(point.date), value: point.value })), { w: 340, h: 210 }) + '</div></section>' : '';
+    return '<div class="page page-overview"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-green)">' + icon('grid', 18) + '</span>Overview</h1><div class="page-sub">' + esc(range) + '</div></div><div class="toolbar">' + periodSelect() + '<button class="button" id="export-btn">Export…</button></div></header>' + overviewDek(report)
+        + '<div class="ov-top">' + hero + '<div class="ov-cards">' + cards + '</div></div>'
+        + '<div class="grid overview-main"><section class="panel"><div class="panel-head"><h2>Every day</h2><span class="panel-meta">hours by group</span></div><div class="ov-chart">' + stackedDays(perDay, order) + '</div></section><section class="panel"><div class="panel-head"><h2>Time allocation</h2><span class="panel-meta">by group</span></div>' + rankRows(groups) + '</section></div>'
+        + highlights
+        + '<div class="grid overview-lower' + (moodPanel ? '' : ' two') + '"><section class="panel"><div class="panel-head"><h2>Top activities</h2></div>' + rankRows(activities, undefined, 8) + '</section><section class="panel"><div class="panel-head"><h2>Goals</h2><span class="panel-meta">scaled to ' + days.length + ' day' + (days.length === 1 ? '' : 's') + '</span></div>' + groupGoalRows(counts, days) + activityGoalRows(counts, days) + '</section>' + moodPanel + '</div></div>';
 }
-function cellV3(day, row, i) { const v = day.slots[i], secondary = day.secondarySlots?.[i] ?? null, c = cat(v), secondaryCategory = cat(secondary), filled = v && v !== 'X', split = filled && Core.validSecondary(v, secondary), note = day.notes[i], planned = Boolean(day.planned?.[i]), description = split ? `${c?.name || v} and ${secondaryCategory?.name || secondary} (simultaneous)` : c?.name || (v === 'X' ? 'Not tracked' : 'Unlogged'), codes = state.preferences.showCodes ? (split ? `<span class="primary-code">${esc(v)}</span><span class="secondary-code">${esc(secondary)}</span>` : esc(v ?? '')) : ''; return `<div role="gridcell" tabindex="-1" class="slot ${i % 2 === 0 ? 'hour-start' : ''}${i % 12 === 0 ? ' quarter-start' : ''}${runClasses(day, i)} ${v === 'X' ? 'slot-x' : ''} ${filled ? 'filled' : ''} ${split ? 'split' : ''} ${note ? 'has-note' : ''} ${planned ? 'preplanned' : ''}" data-key="${day.date}|${i}" data-slot="${i}" title="${slotLabels[i]} · ${esc(description)}${planned ? ' · Pre-planned' : ''}${note ? ' · Note' : ''}" ${filled ? `style="--cell-color:${uiColor(c?.color) || '#636366'};--secondary-color:${uiColor(secondaryCategory?.color) || '#636366'};--cell-text:${readableText(uiColor(c?.color) || '#636366')}"` : ''}>${codes}</div>`; }
+// The hover tooltip for a cell, built when the pointer reaches it (see bindCellTitles)
+// rather than written into every cell's markup.
+function cellTitle(day, i) { const v = day.slots[i], secondary = day.secondarySlots?.[i] ?? null, c = cat(v), secondaryCategory = cat(secondary), split = v && v !== 'X' && Core.validSecondary(v, secondary), description = split ? `${c?.name || v} and ${secondaryCategory?.name || secondary} (simultaneous)` : c?.name || (v === 'X' ? 'Not tracked' : 'Unlogged'); return `${slotLabels[i]} · ${description}${day.planned?.[i] ? ' · Pre-planned' : ''}${day.notes[i] ? ' · Note' : ''}`; }
+function cellV3(day, row, i) { const v = day.slots[i], secondary = day.secondarySlots?.[i] ?? null, c = cat(v), secondaryCategory = cat(secondary), filled = v && v !== 'X', split = filled && Core.validSecondary(v, secondary), note = day.notes[i], planned = Core.isFuturePlanned(day, i), codes = state.preferences.showCodes ? (split ? `<span class="primary-code">${esc(v)}</span><span class="secondary-code">${esc(secondary)}</span>` : esc(v ?? '')) : ''; return `<div role="gridcell" tabindex="-1" class="slot${i % 2 === 0 ? ' hour-start' : ''}${i % 12 === 0 ? ' quarter-start' : ''}${runClasses(day, i)}${v === 'X' ? ' slot-x' : ''}${filled ? ' filled' : ''}${split ? ' split' : ''}${note ? ' has-note' : ''}${planned ? ' preplanned' : ''}${cellColorClasses(c, secondaryCategory, filled, split)}" data-key="${day.date}|${i}" data-slot="${i}">${codes}</div>`; }
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function timeAxisLabel(i) { if (i % 4)
     return ''; const h = i / 2; return h === 0 ? '12 AM' : h === 12 ? 'Noon' : String(h % 12); }
@@ -1211,13 +1500,36 @@ function gridRowsHTML(days, monthDividers = true, previousMonth = null) {
         return `${divider}<div role="row" data-grid-date="${d.date}" class="grid-row${d.date === today ? ' today' : ''}${weekend ? ' weekend' : ''}${weekday === 1 ? ' week-start' : ''}${date.getDate() % 2 ? '' : ' alt'}${dayEvents ? ' has-event' : ''}"${eventAttrs}><div role="rowheader" class="day" aria-label="${esc(FORMAT.long.format(date))}">${FORMAT.weekday.format(date)}</div><div class="date" aria-hidden="true" title="${esc(FORMAT.long.format(date))}${dayEvents ? esc(dayEvents.map(e => `\n${EVENT_KINDS[e.kind].label}: ${e.title}`).join('')) : ''}"><span>${date.getDate()}</span></div>${d.slots.map((_, i) => cellV3(d, 0, i)).join('')}<div class="mood"><button class="mood-trigger" data-mood-date="${d.date}" title="${moodTitle(d)}" aria-label="Set mood and energy for ${d.date}">${moodGlyph(d)}</button></div></div>`;
     }).join('');
 }
-function gridV3(days, { leading = '', monthDividers = true, earlierDays = 0, laterDays = 0 } = {}) {
+// Hours per activity for a set of days, as a strip under the Month and Range grids.
+function totalsStripHTML(days, label) {
+    const counts = new Map();
+    for (const d of Core.realizedDays(days)) for (const v of d.slots) if (v && v !== 'X') counts.set(v, (counts.get(v) || 0) + 0.5);
+    const rows = [...counts.entries()].sort((x, y) => y[1] - x[1]);
+    if (!rows.length) return '';
+    if (state.preferences.totalsStrip === false) return '<button type="button" class="ts-collapsed" data-ts-toggle title="Show the hours per activity">' + icon('chevronRight', 12) + 'Show ' + esc(label) + ' totals</button>';
+    const total = rows.reduce((n, r) => n + r[1], 0), col = code => uiColor(cat(code)?.color) || '#8e8e93', name = code => esc(cat(code)?.name || code);
+    const bar = rows.map(([code, h]) => '<i style="flex:' + h + ';background:' + col(code) + '" title="' + name(code) + ' · ' + h.toFixed(1) + ' h · ' + Math.round(h / total * 100) + '%"></i>').join('');
+    const chips = rows.slice(0, 8).map(([code, h]) => '<span class="ts-chip"><i style="background:' + col(code) + '"></i>' + name(code) + '<b>' + h.toFixed(h % 1 ? 1 : 0) + ' h</b></span>').join('');
+    return '<div class="totals-strip" aria-label="' + esc(label) + ' totals"><div class="ts-head"><strong>' + esc(label) + '</strong><span>' + total.toFixed(1) + ' h tracked' + (rows.length > 8 ? ' · ' + rows.length + ' activities' : '') + '</span><button type="button" class="ts-hide" data-ts-toggle title="Hide the totals">Hide</button></div><div class="ts-bar">' + bar + '</div><div class="ts-chips">' + chips + '</div></div>';
+}
+document.addEventListener('click', e => { const go = e.target.closest?.('[data-go-view]'); if (go) switchView(go.dataset.goView); });
+document.addEventListener('click', e => { if (e.target.closest?.('[data-ts-toggle]')) setPreference('totalsStrip', state.preferences.totalsStrip === false, { rerender: true }); });
+function gridV3(days, { leading = '', monthDividers = true, earlierDays = 0, laterDays = 0, footer = '' } = {}) {
     const zoom = state.preferences.timelineZoom, today = localDateKey(), railHidden = state.preferences.showActivityRail === false;
     const rows = gridRowsHTML(days, monthDividers);
-    return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${leading}</div><div class="toolbar-group"><button class="button" id="jump-today" title="Scroll to today">Today</button><div class="segmented icon-segmented history-controls"><button id="undo-edit" title="Undo (${shortcutLabel('Mod+Z')})" aria-label="Undo" ${editHistory.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button id="redo-edit" title="Redo (${shortcutLabel(isMac ? 'Shift+Mod+Z' : 'Mod+Y')})" aria-label="Redo" ${editHistory.redo.length ? '' : 'disabled'}>${icon('redo')}</button></div></div><div class="toolbar-spacer"></div><div id="selection-summary" class="selection-summary" aria-live="polite"></div></div><div class="tracker-scroll" id="tracker-scroll"><div class="time-grid" role="grid" aria-label="Half-hour timeline"><div class="grid-head" role="row"><div class="day-head" aria-label="Weekday"></div><div class="date-head" aria-label="Date"></div>${slotLabels.map((l, i) => `<div class="time-head${i % 4 === 0 ? ' labeled' : ''}${i % 12 === 0 ? ' quarter' : ''}" title="${l}"><span>${timeAxisLabel(i)}</span></div>`).join('')}<div class="mood-head" title="Mood and energy"><span>Mood</span></div></div><div class="grid-body">${earlierDays ? `<div class="load-earlier" id="load-earlier"><button type="button" class="load-more" id="show-earlier">${moreDaysLabel(earlierDays, 'earlier')}</button></div>` : ''}${rows}${laterDays ? `<div class="load-later" id="load-later"><button type="button" class="load-more" id="show-later">${moreDaysLabel(laterDays, 'more')}</button></div>` : ''}</div></div></div></section><div class="rail-resizer" id="rail-resizer" role="separator" aria-orientation="vertical" aria-label="Resize activities pane"></div><aside class="activity-rail" aria-label="Activities"><div class="rail-head"><div class="rail-title">Activities</div><label class="search-field">${icon('search', 14)}<input class="activity-search" id="rail-search" type="search" placeholder="Search" aria-label="Search activities"></label></div><div class="activity-list" id="rail-list">${groupedActivities()}</div><div class="rail-foot">Select time, then click an activity or type its code. Right-click for more.</div></aside></div>${picker()}`;
+    return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${leading}</div><div class="toolbar-group"><button class="button" id="jump-today" title="Scroll to today">Today</button><div class="segmented icon-segmented history-controls"><button id="undo-edit" title="Undo (${shortcutLabel('Mod+Z')})" aria-label="Undo" ${editHistory.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button id="redo-edit" title="Redo (${shortcutLabel(isMac ? 'Shift+Mod+Z' : 'Mod+Y')})" aria-label="Redo" ${editHistory.redo.length ? '' : 'disabled'}>${icon('redo')}</button></div>${state.preferences.autoFit === false ? `<label class="tl-zoom" title="Zoom (Ctrl+= / Ctrl+-)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h4"/></svg><input type="range" id="grid-zoom" min="20" max="150" step="2" value="${state.preferences.timelineZoom}" aria-label="Timeline zoom"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg><span class="zoom-value">${state.preferences.timelineZoom}%</span></label>` : ''}</div><div class="toolbar-spacer"></div><div id="selection-summary" class="selection-summary" aria-live="polite"></div></div><div class="tracker-scroll" id="tracker-scroll"><div class="time-grid" role="grid" aria-label="Half-hour timeline"><div class="grid-head" role="row"><div class="day-head" aria-label="Weekday"></div><div class="date-head" aria-label="Date"></div>${slotLabels.map((l, i) => `<div class="time-head${i % 4 === 0 ? ' labeled' : ''}${i % 12 === 0 ? ' quarter' : ''}" title="${l}"><span>${timeAxisLabel(i)}</span></div>`).join('')}<div class="mood-head" title="Mood and energy"><span>Mood</span></div></div><div class="grid-body">${earlierDays ? `<div class="load-earlier" id="load-earlier"><button type="button" class="load-more" id="show-earlier">${moreDaysLabel(earlierDays, 'earlier')}</button></div>` : ''}${rows}${laterDays ? `<div class="load-later" id="load-later"><button type="button" class="load-more" id="show-later">${moreDaysLabel(laterDays, 'more')}</button></div>` : ''}</div></div></div>${footer}</section><div class="rail-resizer" id="rail-resizer" role="separator" aria-orientation="vertical" aria-label="Resize activities pane"></div><aside class="activity-rail" aria-label="Activities"><div class="rail-head"><div class="rail-title">Activities</div><label class="search-field">${icon('search', 14)}<input class="activity-search" id="rail-search" type="search" placeholder="Search" aria-label="Search activities"></label></div><div class="activity-list" id="rail-list">${groupedActivities()}</div><div class="rail-foot">Select time, then click an activity or type its code. Right-click for more.</div></aside></div>${picker()}`;
 }
-function trackerDays() { const latest = Core.latestDate(state), today = localDateKey(), last = today > latest && state.days.some(d => d.date === today) ? today : latest; return state.days.filter(d => d.date <= last); }
-function renderTrackerV3() { const days = trackerDays(), hours = Core.realizedHours(days); const shown = days.slice(-timelineWindow), earlierDays = days.length - shown.length; return gridV3(shown, { earlierDays, leading: `<div class="toolbar-title"><h1>Timeline</h1><span class="toolbar-meta">${Math.round(hours).toLocaleString()} hours logged</span></div>` }); }
+// Every day up to the latest one (or today): the Notes page lists notes from all of them.
+function allTimelineDays() { const latest = Core.latestDate(state), today = localDateKey(), last = today > latest && state.days.some(d => d.date === today) ? today : latest; return state.days.filter(d => d.date <= last); }
+// Settings › Timeline › Start date: the Timeline begins there (null = the first day).
+const timelineStart = () => { const v = state?.preferences?.timelineStart; return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
+function trackerDays() { const start = timelineStart(), days = allTimelineDays(); return start ? days.filter(d => d.date >= start) : days; }
+function renderTrackerV3() { const days = trackerDays(), hours = Core.realizedHours(days);
+    // Planned future days must not push today out of the first paint: always include
+    // the month before today, plus everything after it.
+    const todayAt = days.findIndex(d => d.date >= localDateKey()); if (todayAt >= 0)
+        timelineWindow = Math.max(timelineWindow, days.length - todayAt + TIMELINE_INITIAL - 1);
+    const shown = days.slice(-timelineWindow), earlierDays = days.length - shown.length; return gridV3(shown, { earlierDays, leading: `<div class="toolbar-title"><h1>Timeline</h1><span class="toolbar-meta">${Math.round(hours).toLocaleString()} hours logged</span></div>` }); }
 // "Oct 1 – 20", "Sep 28 – Oct 20", with the year only when it isn't this year.
 function rangePillLabel(start, end) { if (!start || !end) return 'Choose dates'; const a = new Date(`${start}T12:00:00`), b = new Date(`${end}T12:00:00`), thisYear = new Date().getFullYear(); const fmt = (d, opts) => d.toLocaleDateString(undefined, opts); const yearA = a.getFullYear() !== thisYear || a.getFullYear() !== b.getFullYear(), yearB = b.getFullYear() !== thisYear; if (start === end) return fmt(a, { month: 'short', day: 'numeric', ...(yearA ? { year: 'numeric' } : {}) }); const left = fmt(a, { month: 'short', day: 'numeric', ...(yearA ? { year: 'numeric' } : {}) }); const right = a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear() ? fmt(b, { day: 'numeric', ...(yearB ? { year: 'numeric' } : {}) }) : fmt(b, { month: 'short', day: 'numeric', ...(yearB ? { year: 'numeric' } : {}) }); return `${left} – ${right}`; }
 const RANGE_PRESETS = [['next-2m', 'Next 2 months'], ['next-3m', 'Next 3 months'], ['next-6m', 'Next 6 months'], ['last-2m', 'Last 2 months'], ['last-6m', 'Last 6 months']];
@@ -1255,11 +1567,11 @@ function rangePresetLabel() { return RANGE_PRESETS.find(([id]) => id === state.p
 function renderRangeV3() {
     const { start, end } = rangeBounds(), days = rangeAllDays(), preset = state.preferences.rangePreset, today = localDateKey(), maxDate = addMonthsKey(today, 12);
     const label = rangePresetLabel() || rangePillLabel(start, end), hours = Core.realizedHours(days);
-    const controls = `<div class="toolbar-title"><h1>Range</h1></div><div class="range-controls"><button type="button" class="range-pill" id="range-pill" aria-haspopup="dialog" aria-expanded="false" title="Change the dates">${esc(label)}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button><span class="toolbar-meta">${rangePresetLabel() ? `${rangePillLabel(start, end)} · ` : ''}${Math.round(hours).toLocaleString()} h logged</span><div class="range-pop" id="range-pop" role="dialog" aria-label="Range dates" hidden><div class="range-presets">${RANGE_PRESETS.map(([id, text]) => `<button type="button" data-range-preset="${id}" aria-pressed="${preset === id}">${text}</button>`).join('')}</div><div class="range-custom-label">Custom</div><label class="range-field"><span>From</span><input id="range-start" type="date" value="${esc(start)}" min="${state.days[0]?.date || ''}" max="${maxDate}" aria-label="Start date"></label><label class="range-field"><span>To</span><input id="range-end" type="date" value="${esc(end)}" min="${state.days[0]?.date || ''}" max="${maxDate}" aria-label="End date"></label></div></div>`;
+    const controls = `<div class="toolbar-title"><h1>Range</h1></div><div class="range-controls"><button type="button" class="range-pill" id="range-pill" aria-haspopup="dialog" aria-expanded="false" title="Change the dates">${esc(label)}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button><span class="toolbar-meta">${rangePresetLabel() ? `${rangePillLabel(start, end)} · ` : ''}${Math.round(hours).toLocaleString()} h logged</span><div class="range-pop" id="range-pop" role="dialog" aria-label="Range dates" hidden><div class="range-presets">${RANGE_PRESETS.map(([id, text]) => `<button type="button" data-range-preset="${id}" aria-pressed="${preset === id}">${text}</button>`).join('')}</div><div class="range-custom"><div class="range-custom-label">Custom</div><input id="range-start" type="hidden" value="${esc(start)}"><input id="range-end" type="hidden" value="${esc(end)}"><div class="rp" id="range-picker" data-min="${state.days[0]?.date || ''}" data-max="${maxDate}"></div></div></div></div>`;
     if (!days.length)
         return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${controls}</div></div><div class="empty-state"><div class="empty-glyph">${icon('clock', 28)}</div><strong>No days in this range</strong><span>Choose a start date on or before the end date, up to a year from today.</span></div></section></div>`;
     const { from, to } = rangeSlice(days, `${start}:${end}`);
-    return gridV3(days.slice(from, to), { leading: controls, earlierDays: from, laterDays: days.length - to });
+    return gridV3(days.slice(from, to), { leading: controls, earlierDays: from, laterDays: days.length - to, footer: totalsStripHTML(days.filter(d => d.date <= localDateKey()), rangePresetLabel() || rangePillLabel(start, end)) });
 }
 function monthKeyOf(year, month) { return `${year}-${String(month + 1).padStart(2, '0')}`; }
 function stepMonth(delta) { let y = selectedYear, m = selectedMonth + delta; if (m < 0) {
@@ -1270,11 +1582,48 @@ else if (m > 11) {
     m = 0;
     y++;
 } return state.days.some(d => d.date.startsWith(monthKeyOf(y, m))) ? { y, m } : null; }
-function renderMonthlyV3() { const key = monthKeyOf(selectedYear, selectedMonth), days = state.days.filter(d => d.date.startsWith(key)), hours = Core.realizedHours(days); return gridV3(days, { monthDividers: false, leading: `<div class="toolbar-title"><h1>${MONTH_NAMES[selectedMonth]} <span class="title-year">${selectedYear}</span></h1></div><div class="segmented icon-segmented month-stepper"><button data-month-step="-1" aria-label="Previous month" ${stepMonth(-1) ? '' : 'disabled'}>${icon('chevronLeft')}</button><button data-month-step="1" aria-label="Next month" ${stepMonth(1) ? '' : 'disabled'}>${icon('chevronRight')}</button></div><span class="toolbar-meta">${hours.toFixed(hours % 1 ? 1 : 0)} hours logged</span>` }); }
+function renderMonthlyV3() { const key = monthKeyOf(selectedYear, selectedMonth), days = state.days.filter(d => d.date.startsWith(key)), hours = Core.realizedHours(days); return gridV3(days, { monthDividers: false, footer: totalsStripHTML(days, MONTH_NAMES[selectedMonth] + ' ' + selectedYear), leading: `<div class="toolbar-title"><h1>${MONTH_NAMES[selectedMonth]} <span class="title-year">${selectedYear}</span></h1></div><div class="segmented icon-segmented month-stepper"><button data-month-step="-1" aria-label="Previous month" ${stepMonth(-1) ? '' : 'disabled'}>${icon('chevronLeft')}</button><button data-month-step="1" aria-label="Next month" ${stepMonth(1) ? '' : 'disabled'}>${icon('chevronRight')}</button></div><span class="toolbar-meta">${hours.toFixed(hours % 1 ? 1 : 0)} hours logged</span>` }); }
 function insightRow(row) {
     const cells = Analysis.insightCells(row, analysisMode).map((cell, index) => { const has = row.values[index] > 0; return `<div class="heat-cell heat-value${has ? ' has-value' : ''}${index % 2 === 0 ? ' hour-start' : ''}${cell.strength >= 55 ? ' strong' : ''}" title="${slotLabels[index]} · ${(row.values[index] / 2).toFixed(1)} h${has ? ` · ${cell.label}` : ''}" style="--heat-color:${uiColor(row.category.color)};--heat-strength:${has ? Math.max(14, cell.strength) : 0}%">${has ? `<span>${cell.label}</span>` : ''}</div>`; }).join('');
     return `<div class="heat-cell heat-label" title="${esc(row.category.name)} · Primary ${(row.primaryTotal / 2).toFixed(1)} h · Secondary ${(row.secondaryTotal / 2).toFixed(1)} h"><span class="swatch" style="background:${uiColor(row.category.color)}"></span><span class="heat-activity"><span>${esc(row.category.name)}</span><small>${(row.total / 2).toFixed(1)} h${row.secondaryTotal ? ` · ${(row.secondaryTotal / 2).toFixed(1)} h secondary` : ''}</small></span></div>${cells}`;
 }
+// Insights › The year: one square per day for the last 53 weeks, shaded by tracked
+// hours (or by one activity). Click a day to open it on the Timeline.
+let yearActivity = '';
+function yearHeatmapHTML() {
+    const today = dateObj(localDateKey()), startsMonday = state.preferences.weekStartsOn !== 'sunday';
+    const end = new Date(today), start = new Date(today);
+    start.setDate(start.getDate() - 7 * 52);
+    start.setDate(start.getDate() - (startsMonday ? (start.getDay() + 6) % 7 : start.getDay()));
+    const from = localDateKey(start), to = localDateKey(end);
+    const byDate = new Map(Core.realizedDays(state.days.filter(d => d.date >= from && d.date <= to)).map(d => [d.date, d]));
+    const valueOf = d => (d ? d.slots.filter(v => (yearActivity ? v === yearActivity : v && v !== 'X')).length / 2 : 0);
+    const cells = [];
+    let max = 0;
+    for (const x = new Date(start); x <= end; x.setDate(x.getDate() + 1)) {
+        const key = localDateKey(x), v = valueOf(byDate.get(key));
+        max = Math.max(max, v);
+        cells.push({ key, v, month: x.getDate() <= 7 && (x.getDay() === (startsMonday ? 1 : 0)) ? MONTH_NAMES[x.getMonth()].slice(0, 3) : '' });
+    }
+    const color = yearActivity ? uiColor(cat(yearActivity)?.color) : 'var(--t-blue)';
+    const total = cells.reduce((n, c) => n + c.v, 0), active = cells.filter(c => c.v > 0).length;
+    const level = v => (v <= 0 ? 0 : Math.min(4, Math.ceil(v / (max || 1) * 4)));
+    const what = yearActivity ? ' of ' + esc(cat(yearActivity)?.name || yearActivity) : ' tracked';
+    const weeks = [];
+    for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+    const months = weeks.map(w => '<span>' + (w[0].month || '') + '</span>').join('');
+    const grid = weeks.map(w => '<div class="yh-week">' + w.map(c => '<button class="yh-day l' + level(c.v) + '" data-year-day="' + c.key + '" title="' + esc(dateLabel(c.key)) + ' · ' + c.v.toFixed(1) + ' h' + what + '" aria-label="' + esc(dateLabel(c.key)) + ', ' + c.v.toFixed(1) + ' hours"></button>').join('') + '</div>').join('');
+    const options = state.categories.filter(c => c.active && c.code !== 'X').map(c => '<option value="' + esc(c.code) + '"' + (c.code === yearActivity ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('');
+    return '<section class="panel year-panel" style="--yh:' + color + '"><div class="panel-head"><h2>The year</h2><span class="panel-meta">' + total.toFixed(0) + ' h on ' + active + ' day' + (active === 1 ? '' : 's') + '</span><select id="year-activity" aria-label="Activity to show"><option value="">All tracked time</option>' + options + '</select></div>'
+        + '<div class="yh"><div class="yh-months">' + months + '</div><div class="yh-grid">' + grid + '</div><div class="yh-key">Less<i class="yh-day l0"></i><i class="yh-day l1"></i><i class="yh-day l2"></i><i class="yh-day l3"></i><i class="yh-day l4"></i>More</div></div></section>';
+}
+document.addEventListener('change', e => { if (e.target.id === 'year-activity') { yearActivity = e.target.value; render(); } });
+document.addEventListener('click', e => {
+    const d = e.target.closest?.('[data-year-day]');
+    if (!d) return;
+    switchView('tracker');
+    requestAnimationFrame(() => document.querySelector('[data-grid-date="' + d.dataset.yearDay + '"]')?.scrollIntoView({ block: 'center' }));
+});
 function renderAnalysisV3() {
     const period = viewDays(), report = Analysis.insights(Core, period, state.categories), { days, rows, hours, combinations, concurrentHours } = report;
     const range = period.length ? `${dateLabel(period[0].date)} – ${dateLabel(period.at(-1).date)}` : 'No dates';
@@ -1283,40 +1632,22 @@ function renderAnalysisV3() {
     const heatmap = rows.length ? `<div class="heat-scroll" tabindex="0" role="region" aria-label="Activity timing heatmap; scroll horizontally for the full day"><div class="heatmap"><div class="heat-cell heat-label heat-corner">Activity</div>${heatHeader}${rows.map(insightRow).join('')}</div></div>` : `<div class="empty-state"><div class="empty-glyph">${icon('clock', 28)}</div><strong>No tracked activity in this period</strong><span>Choose another period, or log time on the Timeline.</span></div>`;
     const pairRows = combinations.slice(0, 8).map(pair => { const a = cat(pair.first), b = cat(pair.second); return `<div class="combination-row"><span class="dual-swatch" style="--first:${uiColor(a?.color) || '#888'};--second:${uiColor(b?.color) || '#888'}"></span><span>${esc(a?.name || pair.first)} <em>with</em> ${esc(b?.name || pair.second)}</span><strong>${pair.hours.toFixed(1)}<small>h</small></strong></div>`; }).join('') || `<div class="panel-empty">No simultaneous activities in this period.</div>`;
     const summary = (value, label) => `<div class="summary-item"><strong>${value}</strong><span>${label}</span></div>`;
-    return `<div class="page page-wide"><header class="page-head"><div><h1>Insights</h1><div class="page-sub">${esc(range)}</div></div><div class="toolbar">${periodSelect()}${modeButtons}</div></header><div class="insights-summary">${summary(days.length, `logged day${days.length === 1 ? '' : 's'}`)}${summary(hours.toFixed(1) + '<small>h</small>', 'elapsed')}${summary(concurrentHours.toFixed(1) + '<small>h</small>', 'concurrent')}</div><section class="panel insights-surface"><div class="panel-head"><h2>When activities happen</h2><span class="panel-meta">${analysisMode === 'PERCENT' ? 'Share of each activity’s time falling in each half-hour' : 'Hours at each half-hour across the period'} · color is relative within each row</span></div>${heatmap}</section><section class="panel combinations-panel"><div class="panel-head"><h2>Activity combinations</h2><span class="panel-meta">overlapping time is counted once</span></div>${pairRows}</section></div>`;
+    return `<div class="page page-wide"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-indigo)">${icon('chart', 18)}</span>Insights</h1><div class="page-sub">${esc(range)}</div></div><div class="toolbar">${periodSelect()}${modeButtons}</div></header><div class="insights-summary">${summary(days.length, `logged day${days.length === 1 ? '' : 's'}`)}${summary(hours.toFixed(1) + '<small>h</small>', 'elapsed')}${concurrentHours > 0 ? summary(concurrentHours.toFixed(1) + '<small>h</small>', 'overlapping') : ''}</div>${rows.length ? `<section class="panel insights-surface"><div class="panel-head"><h2>When activities happen</h2><span class="panel-meta">${analysisMode === 'PERCENT' ? 'Share of each activity’s time falling in each half-hour' : 'Hours at each half-hour across the period'} · color is relative within each row</span></div>${heatmap}</section>` : ''}${rows.length ? '' : '<p class="insights-empty-note">Nothing logged in this period — here is your year instead.</p>'}${combinations.length ? `<section class="panel combinations-panel"><div class="panel-head"><h2>Activity combinations</h2><span class="panel-meta">overlapping time is counted once</span></div>${pairRows}</section>` : ''}${yearHeatmapHTML()}</div>`;
 }
-const ACCENT_PRESETS = [['#0a84ff', 'Blue'], ['#5e5ce6', 'Indigo'], ['#ff375f', 'Pink'], ['#ff453a', 'Red'], ['#ff9f0a', 'Orange'], ['#ffd60a', 'Yellow'], ['#30d158', 'Green'], ['#8e8e93', 'Graphite']];
-function settingsRow(label, detail, control, extra = '') { return `<div class="form-row ${extra}"><div class="form-label"><div>${label}</div>${detail ? `<div class="form-detail">${detail}</div>` : ''}</div><div class="form-control">${control}</div></div>`; }
-function segmentedChoice(name, value, options) { return `<div class="segmented choice-segmented" role="radiogroup" data-choice="${name}">${options.map(([v, label]) => `<button type="button" role="radio" aria-checked="${v === value}" class="${v === value ? 'active' : ''}" data-choice-value="${esc(v)}">${esc(label)}</button>`).join('')}</div>`; }
-function renderSettingsV3() {
-    const p = state.preferences, accent = String(p.accent).toLowerCase(), groups = [...new Set(state.categories.filter(c => c.code !== 'X').map(c => c.group))], allGroups = [...new Set(state.categories.map(c => c.group))];
-    const swatches = ACCENT_PRESETS.map(([hex, name]) => `<button type="button" class="accent-swatch ${accent === hex ? 'active' : ''}" data-accent="${hex}" style="--swatch:${hex}" title="${name}" aria-label="${name}" aria-pressed="${accent === hex}"></button>`).join('') + `<label class="accent-swatch custom ${ACCENT_PRESETS.some(([hex]) => hex === accent) ? '' : 'active'}" title="Custom color" style="--swatch:${hexColor(p.accent, '#0a84ff')}"><input type="color" id="accent" value="${hexColor(p.accent, '#0a84ff')}" aria-label="Custom accent color"></label>`;
-    const appearance = [
-        settingsRow('Appearance', '', segmentedChoice('appearance', p.appearance || 'system', [['system', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']])),
-        settingsRow('Accent color', '', `<div class="accent-row">${swatches}</div>`),
-        settingsRow('Text size', 'Scales labels, controls and charts independently of the timeline.', `<div class="range-setting"><span class="range-cap small">A</span><input id="text-scale" type="range" min="80" max="140" step="5" value="${p.textScale}" aria-label="Text size"><span class="range-cap large">A</span><output class="text-scale-value">${p.textScale}%</output></div>`),
-        settingsRow('Open Chrono to', '', `<select id="start-view"><option value="tracker">Timeline</option><option value="monthly">Month</option><option value="range">Range</option><option value="events">Upcoming</option><option value="dashboard">Overview</option><option value="analysis">Insights</option></select>`),
-        settingsRow('Compact sidebar', 'Show only icons in the sidebar. Ctrl+\\ switches between the two.', `<input class="switch" type="checkbox" id="compact-nav" ${p.compactNav ? 'checked' : ''}>`),
-    ].join('');
-    const timeline = [
-        settingsRow('Row height', 'Cells always stretch to fill the width of the window.', `<div class="range-setting"><span class="range-cap">${icon('zoomOut', 12)}</span><input id="settings-zoom" type="range" min="20" max="150" step="1" value="${p.timelineZoom}" aria-label="Timeline row height"><span class="range-cap">${icon('zoomIn', 12)}</span><output class="zoom-value">${p.timelineZoom}%</output></div>`),
-        settingsRow('Density', 'Compact fits more days; At a glance enlarges cells and codes.', `${segmentedChoice('layout-profile', p.layoutProfile, [['compact', 'Compact'], ['balanced', 'Balanced'], ['glance', 'At a glance']])}<input type="hidden" id="layout-profile" value="${esc(p.layoutProfile)}">`),
-        settingsRow('Show activity codes', 'Print each activity’s code inside its cells.', `<input class="switch" type="checkbox" id="show-codes" ${p.showCodes ? 'checked' : ''}>`),
-        settingsRow('Shade today’s row', 'A light grey band behind today. The weekday and date stay in the accent color either way.', `<input class="switch" type="checkbox" id="shade-today" ${p.shadeToday !== false ? 'checked' : ''}>`),
-    ].join('');
-    const goals = groups.map(group => { const target = state.goals.groupTargets.find(g => g.group === group)?.weeklyHours || 0; return settingsRow(esc(group), '', `<label class="number-field"><input type="number" min="0" max="168" step="0.5" data-group-goal="${esc(group)}" value="${target}" aria-label="${esc(group)} weekly hours"><span>h / week</span></label>`, target ? '' : 'is-muted'); }).join('');
-    const activities = state.categories.map((c, i) => { const reserved = c.code === 'X'; return `<div class="category-editor ${c.active ? '' : 'is-inactive'}" data-category="${i}"><label class="color-well" style="--swatch:${hexColor(c.color, '#636366')}" title="Color"><input class="color-field" type="color" data-field="color" value="${hexColor(c.color, '#636366')}" aria-label="${esc(c.name)} color"></label><input class="code-field" type="text" data-field="code" value="${esc(c.code)}" aria-label="Code" ${reserved ? 'disabled title="Reserved not-tracked marker"' : ''}><input class="name-field" type="text" data-field="name" value="${esc(c.name)}" aria-label="Name"><input class="group-field" type="text" data-field="group" list="group-list" value="${esc(c.group)}" aria-label="Group"><input class="switch small" type="checkbox" data-field="active" ${c.active ? 'checked' : ''} aria-label="Show in pickers" title="Show in pickers"><button class="icon-button danger" data-remove="${i}" ${reserved ? 'disabled title="Reserved not-tracked marker"' : 'title="Remove activity"'} aria-label="Remove ${esc(c.name)}">${icon('trash')}</button></div>`; }).join('');
-    return `<div class="settings-page"><header class="settings-head"><h1>Settings</h1></header>
-<section class="setting-section"><h2>General</h2><div class="form-group">${appearance}</div></section>
-<section class="setting-section"><h2>Timeline</h2><div class="form-group">${timeline}</div></section>
-<section class="setting-section"><h2>Weekly goals</h2><div class="form-group">${goals || settingsRow('No activity groups', '', '')}</div><p class="section-foot">Targets are weekly hours across every activity in a group. Use 0 to hide a goal from Overview.</p></section>
-<section class="setting-section"><div class="section-title-row"><h2>Activities</h2><button class="button small" id="add-category">${icon('plus', 14)} Add activity</button></div><div class="form-group category-list"><div class="category-columns" aria-hidden="true"><span></span><span>Code</span><span>Name</span><span>Group</span><span>Shown</span><span></span></div><div id="category-editors">${activities}</div></div><p class="section-foot">Renaming a code updates every cell that uses it.</p><datalist id="group-list">${allGroups.map(g => `<option value="${esc(g)}">`).join('')}</datalist></section>
-<section class="setting-section"><h2>Data</h2><div class="form-group">${settingsRow('Backup', 'Export a copy of your tracker or restore one.', `<div class="inline"><button class="button" id="settings-export">Export…</button><button class="button" id="settings-import">Restore…</button></div>`)}</div><div id="recovery-panel" class="recovery-panel"></div></section>
-${driveSectionMarkup()}
-<section class="setting-section"><h2>About</h2><div class="form-group">${settingsRow('Chrono', `Version ${esc(document.querySelector('.brand-version')?.textContent || '1.4.2')} · ${driveStatus?.connected ? 'Synced through your Google Drive.' : 'Your data stays on this device.'}`, '<button class="button" id="show-shortcuts">Keyboard Shortcuts</button>')}</div></section>
-<div class="save-bar" id="settings-save-bar" hidden><span>Unsaved changes to goals or activities</span><button class="button" id="revert-settings">Revert</button><button class="button primary" id="save-settings">Save</button></div></div>`;
-}
+// Settings pages live in settings-view.js.
+let trackerCache = null;
+const trackerCacheKey = () => `${saveVersion}|${localDateKey()}|${timelineWindow}|${document.documentElement.dataset.theme}|${state.preferences.showCodes}|${state.preferences.layoutProfile}`;
+// Add-on scripts run fn after every page render (replaces page-wide DOM observers).
+function onRendered(fn) { window.addEventListener('chrono:rendered', () => { try { fn(); } catch (e) { console.warn(e); } }); }
 function render() {
+    const app = $('#app');
+    if (app.dataset.view === 'tracker' && currentView !== 'tracker' && state) {
+        paintSelection(); // clears the painted selection from the cells being kept
+        const kept = document.createDocumentFragment();
+        while (app.firstChild)
+            kept.appendChild(app.firstChild);
+        trackerCache = { kept, index: slotElementIndex, key: trackerCacheKey(), state };
+    }
     closeQuickEntry();
     closeCellContextMenu();
     hoveredCell = null;
@@ -1327,18 +1658,31 @@ function render() {
     paintedBoundary = new Map();
     paintedActiveKey = null;
     selectionUICount = null;
-    const views = { tracker: renderTrackerV3, range: renderRangeV3, events: renderEventsV3, dashboard: renderDashboardV3, monthly: renderMonthlyV3, analysis: renderAnalysisV3, settings: renderSettingsV3 };
-    $('#app').innerHTML = (views[currentView] || renderTrackerV3)();
-    slotElementIndex = new Map($$('.slot').map(cell => [cell.dataset.key, cell]));
+    const views = { tracker: renderTrackerV3, range: renderRangeV3, events: renderEventsV3, notes: renderNotesV3, review: renderReviewV3, dashboard: renderDashboardV3, monthly: renderMonthlyV3, analysis: renderAnalysisV3, settings: renderSettingsV3 };
+    const reuse = currentView === 'tracker' && trackerCache && trackerCache.state === state && trackerCache.key === trackerCacheKey();
+    if (reuse) {
+        app.replaceChildren(trackerCache.kept);
+        slotElementIndex = trackerCache.index;
+        visibleGridDaysCache = null;
+    }
+    else {
+        app.innerHTML = (views[currentView] || renderTrackerV3)();
+        slotElementIndex = new Map(); for (const cell of document.querySelectorAll('#app .slot')) slotElementIndex.set(cell.getAttribute('data-key'), cell);
+    }
+    if (currentView === 'tracker')
+        trackerCache = null;
+    app.dataset.view = currentView;
     applyPreferences();
     $$('.nav-button').forEach(b => { const on = b.dataset.view === currentView; b.classList.toggle('active', on); if (on)
         b.setAttribute('aria-current', 'page');
     else
         b.removeAttribute('aria-current'); });
-    bindV3();
+    if (!reuse)
+        bindV3();
     restoreViewScroll();
     paintSelection();
     updateSelectionUI();
+    window.dispatchEvent(new CustomEvent('chrono:rendered', { detail: { view: currentView } }));
 }
 function bindAssign(container = document) {
     const restoreFocus = () => { if ($('#floating-picker')?.classList.contains('hidden'))
@@ -1365,6 +1709,10 @@ function bindV3() {
         loadRecoveryPanel();
     if (currentView === 'events')
         bindEvents();
+    if (currentView === 'notes')
+        bindNotes();
+    if (currentView === 'review')
+        bindReview();
     $$('.nav-button').forEach(b => b.onclick = () => { if (b.dataset.view === currentView)
         return; switchView(b.dataset.view); });
     $('#period-select')?.addEventListener('change', e => { selectedPeriod = e.target.value; state.preferences.overviewPeriod = selectedPeriod; resetSelection(); save(); render(); });
@@ -1434,6 +1782,8 @@ function bindV3() {
     }
     bindAssign();
     $('#undo-edit')?.addEventListener('click', undoEdit);
+    $('#grid-zoom')?.addEventListener('input', e => { state.preferences.timelineZoom = Number(e.target.value); applyPreferences(); lastFit = ''; fitCells(); $('.zoom-value').forEach(el => el.textContent = `${e.target.value}%`); });
+    $('#grid-zoom')?.addEventListener('change', () => save());
     $('#redo-edit')?.addEventListener('click', redoEdit);
     $('#tray-clear')?.addEventListener('click', clearSelected);
     $('#tray-note')?.addEventListener('click', openNoteEditor);
@@ -1525,10 +1875,20 @@ function renderKeepingSettingsDraft(removedIndex = -1) { const draft = captureSe
 function bindSettingsControls() {
     if (currentView !== 'settings')
         return;
+    loadAccounts();
+    loadAbout();
     settingsDirty = false;
     $$('[data-choice]').forEach(group => group.addEventListener('click', e => { const button = e.target.closest('[data-choice-value]'); if (!button)
         return; group.querySelectorAll('[data-choice-value]').forEach(b => { const on = b === button; b.classList.toggle('active', on); b.setAttribute('aria-checked', String(on)); }); const value = button.dataset.choiceValue; if (group.dataset.choice === 'appearance')
         setPreference('appearance', value, { rerender: true });
+    else if (group.dataset.choice === 'grid-palette')
+        setPreference('gridPalette', value);
+    else if (group.dataset.choice === 'nav-icons')
+        setPreference('navIcons', value);
+    else if (group.dataset.choice === 'week-start') {
+        setPreference('weekStartsOn', value);
+        window.ChronoGlance?.refresh();
+    }
     else if (group.dataset.choice === 'layout-profile') {
         $('#layout-profile').value = value;
         setPreference('layoutProfile', value);
@@ -1538,7 +1898,18 @@ function bindSettingsControls() {
     $('#accent')?.addEventListener('input', e => { const hex = e.target.value.toLowerCase(); e.target.closest('.accent-swatch')?.style.setProperty('--swatch', hex); markAccent(hex); state.preferences.accent = hex; applyPreferences(); });
     $('#accent')?.addEventListener('change', () => save());
     $('#start-view')?.addEventListener('change', e => setPreference('startView', e.target.value));
+    const setTimelineStart = value => { timelineWindow = TIMELINE_INITIAL; viewScroll.delete('tracker'); setPreference('timelineStart', value); const clear = $('#timeline-start-clear'); if (clear) clear.disabled = !value; toast(value ? `Timeline now starts ${dateLabel(value)}` : 'Timeline starts at your first day'); };
+    $('#timeline-start')?.addEventListener('change', e => { const v = e.target.value; setTimelineStart(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null); });
+    $('#timeline-start-clear')?.addEventListener('click', () => { $('#timeline-start').value = ''; setTimelineStart(null); });
     $('#compact-nav')?.addEventListener('change', e => setPreference('compactNav', e.target.checked));
+    $('#quick-log-hotkey')?.addEventListener('change', e => { setPreference('quickLogHotkey', e.target.checked); window.ChronoQuickLog?.syncHotkey(); });
+    $('#gap-nudge')?.addEventListener('change', e => { setPreference('gapNudge', e.target.checked); window.ChronoGlance?.refresh(); });
+    const setBeta = (k, v) => { state.preferences.beta = { ...(state.preferences.beta || {}), [k]: v }; save(); window.ChronoBeta?.refresh(); };
+    [['beta-projects', 'projects'], ['beta-plan', 'planActual'], ['beta-smart', 'smartFill'], ['beta-idle', 'idle']].forEach(([id, k]) => $('#' + id)?.addEventListener('change', e => setBeta(k, e.target.checked)));
+    $('#beta-idle-min')?.addEventListener('change', e => setBeta('idleMinutes', Number(e.target.value)));
+    $('#beta-nudge')?.addEventListener('change', e => { setPreference('gapNudge', e.target.checked); window.ChronoGlance?.refresh(); });
+    $('#reminder-hours')?.addEventListener('change', e => setPreference('reminderHours', Number(e.target.value)));
+    $('#calendar-on-timeline')?.addEventListener('change', e => { setPreference('calendarOnTimeline', e.target.checked); window.ChronoTimelineEvents?.refresh(); });
     $('#show-codes')?.addEventListener('change', e => setPreference('showCodes', e.target.checked));
     $('#shade-today')?.addEventListener('change', e => setPreference('shadeToday', e.target.checked));
     const dirtyScope = '[data-group-goal], .category-editor input';
@@ -1618,7 +1989,7 @@ async function reloadSavedTrackerAfterImportFailure() {
     render();
     return true;
 }
-async function restoreBackup() { if (!await confirmDialog('Restore from a backup?', 'The backup will replace your current tracker. Chrono saves a protected recovery point first, so you can undo this from Settings.', 'Choose Backup…'))
+async function restoreBackup() { if (!await confirmDialog('Restore from a backup?', 'The backup will replace your current tracker. Chronus saves a protected recovery point first, so you can undo this from Settings.', 'Choose Backup…'))
     return; try {
     if (!await saveNow('Saving current tracker…'))
         return;
@@ -1626,7 +1997,7 @@ async function restoreBackup() { if (!await confirmDialog('Restore from a backup
     if (r.canceled)
         return;
     if (r.error || r.validation?.valid === false || !r.payload?.days || !r.payload?.categories) {
-        await alertDialog('That file isn’t a Chrono backup', 'Nothing was changed. Choose a file exported from Chrono.', r.validation?.errors?.join('\n') || '');
+        await alertDialog('That file isn’t a Chronus backup', 'Nothing was changed. Choose a file exported from Chronus.', r.validation?.errors?.join('\n') || '');
         return;
     }
     state = Core.normalize(r.payload);
@@ -1637,7 +2008,7 @@ async function restoreBackup() { if (!await confirmDialog('Restore from a backup
     const saved = await saveNow('Restoring…', { source: 'import' });
     if (!saved) {
         const reloaded = await reloadSavedTrackerAfterImportFailure();
-        await alertDialog('The backup couldn’t be restored', reloaded ? 'Chrono reloaded the tracker currently saved on disk.' : 'Chrono could not reload the saved tracker. Keep this window open and export a copy if needed.', 'The restore did not complete.');
+        await alertDialog('The backup couldn’t be restored', reloaded ? 'Chronus reloaded the tracker currently saved on disk.' : 'Chronus could not reload the saved tracker. Keep this window open and export a copy if needed.', 'The restore did not complete.');
         return;
     }
     editHistory = Core.createEditHistory(100);
@@ -1648,7 +2019,7 @@ async function restoreBackup() { if (!await confirmDialog('Restore from a backup
 }
 catch (error) {
     const reloaded = await reloadSavedTrackerAfterImportFailure();
-    await alertDialog('The backup couldn’t be restored', reloaded ? 'Chrono reloaded the tracker currently saved on disk.' : 'Chrono could not reload the saved tracker. Keep this window open and export a copy if needed.', error.message);
+    await alertDialog('The backup couldn’t be restored', reloaded ? 'Chronus reloaded the tracker currently saved on disk.' : 'Chronus could not reload the saved tracker. Keep this window open and export a copy if needed.', error.message);
 } }
 // Saves made while Settings is open refresh the recovery list at most every few
 // seconds, never once per save.
@@ -1656,6 +2027,50 @@ let recoveryRefreshTimer = null;
 function scheduleRecoveryPanelRefresh() { if (recoveryRefreshTimer)
     return; recoveryRefreshTimer = setTimeout(() => { recoveryRefreshTimer = null; if (currentView === 'settings')
     loadRecoveryPanel(); }, 4000); }
+// Backups tab: what each kind of recovery point is called and how it looks.
+const RECOVERY_KINDS = {
+    save: ['Autosave', '#8e8e93', '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>'],
+    'bulk-edit': ['Large edit', '#ff9f0a', '<path d="M4 7h16M4 12h16M4 17h10"/>'],
+    'confirmed-large-edit': ['Large edit you confirmed', '#ff9f0a', '<path d="M4 7h16M4 12h16M4 17h10"/>'],
+    'activity-definition-change': ['Activities changed', '#30d158', '<path d="M12 3.5 3.5 8 12 12.5 20.5 8z"/><path d="m3.5 12 8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5"/>'],
+    import: ['Restored from a file', '#5e5ce6', '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/>'],
+    'before-restore': ['Before a restore', '#5e5ce6', '<path d="M5 9h10a5 5 0 0 1 0 10H9"/><path d="M9 5 5 9l4 4"/>'],
+    'drive-sync': ['Before Google Drive sync', '#32ade6', '<path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.5 3.75 3.75 0 0 1-.4 7.5z"/>'],
+    manual: ['Made by you', '#0a84ff', '<path d="M12 3.5l2.5 5.2 5.6.7-4.1 3.9 1 5.6L12 16.2l-5 2.7 1-5.6-4.1-3.9 5.6-.7z"/>'],
+    'manual-initial-checkpoint': ['First checkpoint', '#0a84ff', '<path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/>'],
+    'schema-7-upgrade': ['Before an app update', '#bf5af2', '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>'],
+    'legacy-migration': ['Moved from the old app', '#bf5af2', '<path d="M4 8h16v11H4zM4 8l2-4h12l2 4M10 12h4"/>'],
+};
+const RV_ICONS = {
+    lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>',
+    export: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/></svg>',
+    warn: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17.2v.1"/>',
+};
+function recoveryRowHTML(revision) {
+    const kind = RECOVERY_KINDS[revision.reason] || [String(revision.reason || 'Recovery point').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), '#8e8e93', '<circle cx="12" cy="12" r="8"/>'];
+    const when = new Date(revision.timestamp);
+    const time = Number.isNaN(when.getTime()) ? '' : when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (!revision.valid)
+        return `<div class="recovery-row rv is-invalid"><span class="rv-icon" style="--tint:#ff453a"><svg viewBox="0 0 24 24" aria-hidden="true">${RV_ICONS.warn}</svg></span><div class="rv-copy"><div class="rv-title">Damaged recovery point</div><div class="rv-meta">${esc(time)}${time ? ' · ' : ''}${esc(revision.error || 'This file could not be checked.')}</div></div></div>`;
+    const sum = revision.summary || {}, n = v => Number(v || 0).toLocaleString();
+    const facts = [`${n(sum.assignedBlocks)} blocks`, `${n(sum.noteCount)} notes`, sum.plannedCount ? `${n(sum.plannedCount)} planned` : ''].filter(Boolean).join(' · ');
+    const id = esc(revision.revisionId), on = !!revision.protected;
+    return `<div class="recovery-row rv${on ? ' is-protected' : ''}"><span class="rv-icon" style="--tint:${kind[1]}"><svg viewBox="0 0 24 24" aria-hidden="true">${kind[2]}</svg></span><div class="rv-copy"><div class="rv-title">${esc(kind[0])}${revision.checksumVerified ? '' : '<span class="rv-tag" title="Chronus has no checksum for this file, so it can’t confirm the contents are undamaged.">Unverified</span>'}</div><div class="rv-meta">${esc(time)} · ${facts}</div></div><div class="rv-actions"><button class="button small" data-recovery-action="restore" data-revision-id="${id}">Restore…</button><button class="rv-btn" data-recovery-action="export" data-revision-id="${id}" title="Export a copy…" aria-label="Export a copy">${RV_ICONS.export}</button></div><button class="rv-btn rv-lock${on ? ' on' : ''}" data-recovery-action="protect" data-protected="${on ? 'false' : 'true'}" data-revision-id="${id}" aria-pressed="${on}" title="${on ? 'Protected: never cleared out automatically. Click to unprotect.' : 'Protect: keep this point until you unprotect it'}" aria-label="${on ? 'Unprotect' : 'Protect'}">${RV_ICONS.lock}</button></div>`;
+}
+function recoveryPanelHTML(revisions, dataPath) {
+    const shown = revisions.slice(0, 25);
+    const dayKey = r => { const d = new Date(r.timestamp); return Number.isNaN(d.getTime()) ? '' : localDateKey(d); };
+    const today = localDateKey(), yesterday = localDateKey(new Date(Date.now() - 86400000));
+    const dayLabel = key => key === today ? 'Today' : key === yesterday ? 'Yesterday' : !key ? 'Unknown date' : new Date(`${key}T12:00:00`).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', ...(key.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }) });
+    const groups = [];
+    for (const r of shown) { const k = dayKey(r); const g = groups.at(-1); if (g && g.key === k) g.rows.push(r); else groups.push({ key: k, rows: [r] }); }
+    const protectedCount = revisions.filter(r => r.protected).length;
+    const list = groups.length
+        ? groups.map(g => `<div class="rv-day">${esc(dayLabel(g.key))}</div><div class="form-group recovery-list">${g.rows.map(recoveryRowHTML).join('')}</div>`).join('')
+        : '<div class="form-group recovery-list"><div class="rv-empty">No recovery points yet. Chronus makes one before it replaces saved data.</div></div>';
+    return `<div class="settings-group"><div class="section-title-row"><h2>Recovery points<span class="rv-count">${revisions.length.toLocaleString()} saved${protectedCount ? ` · ${protectedCount.toLocaleString()} protected` : ''}<span id="rv-size"></span></span></h2><div class="inline"><button class="button small" id="recovery-cleanup" title="Remove every point the keep-rules allow">Clean Up Now</button><button class="button small" id="create-recovery-point">Create Recovery Point</button></div></div>${list}<p class="section-foot">Chronus makes a recovery point before it replaces saved data. Chronus keeps every point from the last day, one an hour for a week, then one a day for a year. Points Chronus protects for you (big edits, Drive syncs, restores) are kept for 30 days; points you protect (${RV_ICONS.lock.replace('<svg', '<svg class="rv-inline"')}) or create yourself are kept until you unprotect them.${revisions.length > 25 ? ` Showing the newest 25 of ${revisions.length.toLocaleString()}.` : ''}</p></div>
+<div class="settings-group"><h2>Storage</h2><div class="form-group">${settingsRow('Tracker file', `<code class="rv-path" title="${esc(dataPath)}">${esc(dataPath)}</code>`, '<button class="button" id="open-recovery-folder">Show in Folder</button>')}</div></div>`;
+}
 let recoveryPanelLoading = null;
 async function loadRecoveryPanel() { if (recoveryPanelLoading)
     return recoveryPanelLoading; recoveryPanelLoading = loadRecoveryPanelNow().finally(() => { recoveryPanelLoading = null; }); return recoveryPanelLoading; }
@@ -1665,13 +2080,15 @@ async function loadRecoveryPanelNow() { const panel = $('#recovery-panel'); if (
     return;
 } panel.innerHTML = '<p class="section-foot">Loading recovery points…</p>'; try {
     const [revisions, dataPath] = await Promise.all([Storage.listRevisions(), Storage.dataPath()]);
-    const rows = revisions.slice(0, 25).map(revision => { const summary = revision.summary || {}, when = new Date(revision.timestamp).toLocaleString(), status = revision.valid ? `${summary.assignedBlocks || 0} blocks · ${summary.noteCount || 0} notes · ${summary.plannedCount || 0} planned` : (revision.error || 'This file could not be validated'); return `<div class="recovery-row ${revision.protected ? 'is-protected' : ''} ${revision.valid ? '' : 'is-invalid'}"><div class="recovery-copy"><strong>${esc(when)}${revision.protected ? '<span class="tag">Protected</span>' : ''}${revision.valid && !revision.checksumVerified ? '<span class="tag" title="This file has no checksum recorded by Chrono, so its contents can’t be verified.">Unverified</span>' : ''}</strong><span>${esc(revision.reason || 'Recovery point')} · ${esc(status)}</span></div>${revision.valid ? `<div class="recovery-actions"><button class="button small" data-recovery-action="restore" data-revision-id="${esc(revision.revisionId)}">Restore…</button><button class="button small" data-recovery-action="export" data-revision-id="${esc(revision.revisionId)}">Export…</button><button class="button small" data-recovery-action="protect" data-protected="${revision.protected ? 'false' : 'true'}" data-revision-id="${esc(revision.revisionId)}">${revision.protected ? 'Unprotect' : 'Protect'}</button></div>` : ''}</div>`; }).join('');
-    panel.innerHTML = `<div class="section-title-row"><h3>Recovery points</h3><div class="inline"><button class="button small" id="open-recovery-folder">Show in Folder</button><button class="button small" id="create-recovery-point">Create Recovery Point</button></div></div><div class="form-group recovery-list">${rows || '<div class="panel-empty">No recovery points yet. Chrono creates one before replacing saved data.</div>'}</div><p class="section-foot recovery-path">Tracker file <code title="${esc(dataPath)}">${esc(dataPath)}</code>${revisions.length > 25 ? ` · Showing 25 of ${revisions.length}` : ''}</p>`;
+    panel.innerHTML = recoveryPanelHTML(revisions, dataPath);
+    const fmtSize = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : Math.round(n / 1e3) + ' KB';
+    window.desktop?.recoveryStats?.().then(st => { const el = document.getElementById('rv-size'); if (el) el.textContent = ' · ' + fmtSize(st.bytes); }).catch(() => {});
+    $('#recovery-cleanup')?.addEventListener('click', async e => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'Cleaning up…'; try { const r = await window.desktop.recoveryCleanup(); toast(r.removed ? `Removed ${r.removed} old recovery point${r.removed === 1 ? '' : 's'} · ${fmtSize(r.bytes)} left` : 'Nothing to clean up yet'); } catch (err) { toast(err?.message || String(err)); } await loadRecoveryPanel(); });
     $('#create-recovery-point')?.addEventListener('click', async () => { await Storage.createRecoveryPoint(); await loadRecoveryPanel(); toast('Protected recovery point created'); });
     $('#open-recovery-folder')?.addEventListener('click', () => Storage.openRecoveryFolder());
     panel.querySelectorAll('[data-recovery-action]').forEach(button => button.addEventListener('click', async () => { const id = button.dataset.revisionId, action = button.dataset.recoveryAction; if (action === 'restore') {
         const revision = revisions.find(item => item.revisionId === id);
-        if (!await confirmDialog(`Restore the version from ${new Date(revision.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}?`, revision.checksumVerified ? 'Your current tracker is protected as a recovery point before it is replaced.' : 'This recovery point has no checksum recorded by Chrono, so Chrono can’t confirm it is undamaged. Your current tracker is protected as a recovery point before it is replaced.', 'Restore'))
+        if (!await confirmDialog(`Restore the version from ${new Date(revision.timestamp).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}?`, revision.checksumVerified ? 'Your current tracker is protected as a recovery point before it is replaced.' : 'This recovery point has no checksum recorded by Chronus, so Chronus can’t confirm it is undamaged. Your current tracker is protected as a recovery point before it is replaced.', 'Restore'))
             return;
         try {
             const restored = await Storage.restoreRevision(id);
@@ -1698,7 +2115,7 @@ async function loadRecoveryPanelNow() { const panel = $('#recovery-panel'); if (
                 editHistory = Core.createEditHistory(100);
                 render();
             }
-            await alertDialog('That version couldn’t be restored', reloaded ? 'Chrono reloaded the tracker that is currently saved on disk.' : 'Your current tracker was left in place.', error.message);
+            await alertDialog('That version couldn’t be restored', reloaded ? 'Chronus reloaded the tracker that is currently saved on disk.' : 'Your current tracker was left in place.', error.message);
         }
     }
     else if (action === 'export') {
@@ -1740,7 +2157,8 @@ function moveActive(direction, expand) {
     cellByKey(`${days[next.row].date}|${next.slot}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 const SHORTCUTS = [
-    ['Views', [['Mod+1 … Mod+5', 'Timeline, Month, Range, Overview, Insights'], ['Mod+,', 'Settings'], ['?', 'This list']]],
+    ['Views', [['Mod+1 … Mod+5', 'Timeline, Month, Range, Overview, Insights'], ['Mod+6 · Mod+7 · Mod+8', 'Upcoming · Notes · Weekly Review'], ['Mod+K', 'Quick Find'], ['Mod+,', 'Settings'], ['?', 'This list']]],
+    ['Panels', [['Ctrl+Alt+C', 'Google Calendar'], ['Ctrl+Alt+T', 'Things'], ['Ctrl+Alt+M', 'MacroTrack'], ['Mod+\\', 'Sidebar'], ['↑ ↓ · Space', 'Move between to-dos · tick (Things)'], ['Esc', 'Close a menu or open to-do']]],
     ['Selecting', [['Click · drag', 'Select time'], ['Arrow keys', 'Move the selection'], ['Shift+Arrow keys', 'Extend the selection'], ['Tab · Shift+Tab', 'Next · previous half-hour'], ['Esc', 'Deselect or close']]],
     ['Logging', [['Type a code', 'Assign that activity'], ['Enter', 'Choose an activity…'], ['Delete', 'Clear the selection'], ['Opt+R', 'Repeat last assignment'], ['Opt+S', 'Add a secondary activity'], ['Opt+N · double-click', 'Add a note'], ['Opt+M', 'Mood and energy for the day']]],
     ['Editing', [['Mod+Z', 'Undo'], [isMac ? 'Shift+Mod+Z' : 'Mod+Y', 'Redo'], ['Mod+C · Mod+V', 'Copy · paste cells'], ['Mod+D · Mod+R', 'Fill down · fill right'], ['Right-click', 'More actions']]],
@@ -1765,7 +2183,7 @@ function showShortcuts() {
         close(); });
     scrim.querySelector('[data-close]').focus({ preventScroll: true });
 }
-const VIEW_ORDER = ['tracker', 'monthly', 'range', 'dashboard', 'analysis', 'events'];
+const VIEW_ORDER = ['tracker', 'monthly', 'range', 'dashboard', 'analysis', 'events', 'notes', 'review'];
 // Timeline and Range render recent days first; earlier days load as you scroll toward them,
 // with the scroll position anchored so nothing jumps.
 // About one screen of days paints first; earlier weeks are added just after, in place.
@@ -1904,7 +2322,7 @@ function handleKeyboardEvent(event) {
     if (document.querySelector('#chrono-dialog'))
         return;
     const mod = isMac ? event.metaKey : event.ctrlKey;
-    if (mod && !event.altKey && !event.shiftKey && /^[1-6]$/.test(event.key)) {
+    if (mod && !event.altKey && !event.shiftKey && /^[1-8]$/.test(event.key)) {
         event.preventDefault();
         switchView(VIEW_ORDER[Number(event.key) - 1]);
         return;
@@ -1937,6 +2355,7 @@ function handleKeyboardEvent(event) {
         cellByKey([...selection][0])?.focus({ preventScroll: true });
         return;
     }
+    if (!typing && event.key === 'Enter' && selection.size && Date.now() - noteClosedAt < 1500) { event.preventDefault(); return; }
     if (!typing && event.key === 'Enter' && selection.size && editorState.mode !== 'quick-entry' && !document.activeElement?.closest('button,.cell-context-menu') && !$('#note-sheet')) {
         const point = selectedPoint(), day = point && visibleGridDays()[point.row], cell = day && cellByKey(`${day.date}|${point.slot}`);
         if (cell) {
@@ -2132,7 +2551,7 @@ function driveSectionMarkup() {
     let rows;
     if (s.connected) {
         rows = settingsRow(`<span class="drive-account">${DRIVE_LOGO}<strong>${esc(s.email || 'Google Drive')}</strong></span>`, status, `<div class="inline"><button class="button" data-drive="sync" ${s.busy ? 'disabled' : ''}>${s.conflict ? 'Resolve…' : 'Sync Now'}</button><button class="button" data-drive="disconnect">Disconnect</button></div>`)
-            + settingsRow('Sync automatically', 'After edits, every few minutes, and before Chrono closes.', `<input class="switch" type="checkbox" data-drive="auto" ${s.autoSync ? 'checked' : ''}>`);
+            + settingsRow('Sync automatically', 'After edits, every few minutes, and before Chronus closes.', `<input class="switch" type="checkbox" data-drive="auto" ${s.autoSync ? 'checked' : ''}>`);
     }
     else if (s.configured && !driveSetupOpen) {
         rows = settingsRow(`<span class="drive-account">${DRIVE_LOGO}<strong>Google Drive</strong></span>`, 'Keep this tracker in sync on every computer you use, through your Google account.', `<div class="inline">${s.bundledCredentials ? '' : '<button class="button" data-drive="setup">Change Client…</button>'}<button class="button primary" data-drive="connect" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Waiting for Google…' : 'Connect…'}</button></div>`)
@@ -2142,9 +2561,9 @@ function driveSectionMarkup() {
         rows = settingsRow(`<span class="drive-account">${DRIVE_LOGO}<strong>Google Drive</strong></span>`, 'Keep this tracker in sync on every computer you use, through your Google account.', '<button class="button primary" data-drive="setup">Set Up…</button>');
     }
     else {
-        rows = settingsRow('Google OAuth client', `<div class="drive-help">Chrono signs in with your own Google Cloud client, so no one else is involved.<ol><li>In <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Cloud</a>, enable the Google Drive API.</li><li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients</a>, create a <b>Desktop app</b> client.</li><li>Paste its client ID and secret here. Use the same client on each computer.</li></ol></div>`, `<div class="drive-fields"><input type="text" id="drive-client-id" placeholder="Client ID (….apps.googleusercontent.com)" value="${esc(s.clientId || '')}" spellcheck="false" autocomplete="off"><input type="password" id="drive-client-secret" placeholder="Client secret" spellcheck="false" autocomplete="off"><div class="inline"><button class="button" data-drive="cancel-setup">Cancel</button><button class="button primary" data-drive="save-client">Save</button></div></div>`);
+        rows = settingsRow('Google OAuth client', `<div class="drive-help">Chronus signs in with your own Google Cloud client, so no one else is involved.<ol><li>In <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Cloud</a>, enable the Google Drive API.</li><li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients</a>, create a <b>Desktop app</b> client.</li><li>Paste its client ID and secret here. Use the same client on each computer.</li></ol></div>`, `<div class="drive-fields"><input type="text" id="drive-client-id" placeholder="Client ID (….apps.googleusercontent.com)" value="${esc(s.clientId || '')}" spellcheck="false" autocomplete="off"><input type="password" id="drive-client-secret" placeholder="Client secret" spellcheck="false" autocomplete="off"><div class="inline"><button class="button" data-drive="cancel-setup">Cancel</button><button class="button primary" data-drive="save-client">Save</button></div></div>`);
     }
-    return `<section class="setting-section" id="drive-section"><h2>Sync</h2><div class="form-group" id="drive-panel">${rows}</div><p class="section-foot">Chrono keeps one file in a private app folder in your Google Drive that only Chrono can open. Your Google sign-in is encrypted on this computer. Before Chrono replaces your tracker with a synced copy, it saves a recovery point.</p></section>`;
+    return `<section class="setting-section settings-group" id="drive-section"><h2>Account</h2><div class="form-group" id="drive-panel">${rows}</div><p class="section-foot">Chronus keeps one file in a private app folder in your Google Drive that only Chronus can open. Your Google sign-in is encrypted on this computer. Before Chronus replaces your tracker with a synced copy, it saves a recovery point.</p></section>`;
 }
 function refreshDriveIndicator() {
     const indicator = $('#save-state');
@@ -2287,7 +2706,7 @@ async function driveAction(action, control) {
             toast(result?.action === 'error' ? result.error : 'Google Drive connected');
         }
         else if (action === 'disconnect') {
-            const choice = await showDialog({ title: 'Disconnect Google Drive?', message: 'Chrono stops syncing on this computer. Your tracker stays here, and the copy in Google Drive stays there.', actions: [{ label: 'Cancel', value: 'cancel', role: 'cancel' }, { label: 'Disconnect', value: 'disconnect', role: 'destructive' }] });
+            const choice = await showDialog({ title: 'Disconnect Google Drive?', message: 'Chronus stops syncing on this computer. Your tracker stays here, and the copy in Google Drive stays there.', actions: [{ label: 'Cancel', value: 'cancel', role: 'cancel' }, { label: 'Disconnect', value: 'disconnect', role: 'destructive' }] });
             if (choice !== 'disconnect')
                 return;
             clearTimeout(driveSyncTimer);
@@ -2340,5 +2759,5 @@ async function initDrive() {
 }
 async function boot() { const version = await Storage.version(); if (version)
     document.querySelector('.brand-version').textContent = version; let payload = await Storage.load(); if (!payload)
-    payload = await Storage.loadInitial(); state = Core.normalize(payload); ensureDaysThroughToday(); currentView = state.preferences.startView; selectedPeriod = state.preferences.overviewPeriod; { const anchor = state.days.some(d => d.date === localDateKey()) ? new Date() : dateObj(Core.latestDate(state)); selectedYear = anchor.getFullYear(); selectedMonth = anchor.getMonth(); } $$('.nav-button[data-view]').forEach(button => { const index = VIEW_ORDER.indexOf(button.dataset.view), name = button.dataset.view === 'settings' ? 'Settings' : button.textContent.trim(); button.title = `${name} (${shortcutLabel(index >= 0 ? `Mod+${index + 1}` : 'Mod+,')})`; }); render(); requestAnimationFrame(() => document.body.classList.add('ready')); initDrive().catch(() => { }); }
+    payload = await Storage.loadInitial(); state = Core.normalize(payload); ensureDaysThroughToday(); currentView = state.preferences.startView; selectedPeriod = state.preferences.overviewPeriod; { const anchor = state.days.some(d => d.date === localDateKey()) ? new Date() : dateObj(Core.latestDate(state)); selectedYear = anchor.getFullYear(); selectedMonth = anchor.getMonth(); } $$('.nav-button[data-view]').forEach(button => { const index = VIEW_ORDER.indexOf(button.dataset.view), name = button.dataset.view === 'settings' ? 'Settings' : button.textContent.trim(); button.title = `${name} (${shortcutLabel(index >= 0 ? `Mod+${index + 1}` : 'Mod+,')})`; }); render(); requestAnimationFrame(() => document.body.classList.add('ready')); window.dispatchEvent(new Event('chrono:ready')); setTimeout(oneTimeBackupCleanup, 8000); initDrive().catch(() => { }); }
 boot();

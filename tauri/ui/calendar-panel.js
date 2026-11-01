@@ -30,7 +30,8 @@
     const dk = d => { const x = new Date(); x.setDate(x.getDate() + d); return dayKey(x); };
     const ev = (id, cal, title, start, end, extra = {}) => ({ id, calendarId: cal, title, start, end, allDay: false, location: null, description: null, link: 'https://calendar.google.com/', meet: null, color: cals.find(c => c.id === cal).color, declined: false, free: false, organizer: null, attendees: 0, ...extra });
     const events = [
-      ev('1', 'school', 'BIO213 lecture', at(0, 9), at(0, 10, 15), { location: 'Science Hall 104' }),
+      ev('1', 'school', 'BIO213 lecture', at(0, 9), at(0, 10, 15), { location: 'Science Hall 104', color: '#4285f4', label: 'Classes' }),
+      ev('6', 'school', 'CIS', at(0, 13), at(0, 14, 15), { color: '#4285f4', label: 'Classes' }),
       ev('2', 'me', 'Gym', at(0, 17), at(0, 18)),
       ev('3', 'school', 'ART138 quiz 3', at(1, 11), at(1, 12)),
       ev('4', 'me', 'Study group', at(2, 19), at(2, 21), { meet: 'https://meet.google.com/abc', attendees: 4 }),
@@ -63,15 +64,40 @@
   function weekOf(day) { const sunday = addDay(day, -parseDay(day).getDay()); return Array.from({ length: 7 }, (_, i) => addDay(sunday, i)); }
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const WEEKDAY_INITIALS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+  const WEEKDAY_INITIALS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
   function agendaDayTitle(day, today) {
     const d = parseDay(day), t = parseDay(today);
     const diff = Math.round((d - t) / 86400000);
     const relative = diff === 0 ? 'Today' : diff === 1 ? 'Tomorrow' : diff === -1 ? 'Yesterday' : null;
-    const date = `${d.getMonth() + 1}/${d.getDate()}${d.getFullYear() === t.getFullYear() ? '' : `/${String(d.getFullYear()).slice(2)}`}`;
-    return { weekday: WEEKDAYS[d.getDay()].toUpperCase(), date, relative };
+    const date = d.toLocaleDateString(undefined, d.getFullYear() === t.getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+    return { weekday: WEEKDAYS[d.getDay()], date, relative };
   }
   const timeLabel = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  // The tracker has 48 wall-clock cells, even on a 23/25-hour DST day.
+  // Check each cell's actual occurrences: a repeated hour shares its two cells;
+  // a skipped hour has none. Elapsed time since midnight is not a cell index.
+  function slotRanges(date, start, end, midpoint = false) {
+    const dayStart = parseDay(date), dayEnd = parseDay(addDay(date, 1));
+    const a = Math.max(+start, +dayStart), b = Math.min(+end, +dayEnd);
+    if (!(a < b)) return [];
+    const offsets = new Set([dayStart.getTimezoneOffset(), new Date(+dayEnd - 1).getTimezoneOffset()]);
+    const [y, m, d] = date.split('-').map(Number);
+    const midnight = Date.UTC(y, m - 1, d), ranges = [];
+    for (let slot = 0; slot < 48; slot++) {
+      let covered = false;
+      for (const offset of offsets) {
+        const cellStart = midnight + (slot * 30 + offset) * 60000;
+        const middle = new Date(cellStart + 15 * 60000);
+        if (dayKey(middle) !== date || middle.getHours() * 60 + middle.getMinutes() !== slot * 30 + 15) continue;
+        if (midpoint ? +middle > a && +middle < b : cellStart < b && cellStart + 30 * 60000 > a) { covered = true; break; }
+      }
+      if (!covered) continue;
+      const last = ranges[ranges.length - 1];
+      if (last && last.to === slot - 1) last.to = slot;
+      else ranges.push({ from: slot, to: slot });
+    }
+    return ranges;
+  }
   function eventBounds(e) { return e.allDay ? { start: parseDay(e.start), end: parseDay(e.end) } : { start: new Date(e.start), end: new Date(e.end) }; }
   function eventDays(e) {
     const { start, end } = eventBounds(e);
@@ -141,7 +167,8 @@
     search: () => svg(15, '<circle cx="7" cy="7" r="4.3" stroke="currentColor" stroke-width="1.5"/><path d="m10.3 10.3 3.2 3.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>'),
     refresh: spin => `<span class="${spin ? 'cal-spin' : ''}">${svg(14, '<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.7h-2.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>')}</span>`,
     chev: dir => svg(12, `<path d="${dir === 'left' ? 'M10 3 5 8l5 5' : dir === 'right' ? 'm6 3 5 5-5 5' : 'm3.5 6 4.5 4.5L12.5 6'}" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`),
-    plus: () => svg(16, '<path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'),
+    plus: () => svg(18, '<path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>'),
+    check: () => svg(10, '<path d="m3.6 8.3 2.9 2.9 5.9-6.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>'),
     close: () => svg(12, '<path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'),
     pin: () => svg(12, '<path d="M8 14s4.5-4.2 4.5-7.5a4.5 4.5 0 0 0-9 0C3.5 9.8 8 14 8 14Z" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="6.5" r="1.5" fill="currentColor"/>'),
     people: () => svg(12, '<circle cx="6" cy="5.5" r="2.2" stroke="currentColor" stroke-width="1.3"/><path d="M2 13c.4-2.2 2-3.4 4-3.4s3.6 1.2 4 3.4M10.5 3.6a2 2 0 0 1 0 3.8M12 9.9c1 .5 1.7 1.5 2 3.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'),
@@ -149,8 +176,17 @@
   };
 
   /* ---------- state ---------- */
-  const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
-  const MIN_W = 280, MAX_W = 560, FRESH_MS = 5 * 60000, REOPEN_REFRESH_MS = 60000;
+  // Panel settings are kept in the tracker (preferences.panels: backed up and synced)
+  // and mirrored in localStorage, which is all there is before the tracker loads.
+  const trackerPrefs = () => (typeof state !== 'undefined' && state?.preferences ? (state.preferences.panels ||= {}) : null);
+  const pref = (k, v) => {
+    const t = trackerPrefs();
+    if (v === undefined) { const saved = t?.[k]; if (saved != null) return saved; try { return localStorage.getItem(k); } catch { return null; } }
+    try { localStorage.setItem(k, v); } catch { }
+    if (t && t[k] !== v) { t[k] = v; clearTimeout(prefSaveTimer); prefSaveTimer = setTimeout(() => { if (typeof save === 'function') save(); }, 1500); }
+  };
+  let prefSaveTimer = 0;
+  const MIN_W = 280, MAX_W = 560, MIN_SHEET = 440, FRESH_MS = 5 * 60000, REOPEN_REFRESH_MS = 60000;
   // Months asked to reload while already loading: reloaded when that load finishes.
   const reloadAfter = new Set();
   let refreshing = null, refreshAgain = false, lastRefreshAt = 0, visibilitySeq = 0;
@@ -177,23 +213,24 @@
   // The calendar button sits in the Timeline/Range toolbar beside "Fit day" (app.js draws it);
   // clicks reach it here, since the toolbar is redrawn often.
   document.addEventListener('click', e => { if (e.target.closest('#toggle-calendar')) setOpen(!S.open); });
-  // While the calendar is open, the activities button shows or hides the activities beside it
-  // (without changing the saved preference); closing the calendar resets this.
-  document.addEventListener('click', e => {
-    if (!S.open || !e.target.closest('#toggle-activities')) return;
-    e.stopImmediatePropagation(); e.preventDefault();
-    const on = document.body.classList.toggle('rail-with-cal');
-    window.dispatchEvent(new Event('resize'));
-  }, true);
+  // One panel on the right at a time (the Things panel is the other).
+  window.addEventListener('chrono:side-panel', e => { if (e.detail !== 'calendar' && S.open) setOpen(false); });
+  // The activities pane keeps its own show/hide setting while the calendar is open
+  // (titlebar.js owns that button), so the two panes never fight over it.
 
   function setOpen(open) {
     S.open = open;
     pref('chrono.calendar.open', open ? '1' : '0');
     document.body.classList.toggle('cal-open', open);
-    if (!open) document.body.classList.remove('rail-with-cal');
     const btn = document.getElementById('toggle-calendar');
     if (btn) btn.setAttribute('aria-pressed', String(open));
     if (open) {
+      window.dispatchEvent(new CustomEvent('chrono:side-panel', { detail: 'calendar' }));
+      S.width = clampW(Number(pref('chrono.calendar.width')) || S.width); // shared with the Things panel
+      // Every time it opens, the calendar starts on today, at the top of the list.
+      const today = dayKey(new Date());
+      if (S.status?.connected) showMonth(monthKey(today), today);
+      else { S.selectedDay = today; S.month = S.agendaFrom = monthKey(today); S.agendaTo = addMonth(S.month, 1); S.scrollToSel = true; S.expanded = null; }
       (document.querySelector('.shell-body') || document.body).appendChild(panel);
       if (!S.status) init();
       // Coming back to the panel after a while: show what's current.
@@ -252,6 +289,7 @@
     try {
       const r = await api.events(start.toISOString(), end.toISOString());
       S.months[key] = { events: r.events, at: Date.now(), stale: r.stale, partial: !!r.partial };
+      window.dispatchEvent(new Event('chrono:calendar'));
       if (!r.stale && !r.partial) S.error = null;
     } catch (e) {
       S.error = asError(e);
@@ -317,11 +355,12 @@
   }
 
   /* ---------- rendering ---------- */
-  function top(inner) {
+  // Same header as the Things panel: icon and title on the left, actions on the right.
+  function top(actions = '') {
     return `<header class="cal-top">
-      <span class="cal-brand" title="Google Calendar">${IC.cal(17)}</span>
-      ${inner ?? '<span class="cal-top-title">Calendar</span>'}
+      <span class="cal-brand" title="Google Calendar"><img class="cal-gicon" src="assets/gcal-icon@2x.png" width="20" height="20" alt="" draggable="false"></span><span class="cal-top-title">Calendar</span>
       <span class="cal-grow"></span>
+      ${actions}
       <button class="cal-icon-btn" data-act="close" aria-label="Hide calendar (Ctrl+Alt+C)" title="Hide Calendar (Ctrl+Alt+C)">${IC.close()}</button>
       <span class="cal-wc-slot"></span>
     </header>`;
@@ -344,9 +383,9 @@
       <button class="cal-link" data-act="edit-client"${u.busy ? ' disabled' : ''}>Use a different client ID</button>` : '';
     const e = u.err || st.lastError;
     return `<div class="cal-setup">
-      <div class="cal-setup-art">${IC.cal(34)}</div>
+      <div class="cal-setup-art"><img class="cal-gicon" src="assets/gcal-icon@2x.png" width="40" height="40" alt="" draggable="false"></div>
       <h2>Google Calendar</h2>
-      <p class="cal-lead">See your schedule beside your time log. Read-only: Chrono can look at your events but can never change them.</p>
+      <p class="cal-lead">See your schedule beside your time log. Read-only: Chronus can look at your events but can never change them.</p>
       ${form}${connect}
       ${e ? `<p class="cal-error-text">${esc(e)}</p>` : ''}
     </div>`;
@@ -368,17 +407,19 @@
     const showToday = S.month !== monthKey(new Date()) || S.selectedDay !== today;
     return `<section class="cal-grid-wrap">
       <div class="cal-month-row">
-        <button class="cal-month-title" data-act="today" title="Go to today"><b>${name}</b> ${y}</button>
+        <button class="cal-month-title" data-act="today" title="Go to today"><b>${name}</b><span class="cal-year">${y}</span></button>
         <span class="cal-grow"></span>
         ${showToday ? '<button class="cal-today-btn" data-act="today">Today</button>' : ''}
         <button class="cal-icon-btn" data-act="prev" aria-label="${S.collapsed ? 'Previous week' : 'Previous month'}">${IC.chev('left')}</button>
         <button class="cal-icon-btn" data-act="next" aria-label="${S.collapsed ? 'Next week' : 'Next month'}">${IC.chev('right')}</button>
       </div>
-      <div class="cal-grid" role="grid" aria-label="${name} ${y}">
-        ${WEEKDAY_INITIALS.map(d => `<span class="cal-wd" role="columnheader">${d}</span>`).join('')}
-        ${cells.map(cellHTML).join('')}
+      <div class="cal-card">
+        <div class="cal-grid" role="grid" aria-label="${name} ${y}">
+          ${WEEKDAY_INITIALS.map((d, i) => `<span class="cal-wd" role="columnheader" aria-label="${WEEKDAYS[i]}">${d}</span>`).join('')}
+          ${cells.map(cellHTML).join('')}
+        </div>
+        <button class="cal-grabber" data-act="collapse" aria-label="${S.collapsed ? 'Show the whole month' : 'Show one week'}" title="${S.collapsed ? 'Show month' : 'Show week'}"><span></span></button>
       </div>
-      <button class="cal-grabber" data-act="collapse" aria-label="${S.collapsed ? 'Show the whole month' : 'Show one week'}" title="${S.collapsed ? 'Show month' : 'Show week'}"><span></span></button>
     </section>`;
   }
 
@@ -388,9 +429,8 @@
     const t = timeOn(e, day);
     const past = eventBounds(e).end <= now;
     const sub = e.location || (e.organizer ? `Organized by ${e.organizer}` : null);
-    const main = t.allDay
-      ? `<span class="cal-pill">${esc(e.title)}</span>`
-      : `<span class="cal-time"><i class="cal-dot"></i>${esc(t.label)}</span><span class="cal-title">${esc(e.title)}</span>${sub ? `<span class="cal-sub">${esc(sub)}</span>` : ''}`;
+    const tag = e.label ? `<span class="cal-label">${esc(e.label)}</span>` : '';
+    const main = `<i class="cal-chip" aria-hidden="true"></i><span class="cal-body"><span class="cal-title">${esc(e.title)}</span>${sub || tag ? `<span class="cal-sub">${tag}${sub ? `<span>${esc(sub)}</span>` : ''}</span>` : ''}</span><span class="cal-time">${esc(t.label)}</span>`;
     let detail = '';
     if (open) {
       const desc = e.description ? plainText(e.description) : '';
@@ -404,7 +444,7 @@
         ${e.attendees > 0 || e.organizer ? `<div class="cal-detail-line">${IC.people()} ${e.attendees > 0 ? `${e.attendees} guest${e.attendees === 1 ? '' : 's'}` : ''}${e.organizer ? `${e.attendees > 0 ? ' · ' : ''}Organizer: ${esc(e.organizer)}` : ''}</div>` : ''}
         ${e.declined ? '<div class="cal-detail-line warn">You declined this event.</div>' : ''}
         ${linked ? `<p class="cal-desc">${linked}</p>` : ''}
-        <div class="cal-detail-foot"><span class="cal-detail-cal"><i class="cal-swatch" style="background:${esc(e.color)}"></i> ${esc(calName || 'Calendar')}${e.free ? ' · Free' : ''}</span>${e.link ? `<button class="cal-link" data-url="${esc(e.link)}">Open in Google Calendar</button>` : ''}</div>
+        <div class="cal-detail-foot"><span class="cal-detail-cal"><i class="cal-swatch" style="background:${esc(e.color)}"></i> ${esc(calName || 'Calendar')}${e.label ? ` · ${esc(e.label)}` : ''}${e.free ? ' · Free' : ''}</span>${e.link ? `<button class="cal-link" data-url="${esc(e.link)}">Open in Google Calendar</button>` : ''}</div>
       </div>`;
     }
     const cls = ['cal-event', t.allDay ? 'all-day' : '', past ? 'past' : '', e.declined ? 'declined' : '', open ? 'open' : ''].filter(Boolean).join(' ');
@@ -438,7 +478,7 @@
         const rows = evs.map((e, i) => (i === nowIndex ? nowLine : '') + eventHTML(e, day, now, calName.get(e.calendarId))).join('');
         const tail = day === today && nowIndex === -1 && evs.some(e => !timeOn(e, day).allDay) ? nowLine : '';
         return `<section class="cal-day-sec${day === today ? ' is-today' : ''}${day === S.selectedDay && !q ? ' is-sel' : ''}" data-agenda-day="${day}">
-          <h3 class="cal-day-title"><span>${t.weekday}</span> ${t.date}${t.relative ? `<em>${t.relative}</em>` : ''}</h3>
+          <h3 class="cal-day-title"><span class="cal-wday">${t.weekday}</span><span class="cal-date">${esc(t.date)}</span>${t.relative ? `<em class="cal-tag">${t.relative}</em>` : ''}</h3>
           ${evs.length === 0 ? '<p class="cal-none">No events</p>' : ''}${rows}${tail}
         </section>`;
       }).join('')}
@@ -454,7 +494,7 @@
     const all = S.calendars.every(c => c.visible);
     const menu = S.menu ? `<div class="cal-menu" role="menu">
       <div class="cal-menu-head">${esc(S.status.email || 'Google Calendar')}</div>
-      ${S.calendars.map(c => `<label class="cal-menu-item" role="menuitemcheckbox" aria-checked="${c.visible}"><input type="checkbox" data-cal="${esc(c.id)}"${c.visible ? ' checked' : ''} style="accent-color:${esc(c.color)}"><i class="cal-swatch" style="background:${esc(c.color)}"></i><span class="cal-grow">${esc(c.name)}</span>${c.primary ? '<span class="cal-menu-tag">Primary</span>' : ''}</label>`).join('')}
+      ${S.calendars.map(c => `<label class="cal-menu-item" role="menuitemcheckbox" aria-checked="${c.visible}"><input class="cal-check-input" type="checkbox" data-cal="${esc(c.id)}"${c.visible ? ' checked' : ''}><i class="cal-check" style="--c:${esc(c.color)}">${IC.check()}</i><span class="cal-grow">${esc(c.name)}</span>${c.primary ? '<span class="cal-menu-tag">Primary</span>' : ''}</label>`).join('')}
       ${S.calendars.length > 1 ? `<button class="cal-menu-btn" data-act="toggle-all">${all ? 'Show only primary' : 'Show all calendars'}</button>` : ''}
       <div class="cal-menu-sep"></div>
       <button class="cal-menu-btn" data-act="open-gcal">Open Google Calendar</button>
@@ -468,7 +508,6 @@
         <button class="cal-set" data-act="menu" aria-haspopup="menu" aria-expanded="${S.menu}"><span class="cal-set-dots" aria-hidden="true">${shown.slice(0, 3).map(c => `<i style="background:${esc(c.color)}"></i>`).join('')}</span><span class="cal-set-label">${esc(label)}</span>${IC.chev('down')}</button>
         ${menu}
       </div>
-      <span class="cal-grow"></span>
       <button class="cal-icon-btn${S.searching ? ' on' : ''}" data-act="search" aria-label="Search events" title="Search">${IC.search()}</button>
       <button class="cal-icon-btn" data-act="refresh" aria-label="Refresh" title="Refresh · updated ${esc(ago(S.status.lastSyncAt))}">${IC.refresh(loading)}</button>`;
     return `${top(head)}
@@ -479,7 +518,7 @@
       <button class="cal-fab" data-act="new-event" aria-label="New event in Google Calendar" title="New event (opens Google Calendar)">${IC.plus()}</button>`;
   }
 
-  let renderQueued = false;
+  let renderQueued = false, tailPad = 0;
   function render() {
     if (!S.open || renderQueued) return;
     renderQueued = true;
@@ -488,10 +527,17 @@
   function paint() {
     if (!S.open) return;
     const agenda = $('.cal-agenda', panel);
-    const keepScroll = agenda && !S.scrollToSel ? agenda.scrollTop : null;
+    // Remember which day is at the top (not a pixel offset): events loading later
+    // add days above it, and the same day must stay in view.
+    let keep = null;
+    if (agenda && !S.scrollToSel) {
+      const secs = [...agenda.querySelectorAll('[data-agenda-day]')];
+      const top = secs.filter(el => el.offsetTop <= agenda.scrollTop + 1).pop();
+      keep = top ? { day: top.dataset.agendaDay, delta: agenda.scrollTop - top.offsetTop } : { px: agenda.scrollTop };
+    }
     const focusId = document.activeElement && panel.contains(document.activeElement) ? document.activeElement.id : null;
     const caret = focusId && document.activeElement.selectionStart;
-    panel.style.width = `${S.width}px`;
+    panel.style.width = `${shownWidth()}px`;
     const body = !S.status
       ? `${top()}<div class="cal-center">${S.error ? `<p class="cal-error-text">${esc(S.error.message)}</p>` : '<div class="cal-spinner"></div>'}</div>`
       : !S.status.connected ? `${top()}${setupHTML()}` : connectedHTML();
@@ -503,9 +549,24 @@
       if (S.scrollToSel && !S.query) {
         const target = [...box.querySelectorAll('[data-agenda-day]')].find(el => el.dataset.agendaDay >= S.selectedDay);
         programmatic = Date.now();
-        box.scrollTop = target ? target.offsetTop - box.offsetTop - 1 : 0;
+        // The agenda is the days' offset parent, so offsetTop is already measured from its top.
+        // With few events after the day, add room at the end so it can still reach the top.
+        // Kept for later redraws (more events loading), so the scroll isn't clamped back.
+        tailPad = 0;
+        if (target) {
+          const base = parseFloat(getComputedStyle(box).paddingBottom) || 0;
+          const short = box.clientHeight - (box.scrollHeight - base - target.offsetTop);
+          if (short > base) tailPad = Math.ceil(short);
+        }
+        if (tailPad) box.style.paddingBottom = `${tailPad}px`;
+        box.scrollTop = target ? target.offsetTop : 0;
         S.scrollToSel = false;
-      } else if (keepScroll != null) box.scrollTop = keepScroll;
+      } else if (keep) {
+        if (tailPad) box.style.paddingBottom = `${tailPad}px`;
+        const sec = keep.day && [...box.querySelectorAll('[data-agenda-day]')].find(el => el.dataset.agendaDay >= keep.day);
+        programmatic = Date.now();
+        box.scrollTop = sec ? sec.offsetTop + (sec.dataset.agendaDay === keep.day ? keep.delta : 0) : (keep.px ?? 0);
+      }
       box.addEventListener('scroll', onAgendaScroll, { passive: true });
     }
   }
@@ -522,7 +583,7 @@
     const box = event.currentTarget;
     if (box.scrollTop + box.clientHeight > box.scrollHeight - 400 && !S.query) extendAgenda();
     if (Date.now() - programmatic < 400 || S.query) return;
-    const topY = box.scrollTop + box.offsetTop + 8;
+    const topY = box.scrollTop + 8;
     let current = null;
     for (const el of box.querySelectorAll('[data-agenda-day]')) { if (el.offsetTop <= topY) current = el.dataset.agendaDay; else break; }
     if (current) followDay(current);
@@ -585,12 +646,19 @@
     if (Math.abs(e.deltaX) > 30 && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 2) (S.collapsed ? pickDay(addDay(S.selectedDay, (e.deltaX > 0 ? 1 : -1) * 7)) : showMonth(addMonth(S.month, e.deltaX > 0 ? 1 : -1)));
   }, { passive: true });
 
-  function setWidth(w) { S.width = clampW(w); pref('chrono.calendar.width', String(S.width)); panel.style.width = `${S.width}px`; window.dispatchEvent(new Event('resize')); }
+  function setWidth(w) { S.width = clampW(w); pref('chrono.calendar.width', String(S.width)); panel.style.width = `${shownWidth()}px`; window.dispatchEvent(new Event('resize')); }
+  // In a narrow window the panel gives way so the sheet keeps MIN_SHEET px;
+  // the saved width comes back when the window grows again.
+  function shownWidth() {
+    const side = document.querySelector('.sidebar')?.getBoundingClientRect().width || 0;
+    return Math.max(MIN_W, Math.min(S.width, Math.floor(innerWidth - side - MIN_SHEET)));
+  }
+  window.addEventListener('resize', () => { if (S.open) { const w = `${shownWidth()}px`; if (panel.style.width !== w) panel.style.width = w; } });
   panel.addEventListener('pointerdown', e => {
     const handle = e.target.closest('.cal-resize');
     if (!handle) return;
     e.preventDefault();
-    const startX = e.clientX, startW = S.width;
+    const startX = e.clientX, startW = panel.offsetWidth;
     handle.setPointerCapture(e.pointerId);
     document.body.classList.add('cal-resizing');
     const move = ev => setWidth(startW + (startX - ev.clientX));
@@ -606,7 +674,7 @@
 
   // Keep it current: every 5 minutes while the window can be seen, and as soon
   // as it comes back (focus or un-minimize) after a couple of minutes away.
-  // Nothing is fetched or redrawn while Chrono is minimized or hidden.
+  // Nothing is fetched or redrawn while Chronus is minimized or hidden.
   let lastTick = Date.now();
   const tick = () => { lastTick = Date.now(); if (S.open && S.status?.connected) refresh(); };
   const onBack = () => { if (!document.hidden && Date.now() - lastTick > 2 * 60000) tick(); };
@@ -616,5 +684,22 @@
   // Moves the "now" line and past/future shading along.
   setInterval(() => { if (!document.hidden && S.open && S.status?.connected) render(); }, 60000);
 
+  // Shared with Quick Find and the Timeline's calendar blocks (timeline-events.js).
+  window.ChronoCalendar = {
+    slotRanges,
+    connected: () => !!S.status?.connected,
+    events: () => loadedEvents(),
+    show: e => { if (!S.open) setOpen(true); const day = e.allDay ? e.start.slice(0, 10) : dayKey(new Date(e.start)); pickDay(day); },
+    ensure: key => { if (S.status?.connected) loadMonth(key); },
+  };
+  // Once the tracker has loaded, its saved panel settings win.
+  window.addEventListener('chrono:ready', () => {
+    const open = pref('chrono.calendar.open') === '1';
+    S.width = clampW(Number(pref('chrono.calendar.width')) || S.width);
+    S.collapsed = pref('chrono.calendar.collapsed') === '1';
+    if (open !== S.open) setOpen(open); else if (S.open) render();
+  });
   setOpen(S.open);
+  // Without the panel open, still load this month so the Timeline can show events.
+  if (!S.open) api.status().then(st => { S.status = st; if (st.connected) refresh(); }, () => {});
 })();

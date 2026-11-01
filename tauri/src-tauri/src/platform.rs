@@ -22,7 +22,7 @@ mod imp {
             }
         };
         if ok == 0 {
-            return Err("This computer cannot encrypt the Google sign-in, so Chrono will not store it.".into());
+            return Err("This computer cannot encrypt the Google sign-in, so Chronus will not store it.".into());
         }
         // SAFETY: on success the API returns cbData bytes at pbData.
         let bytes = unsafe { std::slice::from_raw_parts(data_out.pbData, data_out.cbData as usize).to_vec() };
@@ -126,10 +126,10 @@ mod imp {
         cancel_id
     }
     pub fn protect(_: &[u8]) -> Result<Vec<u8>, String> {
-        Err("This computer cannot encrypt the Google sign-in, so Chrono will not store it.".into())
+        Err("This computer cannot encrypt the Google sign-in, so Chronus will not store it.".into())
     }
     pub fn unprotect(_: &[u8]) -> Result<Vec<u8>, String> {
-        Err("This computer cannot encrypt the Google sign-in, so Chrono will not store it.".into())
+        Err("This computer cannot encrypt the Google sign-in, so Chronus will not store it.".into())
     }
     pub fn shell_open(target: &str) -> Result<(), String> {
         std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(target).spawn().map(|_| ()).map_err(|e| e.to_string())
@@ -146,13 +146,22 @@ pub fn encrypt(value: &str) -> Result<String, String> {
 /// Values written by Electron's safeStorage (no prefix) cannot be read here;
 /// the caller treats that like a sign-in saved on another computer.
 pub fn decrypt(value: &str) -> Result<String, String> {
-    let encoded = value.strip_prefix(PREFIX).ok_or("Saved with a different Chrono build.")?;
+    let encoded = value.strip_prefix(PREFIX).ok_or("Saved with a different Chronus build.")?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(encoded).map_err(|e| e.to_string())?;
     String::from_utf8(imp::unprotect(&bytes)?).map_err(|e| e.to_string())
 }
 
 pub fn open_path(path: &std::path::Path) -> Result<(), String> {
     imp::shell_open(&path.to_string_lossy())
+}
+
+/// Opens a to-do or list in the Things 3 app (its things:/// link scheme).
+/// Only "show" links with a plain id are allowed.
+pub fn open_things(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("That isn't a Things item.".into());
+    }
+    imp::shell_open(&format!("things:///show?id={id}"))
 }
 
 pub fn open_url(url: &str) -> Result<(), String> {

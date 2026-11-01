@@ -1,6 +1,6 @@
 'use strict';
 
-// window.desktop for Chrono 2 (Tauri). Same API as the Electron preload in
+// window.desktop for Chronus 2 (Tauri). Same API as the Electron preload in
 // Chrono 1.x, so the rest of the page is unchanged. Two things differ:
 // - Tauri has no synchronous IPC, so the system clipboard text is kept in a
 //   cache that refreshes on focus, on Ctrl/⌘ and on right-click, which is
@@ -16,7 +16,7 @@
   const isMac = /Mac/.test(navigator.platform || navigator.userAgent);
 
   // Electron rejected with Error objects; Tauri rejects with the Rust message.
-  const call = (command, args) => invoke(command, args).catch(error => {
+  const call = (command, args, options) => invoke(command, args, options).catch(error => {
     throw error instanceof Error ? error : new Error(typeof error === 'string' ? error : (error && error.message) || String(error));
   });
 
@@ -33,6 +33,9 @@
     loadState: () => call('store_load_state'),
     loadInitial: () => call('store_load_initial'),
     save: (payload, metadata) => call('store_save', { payload, metadata: metadata || {} }),
+    // The everyday save: the tracker already as JSON text, sent as bytes (no second
+    // serialisation on the way to Rust). Metadata rides in a header, ASCII-escaped.
+    saveText: (text, metadata) => call('store_save_raw', new TextEncoder().encode(text), { headers: { 'x-chrono-metadata': JSON.stringify(metadata || {}).replace(/[^\x20-\x7e]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) } }),
     export: payload => call('file_export', { payload }),
     import: () => call('file_import'),
     clipboardReadText: () => clipboardText,
@@ -46,8 +49,12 @@
     protectRecoveryRevision: (revisionId, isProtected) => call('recovery_protect', { revisionId, isProtected: Boolean(isProtected) }),
     exportRecoveryRevision: revisionId => call('recovery_export_revision', { revisionId }),
     openRecoveryFolder: () => call('recovery_open_folder'),
+    recoveryStats: () => call('recovery_stats'),
+    recoveryCleanup: () => call('recovery_cleanup'),
     getDataPath: () => call('recovery_data_path'),
     getVersion: () => call('app_version'),
+    appInfo: () => call('app_info'),
+    openDataFolder: () => call('app_open_data_folder'),
     onPrepareClose: callback => { listen('app:prepare-close', () => callback()); },
     completeClose: result => call('app_close_ready', { result: result ?? null }),
     isDesktop: true,

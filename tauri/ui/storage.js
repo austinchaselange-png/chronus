@@ -26,8 +26,14 @@
     currentGeneration() {
       return generation;
     },
+    // payload is the tracker object, or (from the edit autosave) its JSON text.
     async save(payload, metadata) {
       const own = metadata && Number.isInteger(metadata.generation) ? metadata.generation : generation;
+      if (typeof payload === 'string') {
+        const meta = Number.isInteger(own) ? { ...(metadata || {}), generation: own } : metadata;
+        if (desktop()?.saveText) return desktop().saveText(payload, meta);
+        payload = JSON.parse(payload);
+      }
       if (desktop()?.save) return desktop().save(payload, Number.isInteger(own) ? { ...(metadata || {}), generation: own } : metadata);
       localStorage.setItem(key, JSON.stringify(payload));
       return { savedAt: new Date().toISOString() };

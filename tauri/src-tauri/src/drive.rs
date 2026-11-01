@@ -50,7 +50,7 @@ impl DriveError {
 impl From<reqwest::Error> for DriveError {
     fn from(error: reqwest::Error) -> Self {
         if error.is_timeout() {
-            return DriveError::code("Google Drive did not respond. Chrono will try again.", "timeout");
+            return DriveError::code("Google Drive did not respond. Chronus will try again.", "timeout");
         }
         DriveError::new(error.to_string())
     }
@@ -178,21 +178,30 @@ impl DriveSync {
     }
 
     fn write_state(&self, patch: Value) -> Result<(), DriveError> {
-        let state = {
-            let mut inner = self.inner.lock().unwrap();
-            if let Value::Object(patch) = patch {
-                for (k, v) in patch {
-                    inner.state.insert(k, v);
-                }
+        // Keep the whole state transaction serialized, including the rename.
+        // Otherwise an older writer can persist its snapshot after a newer one.
+        let mut inner = self.inner.lock().unwrap();
+        let mut state = inner.state.clone();
+        if let Value::Object(patch) = patch {
+            for (k, v) in patch {
+                state.insert(k, v);
             }
-            inner.state.clone()
-        };
+        }
         if let Some(parent) = self.state_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let temp = integrity::temp_path(&self.state_path);
-        std::fs::write(&temp, integrity::pretty_bytes(&Value::Object(state))).map_err(|e| e.to_string())?;
-        std::fs::rename(&temp, &self.state_path).map_err(|e| e.to_string())?;
+        let persist = || -> Result<(), String> {
+            integrity::write_durable(&temp, &integrity::pretty_bytes(&Value::Object(state.clone())))?;
+            std::fs::rename(&temp, &self.state_path).map_err(|e| e.to_string())
+        };
+        if let Err(error) = persist() {
+            let _ = std::fs::remove_file(&temp);
+            return Err(error.into());
+        }
+        // A failed write leaves both the committed memory and file unchanged.
+        inner.state = state;
+        drop(inner);
         self.emit_status();
         Ok(())
     }
@@ -312,7 +321,7 @@ impl DriveSync {
         let saved = jsjson::truthy(self.state().get("refreshTokenEnc"));
         if refresh.is_none() && saved {
             // Saved on another computer or Windows account: the key differs.
-            let message = "Chrono couldn’t read the saved Google sign-in on this computer. Connect Google Drive again.";
+            let message = "Chronus couldn’t read the saved Google sign-in on this computer. Connect Google Drive again.";
             self.write_state(json!({ "refreshTokenEnc": null, "lastError": message }))?;
             return Err(DriveError::code(message, "unreadable_token"));
         }
@@ -372,15 +381,15 @@ impl DriveSync {
                 };
                 let query: std::collections::HashMap<String, String> = parsed.query_pairs().into_owned().collect();
                 if query.get("state") != Some(&expected_state) {
-                    let _ = socket.write_all(respond("200 OK", page("Chrono could not connect", "The sign-in response did not match. Try again from Chrono.")).as_bytes()).await;
+                    let _ = socket.write_all(respond("200 OK", page("Chronus could not connect", "The sign-in response did not match. Try again from Chronus.")).as_bytes()).await;
                     continue;
                 }
                 if let Some(error) = query.get("error") {
-                    let _ = socket.write_all(respond("200 OK", page("Chrono could not connect", "Google sign-in was canceled.")).as_bytes()).await;
+                    let _ = socket.write_all(respond("200 OK", page("Chronus could not connect", "Google sign-in was canceled.")).as_bytes()).await;
                     let message = if error == "access_denied" { "Google sign-in was canceled.".to_string() } else { format!("Google sign-in failed: {error}") };
                     return Err(DriveError::code(message, error));
                 }
-                let _ = socket.write_all(respond("200 OK", page("Chrono is connected", "You can close this tab and return to Chrono.")).as_bytes()).await;
+                let _ = socket.write_all(respond("200 OK", page("Chronus is connected", "You can close this tab and return to Chronus.")).as_bytes()).await;
                 return Ok(query.get("code").cloned().unwrap_or_default());
             }
         };
@@ -401,7 +410,7 @@ impl DriveSync {
             self.emit_status();
             let result = async {
                 let tokens = self.authorize(&id, &secret).await?;
-                let refresh = tokens.get("refresh_token").filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string).ok_or_else(|| DriveError::new("Google did not return offline access. Remove Chrono from your Google account’s third-party access, then connect again."))?;
+                let refresh = tokens.get("refresh_token").filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string).ok_or_else(|| DriveError::new("Google did not return offline access. Remove Chronus from your Google account’s third-party access, then connect again."))?;
                 {
                     let mut inner = self.inner.lock().unwrap();
                     inner.access_token = tokens.get("access_token").map(jsjson::js_string);
@@ -443,7 +452,7 @@ impl DriveSync {
             };
             if let Some(problem) = problem {
                 self.host.log(&format!("drive revoke failed: {problem}"));
-                let _ = self.write_state(json!({ "lastError": format!("Disconnected on this computer, but Google didn’t confirm that Chrono’s access was removed ({problem}). You can remove it at myaccount.google.com/permissions.") }));
+                let _ = self.write_state(json!({ "lastError": format!("Disconnected on this computer, but Google didn’t confirm that Chronus’s access was removed ({problem}). You can remove it at myaccount.google.com/permissions.") }));
             }
         }
         Ok(self.status())
@@ -534,7 +543,7 @@ impl DriveSync {
         let mut repo = repository.lock().unwrap();
         let current_hash = repo.current_hash()?;
         if current_hash.as_deref() != expected_local_hash {
-            return Err(DriveError::code("Chrono saved a new edit while syncing. It will sync again shortly.", "local_moved"));
+            return Err(DriveError::code("Chronus saved a new edit while syncing. It will sync again shortly.", "local_moved"));
         }
         let mut content = payload.as_object().cloned().unwrap_or_default();
         content.remove("_chrono");
@@ -557,7 +566,7 @@ impl DriveSync {
     }
 
     async fn resolve_conflict(&self, local: &Value, local_hash: &str, remote: &Value, remote_payload: &Value, remote_hash: &str, first_link: bool) -> Result<&'static str, DriveError> {
-        let message = if first_link { "Google Drive already has a Chrono tracker." } else { "Your tracker changed on this computer and on another device." };
+        let message = if first_link { "Google Drive already has a Chronus tracker." } else { "Your tracker changed on this computer and on another device." };
         let device = remote.get("appProperties").and_then(|p| p.get("device")).filter(|v| jsjson::truthy(Some(v))).map(|d| format!(" (from {})", jsjson::js_string(d))).unwrap_or_default();
         let local_saved = local.get("_chrono").and_then(|c| c.get("savedAt")).and_then(Value::as_str);
         let detail = format!(
@@ -685,6 +694,60 @@ fn urlencode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestHost;
+
+    impl Host for TestHost {
+        fn repository(&self) -> Arc<Mutex<Repository>> { panic!("state tests do not use a tracker") }
+        fn ask_conflict(&self, _: String, _: String) -> usize { panic!("state tests do not sync") }
+        fn focus_window(&self) {}
+        fn advance_generation(&self) -> u64 { 0 }
+        fn on_applied(&self, _: u64) {}
+        fn on_status(&self, _: Value) {}
+        fn log(&self, _: &str) {}
+    }
+
+    #[test]
+    fn failed_state_write_does_not_commit_memory_or_replace_saved_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sync = DriveSync::new(dir.path().to_path_buf(), None, "test".into(), Arc::new(TestHost));
+        sync.write_state(json!({ "autoSync": true, "email": "synthetic@example.test" })).unwrap();
+        let committed_path = sync.state_path.clone();
+        let before_file = std::fs::read(&committed_path).unwrap();
+        let before_state = sync.state();
+        // Renaming a file over a directory fails deterministically on every platform.
+        let blocked = dir.path().join("not-a-state-file");
+        std::fs::create_dir(&blocked).unwrap();
+        sync.state_path = blocked;
+        assert!(sync.write_state(json!({ "autoSync": false, "email": null })).is_err());
+        assert_eq!(sync.state(), before_state);
+        assert_eq!(std::fs::read(committed_path).unwrap(), before_file);
+        assert!(!std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".tmp-")));
+    }
+
+    #[test]
+    fn concurrent_state_updates_persist_every_committed_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync = Arc::new(DriveSync::new(dir.path().to_path_buf(), None, "test".into(), Arc::new(TestHost)));
+        let start = Arc::new(std::sync::Barrier::new(8));
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let sync = sync.clone();
+                let start = start.clone();
+                scope.spawn(move || {
+                    start.wait();
+                    let mut patch = Map::new();
+                    patch.insert(format!("setting-{i}"), json!(i));
+                    sync.write_state(Value::Object(patch)).unwrap();
+                });
+            }
+        });
+        let disk: Value = serde_json::from_slice(&std::fs::read(&sync.state_path).unwrap()).unwrap();
+        assert_eq!(disk, Value::Object(sync.state()));
+        for i in 0..8 {
+            assert_eq!(disk[format!("setting-{i}")], json!(i));
+        }
+    }
 
     #[test]
     fn locale_number_groups_and_rounds() {
