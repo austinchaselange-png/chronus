@@ -16,6 +16,17 @@
       if (desktop()?.load) return desktop().load();
       return JSON.parse(localStorage.getItem(key) || 'null');
     },
+    // Like load(), but the page's generation only changes when the caller calls
+    // adopt(), at the moment it actually replaces its state with this payload.
+    // Until then, saves of the old state keep the old generation and are refused,
+    // instead of being accepted on top of data the page has not shown yet.
+    async loadDeferred() {
+      if (desktop()?.loadState) {
+        const loaded = await desktop().loadState();
+        return { payload: loaded.payload, adopt: () => { generation = loaded.generation; } };
+      }
+      return { payload: await this.load(), adopt: () => {} };
+    },
     async loadInitial() {
       if (desktop()?.loadInitial) return desktop().loadInitial();
       const response = await fetch('data/initial-data.json');
@@ -43,7 +54,8 @@
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const anchor = document.createElement('a');
       anchor.href = URL.createObjectURL(blob);
-      anchor.download = `time-tracker-${new Date().toISOString().slice(0, 10)}.json`;
+      const now = new Date();
+      anchor.download = `time-tracker-${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}.json`;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
       return { canceled: false };
@@ -78,7 +90,11 @@
     },
     async restoreRevision(revisionId) {
       if (!desktop()?.restoreRecoveryRevision) throw new Error('Recovery restore is available in the installed desktop app.');
-      return desktop().restoreRecoveryRevision(revisionId);
+      const restored = await desktop().restoreRecoveryRevision(revisionId);
+      // A restore replaces the stored tracker and moves its generation on; the page
+      // shows restored.payload, so later saves must carry the new generation.
+      if (Number.isInteger(restored?.generation)) generation = restored.generation;
+      return restored;
     },
     async protectRevision(revisionId, isProtected) {
       if (!desktop()?.protectRecoveryRevision) return null;

@@ -2,15 +2,17 @@
 //! (`%APPDATA%\MacroTrack\macrotrack-data.json`, or `MACROTRACK_USER_DATA`).
 //!
 //! Every change is a small operation (add, edit or remove one food-log entry)
-//! applied to a fresh read of the file, re-checked against the bytes on disk
-//! just before an atomic rename, and stamped `savedBy: "chronus"`. MacroTrack
+//! applied to a fresh read of the file and stamped `savedBy: "chronus"`. The new
+//! file is swapped in with a replace that keeps the file it displaced; if that
+//! turns out to be a save MacroTrack made in the same moment, the change is
+//! applied again on top of it, so neither app's save is lost. MacroTrack
 //! watches the file and merges anything it didn't write itself (state-merge.js),
 //! then syncs it to Google Drive. Chronus never touches MacroTrack's sync
 //! folder or settings. Before the first change of a day the previous file is
 //! kept as that day's backup, the same rule MacroTrack follows.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
@@ -60,7 +62,19 @@ fn check_entry(e: &Value) -> Res<()> {
     Ok(())
 }
 
+/// Two entries are the same if they print the same (as MacroTrack's JSON.stringify would),
+/// so 118 and 118.0 match.
+fn same(a: &Value, b: &Value) -> bool {
+    crate::jsjson::stringify(a) == crate::jsjson::stringify(b)
+}
+
+const CHANGED_ELSEWHERE: &str = "That entry was just changed in MacroTrack, so Chronus didn’t overwrite it. Check it and try again.";
+
 /// Applies the panel's operations to the parsed file. Pure, so it is easy to test.
+///
+/// An op may carry `expect`: the entry as the panel last saw it. An update or
+/// removal is refused if the entry has changed since. Ops are idempotent, so
+/// applying them again to a file that already has them changes nothing.
 pub fn apply_ops(data: &mut Value, ops: &[Value], now: i64) -> Res<()> {
     let root = data.as_object_mut().ok_or("MacroTrack data is not an object")?;
     if !root.get("log").map(Value::is_object).unwrap_or(false) { return Err("MacroTrack data has no food log".into()); }
@@ -76,14 +90,21 @@ pub fn apply_ops(data: &mut Value, ops: &[Value], now: i64) -> Res<()> {
                 let entry = op.get("entry").cloned().ok_or("Missing entry")?;
                 check_entry(&entry)?;
                 let id = entry["id"].as_str().unwrap().to_string();
+                let expect = op.get("expect").filter(|v| !v.is_null());
+                let mut added = false;
                 match list.iter().position(|e| e.get("id").and_then(Value::as_str) == Some(id.as_str())) {
-                    Some(i) if kind == "update" => list[i] = entry.clone(),
+                    // Already there exactly as asked: nothing to do.
+                    Some(i) if same(&list[i], &entry) => {}
+                    Some(i) if kind == "update" => {
+                        if expect.is_some_and(|x| !same(&list[i], x)) { return Err(CHANGED_ELSEWHERE.into()); }
+                        list[i] = entry.clone();
+                    }
                     Some(_) => return Err("An entry with this id already exists".into()),
                     None if kind == "update" => return Err("That entry no longer exists".into()),
-                    None => list.push(entry.clone()),
+                    None => { list.push(entry.clone()); added = true; }
                 }
                 // Food history, as MacroTrack's bumpStats does (counted when adding, not editing).
-                if kind == "add" && !entry.get("quick").and_then(Value::as_bool).unwrap_or(false) {
+                if added && !entry.get("quick").and_then(Value::as_bool).unwrap_or(false) {
                     let food = entry["food"].clone();
                     let fid = food["id"].as_str().unwrap().to_string();
                     let stats = root.entry("foodStats").or_insert_with(|| json!({}));
@@ -95,6 +116,9 @@ pub fn apply_ops(data: &mut Value, ops: &[Value], now: i64) -> Res<()> {
             }
             "remove" => {
                 let id = op.get("id").and_then(Value::as_str).ok_or("Missing entry id")?;
+                if let Some(expect) = op.get("expect").filter(|v| !v.is_null()) {
+                    if list.iter().any(|e| e.get("id").and_then(Value::as_str) == Some(id) && !same(e, expect)) { return Err(CHANGED_ELSEWHERE.into()); }
+                }
                 list.retain(|e| e.get("id").and_then(Value::as_str) != Some(id));
             }
             _ => return Err(format!("Unknown change {kind}")),
@@ -125,13 +149,43 @@ pub fn load_from(dir: &PathBuf) -> Res<Value> {
 
 fn local_day() -> String { chrono::Local::now().format("%Y-%m-%d").to_string() }
 
-/// Read, change, re-check, write. Retries when MacroTrack writes in between.
+/// Swaps `replacement` in for `file` and leaves the file it displaced at `displaced`.
+/// On Windows this is one ReplaceFileW call, so a save MacroTrack makes at the same
+/// moment ends up either under ours (kept at `displaced`) or after ours, never lost.
+#[cfg(windows)]
+fn replace_keeping_old(file: &Path, replacement: &Path, displaced: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_IGNORE_MERGE_ERRORS};
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (a, b, c) = (wide(file), wide(replacement), wide(displaced));
+    // SAFETY: three null-terminated UTF-16 paths that outlive the call.
+    let ok = unsafe { ReplaceFileW(a.as_ptr(), b.as_ptr(), c.as_ptr(), REPLACEFILE_IGNORE_MERGE_ERRORS, std::ptr::null(), std::ptr::null()) };
+    if ok == 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+#[cfg(not(windows))]
+fn replace_keeping_old(file: &Path, replacement: &Path, displaced: &Path) -> std::io::Result<()> {
+    fs::rename(file, displaced)?;
+    fs::rename(replacement, file)
+}
+
+/// Read, change, swap in. If the swap displaced a save MacroTrack made meanwhile,
+/// the change is applied again on top of that save.
 pub fn apply_in(dir: &PathBuf, ops: &[Value]) -> Res<Value> {
+    apply_in_with(dir, ops, &mut |_| {})
+}
+
+/// `before_swap` runs just before the new file is swapped in; tests use it to
+/// save "as MacroTrack" at the worst possible moment.
+fn apply_in_with(dir: &PathBuf, ops: &[Value], before_swap: &mut dyn FnMut(&Path)) -> Res<Value> {
     let _guard = WRITE_LOCK.lock().map_err(|_| "Busy")?;
     let file = data_file(dir);
+    let Some(first) = read_bytes(&file)? else { return Err("MacroTrack isn’t set up on this computer yet. Open MacroTrack once first.".into()); };
+    // `base` is what the change is applied to; `on_disk` is what should be in the file now.
+    let (mut base, mut on_disk) = (first.clone(), first);
+    let mut kept: Vec<PathBuf> = Vec::new();
     for _ in 0..5 {
-        let Some(before) = read_bytes(&file)? else { return Err("MacroTrack isn’t set up on this computer yet. Open MacroTrack once first.".into()); };
-        let mut data: Value = serde_json::from_slice(&before).map_err(|e| format!("MacroTrack’s data file couldn’t be read ({e}). Nothing was changed."))?;
+        let mut data: Value = serde_json::from_slice(&base).map_err(|e| format!("MacroTrack’s data file couldn’t be read ({e}). Nothing was changed."))?;
         let prev_saved = data.get("savedAt").and_then(Value::as_i64).unwrap_or(0);
         let now = now_ms();
         apply_ops(&mut data, ops, now)?;
@@ -148,16 +202,35 @@ pub fn apply_in(dir: &PathBuf, ops: &[Value]) -> Res<Value> {
         if !daily.exists() {
             let _ = fs::create_dir_all(&backups);
             let tmp = crate::integrity::temp_path(&daily);
-            if crate::integrity::write_durable(&tmp, &before).is_ok() { let _ = fs::rename(&tmp, &daily); }
+            if crate::integrity::write_durable(&tmp, &on_disk).is_ok() { let _ = fs::rename(&tmp, &daily); }
+        }
+        // Cheap first check: MacroTrack already saved since we read. Start from its version.
+        let current = read_bytes(&file)?.ok_or("MacroTrack’s data file disappeared. Nothing was changed.")?;
+        if current != on_disk {
+            base = current.clone();
+            on_disk = current;
+            continue;
         }
         let tmp = crate::integrity::temp_path(&file);
         crate::integrity::write_durable(&tmp, &out)?;
-        // Last check: if MacroTrack saved while we were working, start over from its version.
-        if read_bytes(&file)?.as_deref() != Some(&before[..]) { let _ = fs::remove_file(&tmp); continue; }
-        if let Err(e) = fs::rename(&tmp, &file) { let _ = fs::remove_file(&tmp); return Err(format!("Couldn’t save to MacroTrack: {e}")); }
-        return Ok(json!({ "found": true, "path": file, "hash": hash(&out), "data": data }));
+        before_swap(&file);
+        let displaced = dir.join(format!(".macrotrack-data.json.replaced-{}", uuid::Uuid::new_v4().simple()));
+        if let Err(e) = replace_keeping_old(&file, &tmp, &displaced) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Couldn’t save to MacroTrack: {e}"));
+        }
+        let replaced = fs::read(&displaced).map_err(|e| format!("Couldn’t check MacroTrack’s data after saving: {e}"))?;
+        kept.push(displaced);
+        if replaced == on_disk {
+            for path in &kept { let _ = fs::remove_file(path); }
+            return Ok(json!({ "found": true, "path": file, "hash": hash(&out), "data": data }));
+        }
+        // MacroTrack saved in that instant and our swap displaced it. Apply the change
+        // again on top of MacroTrack's save; the displaced copy stays until that works.
+        base = replaced;
+        on_disk = out;
     }
-    Err("MacroTrack kept saving at the same moment. Try again.".into())
+    Err(format!("MacroTrack kept saving at the same moment. Try again.{}", if kept.is_empty() { String::new() } else { format!(" Copies of MacroTrack’s data from that moment are in {}.", dir.display()) }))
 }
 
 const ALLOWED_HOSTS: [&str; 3] = ["api.nal.usda.gov", "world.openfoodfacts.org", "search.openfoodfacts.org"];
@@ -170,6 +243,11 @@ fn fetch_json(url: &str) -> Res<Value> {
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .user_agent("Chronus-MacroTrack-Panel/1.0 (personal nutrition tracker)")
+        // Redirects stay on the same allowlist as the first request.
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let ok = attempt.url().scheme() == "https" && ALLOWED_HOSTS.contains(&attempt.url().host_str().unwrap_or(""));
+            if !ok || attempt.previous().len() >= 5 { attempt.stop() } else { attempt.follow() }
+        }))
         .build().map_err(|e| e.to_string())?;
     let res = client.get(parsed).header("Accept", "application/json").send().map_err(|e| if e.is_timeout() { "timed out".to_string() } else { "offline".to_string() })?;
     let status = res.status();
@@ -278,6 +356,46 @@ mod tests {
         let after = fs::read_to_string(data_file(&dir)).unwrap();
         assert!(after.contains(r#""grams":439.41724999999997"#), "{after}");
         assert!(after.contains(r#""weights":{"2026-10-15":79.37866475}"#));
+    }
+
+    #[test]
+    fn a_macrotrack_save_at_the_same_moment_is_not_lost() {
+        let (_t, dir) = setup();
+        let mut raced = false;
+        // MacroTrack logs "mt" exactly while Chronus is about to swap its file in.
+        let out = apply_in_with(&dir, &[json!({ "op": "add", "date": "2026-10-29", "entry": entry("chronus") })], &mut |file| {
+            if raced { return; }
+            raced = true;
+            let mut d: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+            d["log"]["2026-10-28"].as_array_mut().unwrap().push(entry("mt"));
+            d["savedBy"] = json!("macrotrack");
+            let tmp = file.with_extension("mt-tmp");
+            fs::write(&tmp, serde_json::to_vec(&d).unwrap()).unwrap();
+            fs::rename(&tmp, file).unwrap();
+        }).unwrap();
+        let disk: Value = serde_json::from_slice(&fs::read(data_file(&dir)).unwrap()).unwrap();
+        for d in [&out["data"], &disk] {
+            let ids: Vec<&str> = d["log"]["2026-10-28"].as_array().unwrap().iter().map(|e| e["id"].as_str().unwrap()).collect();
+            assert_eq!(ids, ["old", "mt"], "MacroTrack's save survives");
+            assert_eq!(d["log"]["2026-10-29"][0]["id"], "chronus", "and so does Chronus's");
+            assert_eq!(d["foodStats"]["common:banana"]["count"], 1, "counted once");
+        }
+        assert!(!fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("replaced-")), "displaced copies are cleaned up");
+    }
+
+    #[test]
+    fn a_stale_edit_or_delete_is_refused() {
+        let (_t, dir) = setup();
+        let seen = entry("old");
+        let mut theirs = entry("old"); theirs["grams"] = json!(300);
+        apply_in(&dir, &[json!({ "op": "update", "date": "2026-10-28", "entry": theirs })]).unwrap();
+        let mut mine = entry("old"); mine["grams"] = json!(50);
+        assert!(apply_in(&dir, &[json!({ "op": "update", "date": "2026-10-28", "entry": mine, "expect": seen })]).is_err());
+        assert!(apply_in(&dir, &[json!({ "op": "remove", "date": "2026-10-28", "id": "old", "expect": seen })]).is_err());
+        assert_eq!(load_from(&dir).unwrap()["data"]["log"]["2026-10-28"][0]["grams"], 300);
+        // Seen as it is now: allowed.
+        let mut now = entry("old"); now["grams"] = json!(300);
+        apply_in(&dir, &[json!({ "op": "remove", "date": "2026-10-28", "id": "old", "expect": now })]).unwrap();
     }
 
     #[test]

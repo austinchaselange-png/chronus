@@ -2639,6 +2639,19 @@ async function flushDriveBeforeClose() {
     await Promise.race([Drive.sync({ pushOnly: true }).catch(() => null), new Promise(resolve => setTimeout(resolve, 8000))]);
 }
 async function reloadAfterDrivePull() {
+    // No input while the pulled tracker replaces the page's: an edit made in
+    // between would be an edit of data that is about to disappear.
+    const wasInert = document.body.inert;
+    document.body.inert = true;
+    try {
+        await reloadAfterDrivePullNow();
+    }
+    finally {
+        if (!closingInProgress)
+            document.body.inert = wasInert;
+    }
+}
+async function reloadAfterDrivePullNow() {
     // Edits made while the pull was in flight (still waiting to save) are copied
     // first: the reload below would otherwise replace them.
     const unsavedVersion = saveVersion;
@@ -2646,7 +2659,10 @@ async function reloadAfterDrivePull() {
     clearTimeout(saveTimer);
     saveTimer = null;
     await saveQueue.catch(() => { });
-    const stored = await Storage.load();
+    // The page keeps its old generation until the pulled data is actually on screen,
+    // so a save of the old state in between is refused instead of undoing the pull.
+    const loaded = await Storage.loadDeferred();
+    const stored = loaded.payload;
     if (!stored)
         return;
     let kept = false;
@@ -2666,6 +2682,7 @@ async function reloadAfterDrivePull() {
     saveTimer = null;
     savePending = false;
     state = Core.normalize(stored);
+    loaded.adopt();
     ensureDaysThroughToday();
     editHistory = Core.createEditHistory(100);
     resetSelection();

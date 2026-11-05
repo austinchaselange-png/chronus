@@ -84,8 +84,9 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
-fn today_utc() -> String {
-    chrono::Utc::now().format("%Y-%m-%d").to_string()
+/// Today's date where the person is, for export file names.
+fn today_local() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 fn initial_payload() -> Res<Value> {
@@ -268,9 +269,11 @@ async fn recovery_restore(app: Shared<'_>, revision_id: String) -> Res<Value> {
     let app = app.inner().clone();
     blocking(move || {
         let mut repo = app.repo.lock().unwrap();
-        let restored = repo.restore(&revision_id)?;
+        let mut restored = repo.restore(&revision_id)?;
         // A restore replaces the tracker too: saves queued against the old data are refused.
-        app.generation.fetch_add(1, Ordering::SeqCst);
+        // The page adopts the new generation with the restored payload, so its next edit saves.
+        let generation = app.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        restored["generation"] = json!(generation);
         Ok(restored)
     })
     .await
@@ -311,7 +314,7 @@ async fn recovery_protect(app: Shared<'_>, revision_id: String, is_protected: bo
 async fn recovery_export_revision(handle: AppHandle, app: Shared<'_>, revision_id: String) -> Res<Value> {
     let repo = app.repo.clone();
     blocking(move || {
-        let mut dialog = rfd::FileDialog::new().set_title("Export recovery point").set_file_name(format!("chrono-recovery-{}.json", today_utc())).add_filter("Chronus tracker backup", &["json"]);
+        let mut dialog = rfd::FileDialog::new().set_title("Export recovery point").set_file_name(format!("chrono-recovery-{}.json", today_local())).add_filter("Chronus tracker backup", &["json"]);
         if let Some(window) = main_window(&handle) {
             dialog = dialog.set_parent(&window);
         }
@@ -366,7 +369,7 @@ async fn file_export(handle: AppHandle, payload: Value) -> Res<Value> {
         if !validation.valid {
             return Err(format!("Cannot export invalid tracker data: {}", validation.errors.join(" ")));
         }
-        let mut dialog = rfd::FileDialog::new().set_title("Export time tracker backup").set_file_name(format!("time-tracker-{}.json", today_utc())).add_filter("Time Tracker backup", &["json"]);
+        let mut dialog = rfd::FileDialog::new().set_title("Export time tracker backup").set_file_name(format!("time-tracker-{}.json", today_local())).add_filter("Time Tracker backup", &["json"]);
         if let Some(window) = main_window(&handle) {
             dialog = dialog.set_parent(&window);
         }
@@ -805,6 +808,18 @@ fn prompt_for_recovery(app: &App, load_error: &str) -> Res<bool> {
     }
 }
 
+/// Keeps startup.log to this launch: everything before this process's
+/// `launch pid=` line belongs to earlier runs.
+fn trim_log_to_launch(path: &std::path::Path, pid: u32) {
+    let Ok(text) = fs::read_to_string(path) else { return };
+    let marker = format!(" launch pid={pid} ");
+    let Some(at) = text.rfind(&marker) else { return };
+    let start = text[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    if start > 0 {
+        let _ = fs::write(path, &text[start..]);
+    }
+}
+
 fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWindow> {
     let test_size = |key: &str, fallback: f64, min: f64| if app.isolated { std::env::var(key).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(fallback).max(min) } else { fallback };
     let mut builder = WebviewWindowBuilder::new(handle, "main", WebviewUrl::App("index.html".into()))
@@ -843,7 +858,9 @@ pub fn run() {
     let (dir, isolated) = data_dir();
     let _ = fs::create_dir_all(&dir);
     let log_path = dir.join("startup.log");
-    let _ = fs::write(&log_path, "");
+    // Not cleared here: a second launch that the single-instance check turns
+    // away must not wipe the running copy's log. The copy that keeps running
+    // trims the file to its own launch in setup (trim_log_to_launch).
     let version = env!("CARGO_PKG_VERSION").to_string();
     let repo = Repository::new(dir.join("time-tracker.json"), dir.join("backups"), version.clone());
     let app = Arc::new(App {
@@ -907,6 +924,7 @@ pub fn run() {
         .manage(Arc::new(things::Things::new(app.data_dir.clone())))
         .setup(move |tauri_app| {
             let app = setup_app;
+            trim_log_to_launch(&app.log_path, std::process::id());
             app.log("instance lock acquired");
             if let Err(e) = tray::create(tauri_app.handle()) {
                 app.log(&format!("tray icon unavailable: {e}"));

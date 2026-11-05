@@ -333,7 +333,12 @@
       S.file = f; S.data = f.data; S.error = null;
       if (undoText) showUndo(undoText, undoOps ? () => change(undoOps) : null);
       return true;
-    } catch (e) { S.error = asMessage(e); return false; }
+    } catch (e) {
+      S.error = asMessage(e);
+      // Show what MacroTrack has now, so a retry starts from it.
+      try { const f = await api.load(); S.file = f; S.data = f.data || null; } catch { }
+      return false;
+    }
     finally { S.busy = false; publish(); render(); }
   }
 
@@ -386,7 +391,7 @@
     if (!s || !(qty > 0)) { S.error = 'Enter an amount.'; render(); return; }
     const entry = { id: uid(), time: a.time || nowTime(), food: snapshot(food), servingLabel: s.label, qty, grams: Math.round(s.g * qty * 100) / 100, servingText: servingText(food, s, qty) };
     const kcal = Math.round((food.n.kcal * entry.grams) / 100);
-    const ok = await change([{ op: 'add', date: S.date, entry }], `Logged ${food.name} · ${kcal} kcal`, [{ op: 'remove', date: S.date, id: entry.id }]);
+    const ok = await change([{ op: 'add', date: S.date, entry }], `Logged ${food.name} · ${kcal} kcal`, [{ op: 'remove', date: S.date, id: entry.id, expect: entry }]);
     if (ok) { a.food = null; a.q = ''; a.online = null; a.onlineQ = ''; render(); requestAnimationFrame(() => $('#mt-q', panel)?.focus()); }
   }
   async function logQuick() {
@@ -395,7 +400,7 @@
     const kcal = q.kcal === '' ? Math.round(p * 4 + f * 9 + c * 4) : num(q.kcal);
     if ([kcal, p, f, c].some(v => !Number.isFinite(v) || v < 0) || !(kcal || p || f || c)) { S.error = 'Enter calories or macros (numbers 0 or more).'; render(); return; }
     const entry = { id: uid(), quick: true, name: q.name.trim(), kcal, p, f, c, fib: 0, time: S.add.time || nowTime() };
-    if (await change([{ op: 'add', date: S.date, entry }], `Logged ${fmt(kcal)} kcal`, [{ op: 'remove', date: S.date, id: entry.id }])) { S.add = null; render(); }
+    if (await change([{ op: 'add', date: S.date, entry }], `Logged ${fmt(kcal)} kcal`, [{ op: 'remove', date: S.date, id: entry.id, expect: entry }])) { S.add = null; render(); }
   }
 
   /* ---------- rendering ---------- */
@@ -596,7 +601,7 @@
     const del = e.target.closest('[data-del]');
     if (del) {
       const entry = (S.data.log?.[S.date] || []).find(x => x.id === del.dataset.del);
-      if (entry) { S.expanded = null; change([{ op: 'remove', date: S.date, id: entry.id }], `Deleted ${entry.quick ? entry.name || 'quick add' : entry.food.name}`, [{ op: 'add', date: S.date, entry }]); }
+      if (entry) { S.expanded = null; change([{ op: 'remove', date: S.date, id: entry.id, expect: entry }], `Deleted ${entry.quick ? entry.name || 'quick add' : entry.food.name}`, [{ op: 'add', date: S.date, entry }]); }
       return;
     }
     const sv = e.target.closest('[data-save]');
@@ -607,7 +612,7 @@
       if (!(qty > 0) || !s) { S.error = 'Enter an amount.'; render(); return; }
       const next = { ...entry, qty, servingLabel: s.label, grams: Math.round(s.g * qty * 100) / 100, servingText: servingText(entry.food, s, qty), time: $('#mt-e-time', panel).value || entry.time };
       S.expanded = null;
-      change([{ op: 'update', date: S.date, entry: next }], `Updated ${entry.food.name}`, [{ op: 'update', date: S.date, entry }]);
+      change([{ op: 'update', date: S.date, entry: next, expect: entry }], `Updated ${entry.food.name}`, [{ op: 'update', date: S.date, entry, expect: next }]);
       return;
     }
     const act = e.target.closest('[data-act]')?.dataset.act;

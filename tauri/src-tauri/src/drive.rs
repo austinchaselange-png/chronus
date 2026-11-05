@@ -27,7 +27,9 @@ const DRIVE: &str = "https://www.googleapis.com/drive/v3";
 const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3";
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.appdata";
 pub const FILE_NAME: &str = "chrono-tracker.json";
-const FILE_FIELDS: &str = "id,name,modifiedTime,size,appProperties";
+const FILE_FIELDS: &str = "id,name,modifiedTime,createdTime,size,appProperties,headRevisionId";
+/// How long one loopback connection may take to send its request during sign-in.
+const AUTH_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -370,7 +372,11 @@ impl DriveSync {
             loop {
                 let (mut socket, _) = listener.accept().await.map_err(|e| DriveError::new(e.to_string()))?;
                 let mut buffer = vec![0u8; 8192];
-                let n = socket.read(&mut buffer).await.unwrap_or(0);
+                // A connection that sends nothing must not hold up Google's redirect.
+                let n = match tokio::time::timeout(AUTH_READ_TIMEOUT, socket.read(&mut buffer)).await {
+                    Ok(Ok(n)) => n,
+                    _ => continue,
+                };
                 let request = String::from_utf8_lossy(&buffer[..n]).into_owned();
                 let target = request.lines().next().and_then(|line| line.split_whitespace().nth(1)).unwrap_or("/").to_string();
                 let parsed = url::Url::parse(&format!("{redirect_uri}{target}")).ok();
@@ -411,6 +417,9 @@ impl DriveSync {
             let result = async {
                 let tokens = self.authorize(&id, &secret).await?;
                 let refresh = tokens.get("refresh_token").filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string).ok_or_else(|| DriveError::new("Google did not return offline access. Remove Chronus from your Google account’s third-party access, then connect again."))?;
+                // Wait for any sync of the previous account to finish, so it can't
+                // write that account's file or sync point into the new account's state.
+                let _turn = self.queue.lock().await;
                 {
                     let mut inner = self.inner.lock().unwrap();
                     inner.access_token = tokens.get("access_token").map(jsjson::js_string);
@@ -439,6 +448,9 @@ impl DriveSync {
     }
 
     pub async fn disconnect(&self) -> Result<Value, DriveError> {
+        // A sync in flight finishes first; otherwise it would write its file and
+        // sync point back into the state this clears.
+        let _turn = self.queue.lock().await;
         let refresh = self.refresh_token();
         self.inner.lock().unwrap().access_token = None;
         self.write_state(json!({ "refreshTokenEnc": null, "email": null, "name": null, "fileId": null, "lastSyncedHash": null, "conflict": false, "lastError": null, "lastAction": null, "remoteModifiedTime": null }))?;
@@ -529,6 +541,81 @@ impl DriveSync {
         self.request_json(&url, method, vec![("Content-Type", format!("multipart/related; boundary={boundary}"))], Some(body)).await
     }
 
+    /// Uploads over `remote` only while it is still the version this sync read.
+    ///
+    /// Drive v3 has no conditional update, so this checks the head revision right
+    /// before the upload, then reads the revision history after it: if another
+    /// device's upload landed in between, its version is kept in the conflicts
+    /// folder instead of being lost without a trace.
+    async fn push_over(&self, payload: &Value, hash: &str, remote: &Value) -> Result<Value, DriveError> {
+        let id = remote.get("id").map(jsjson::js_string).unwrap_or_default();
+        let expected = remote.get("headRevisionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        if let Some(expected) = &expected {
+            let now = self.request_json(&format!("{DRIVE}/files/{}?fields=headRevisionId", urlencode(&id)), reqwest::Method::GET, vec![], None).await?;
+            if now.get("headRevisionId").and_then(Value::as_str) != Some(expected.as_str()) {
+                return Err(DriveError::code("Google Drive changed while Chronus was syncing. It will sync again shortly.", "remote_moved"));
+            }
+        }
+        let uploaded = self.upload(payload, hash, Some(&id)).await?;
+        if let Some(expected) = &expected {
+            if let Err(error) = self.keep_overwritten(&id, expected, &uploaded).await {
+                self.host.log(&format!("drive overwrite check failed: {}", error.message));
+            }
+        }
+        Ok(uploaded)
+    }
+
+    /// After an upload: any revision between the one this sync read and the one it
+    /// just wrote came from another device in that moment. Keep a copy of each.
+    async fn keep_overwritten(&self, file_id: &str, expected: &str, uploaded: &Value) -> Result<(), DriveError> {
+        let Some(mine) = uploaded.get("headRevisionId").and_then(Value::as_str) else { return Ok(()) };
+        let mut ids: Vec<String> = Vec::new();
+        let mut page: Option<String> = None;
+        for _ in 0..20 {
+            let mut url = format!("{DRIVE}/files/{}/revisions?pageSize=1000&fields=nextPageToken,revisions(id)", urlencode(file_id));
+            if let Some(token) = &page {
+                url.push_str(&format!("&pageToken={}", urlencode(token)));
+            }
+            let list = self.request_json(&url, reqwest::Method::GET, vec![], None).await?;
+            ids.extend(list.get("revisions").and_then(Value::as_array).into_iter().flatten().filter_map(|r| r.get("id").and_then(Value::as_str)).map(str::to_string));
+            page = list.get("nextPageToken").and_then(Value::as_str).map(str::to_string);
+            if page.is_none() {
+                break;
+            }
+        }
+        let others = revisions_between(&ids, expected, mine);
+        for revision in &others {
+            let response = self.request(&format!("{DRIVE}/files/{}/revisions/{}?alt=media", urlencode(file_id), urlencode(revision)), reqwest::Method::GET, vec![], None).await?;
+            let Ok(payload) = serde_json::from_str::<Value>(&response.text().await?) else { continue };
+            let copy = self.keep_conflict_copy(&payload)?;
+            self.host.log(&format!("drive: another device saved during this upload; its version was kept at {}", copy.display()));
+        }
+        if !others.is_empty() {
+            self.write_state(json!({ "lastError": "Another device saved to Google Drive at the same moment as this computer. Its version was kept in the Drive conflicts folder (Settings › Google Drive › Open conflicts), so nothing was lost." }))?;
+        }
+        Ok(())
+    }
+
+    /// Another device's file created at the same moment as ours: every device keeps
+    /// the oldest one, so they all end up on the same file. Returns true when this
+    /// computer switched to another device's file (and removed its own new one).
+    async fn settle_duplicates(&self, mine: &str) -> Result<bool, DriveError> {
+        let q = urlencode(&format!("name='{FILE_NAME}' and trashed=false"));
+        let list = self.request_json(&format!("{DRIVE}/files?spaces=appDataFolder&q={q}&orderBy=createdTime&pageSize=10&fields=files(id,createdTime)"), reqwest::Method::GET, vec![], None).await?;
+        let Some(oldest) = list.get("files").and_then(Value::as_array).and_then(|f| f.first()).and_then(|f| f.get("id")).and_then(Value::as_str).map(str::to_string) else { return Ok(false) };
+        if oldest == mine {
+            return Ok(false);
+        }
+        self.host.log("drive: another device created the Drive file at the same time; using its file");
+        // Ours holds only this computer's tracker, which is still here.
+        if let Err(error) = self.request(&format!("{DRIVE}/files/{}", urlencode(mine)), reqwest::Method::DELETE, vec![], None).await {
+            self.host.log(&format!("drive: could not remove the duplicate file: {}", error.message));
+        }
+        // No shared sync point with that file yet: the next sync compares the two.
+        self.write_state(json!({ "fileId": oldest, "lastSyncedHash": null }))?;
+        Ok(true)
+    }
+
     // ---------- Sync ----------
     fn load_local(&self) -> Result<(Option<Value>, Option<String>), DriveError> {
         let repository = self.host.repository();
@@ -586,7 +673,14 @@ impl DriveSync {
             1 => {
                 let copy = self.keep_conflict_copy(remote_payload)?;
                 self.host.log(&format!("drive conflict: kept local; Drive copy saved to {}", copy.display()));
-                let uploaded = self.upload(local, local_hash, Some(&remote_id)).await?;
+                // The dialog may have been open for minutes: only overwrite Drive if it is
+                // still the version shown. Otherwise the next sync asks again.
+                let uploaded = match self.push_over(local, local_hash, remote).await {
+                    Err(error) if error.code == "remote_moved" => {
+                        return Err(DriveError::code("Google Drive changed again while you were choosing. Chronus will ask again with the newer version.", "remote_moved"));
+                    }
+                    other => other?,
+                };
                 self.write_state(json!({ "lastSyncedHash": local_hash, "fileId": uploaded.get("id").cloned().unwrap_or(Value::Null), "conflict": false, "remoteModifiedTime": Self::remote_time(&uploaded) }))?;
                 Ok("pushed")
             }
@@ -612,6 +706,10 @@ impl DriveSync {
             let Some(local) = local else { return Ok("none") };
             let hash = local_hash.unwrap();
             let uploaded = self.upload(&local, &hash, None).await?;
+            let mine = uploaded.get("id").map(jsjson::js_string).unwrap_or_default();
+            if self.settle_duplicates(&mine).await? {
+                return Ok("relinked");
+            }
             self.write_state(json!({ "lastSyncedHash": hash, "fileId": uploaded.get("id").cloned().unwrap_or(Value::Null), "remoteModifiedTime": Self::remote_time(&uploaded) }))?;
             return Ok("pushed");
         };
@@ -626,7 +724,7 @@ impl DriveSync {
         if !remote_changed {
             let Some(local) = local.filter(|_| local_changed) else { return Ok("in-sync") };
             let hash = local_hash.unwrap();
-            let uploaded = self.upload(&local, &hash, Some(&remote_id)).await?;
+            let uploaded = self.push_over(&local, &hash, &remote).await?;
             self.write_state(json!({ "lastSyncedHash": hash, "fileId": uploaded.get("id").cloned().unwrap_or(Value::Null), "remoteModifiedTime": Self::remote_time(&uploaded) }))?;
             return Ok("pushed");
         }
@@ -653,7 +751,11 @@ impl DriveSync {
         let _turn = self.queue.lock().await;
         self.inner.lock().unwrap().busy = true;
         self.emit_status();
-        let outcome = self.run_sync(interactive, push_only).await;
+        let mut outcome = self.run_sync(interactive, push_only).await;
+        // Switched to another device's file: compare with it straight away.
+        if matches!(outcome, Ok("relinked")) {
+            outcome = self.run_sync(interactive, push_only).await;
+        }
         let result = match outcome {
             Ok(action) => {
                 if !["off", "conflict", "deferred"].contains(&action) {
@@ -663,7 +765,7 @@ impl DriveSync {
             }
             Err(error) => {
                 self.host.log(&format!("drive sync failed: {}", error.message));
-                if error.code != "local_moved" {
+                if error.code != "local_moved" && error.code != "remote_moved" {
                     let _ = self.write_state(json!({ "lastError": error.message }));
                 }
                 (json!("error"), Some(error.message))
@@ -677,6 +779,16 @@ impl DriveSync {
         }
         out
     }
+}
+
+/// Revision ids strictly between `from` and `to` in a file's history (oldest
+/// first). Empty when either is missing, since then nothing can be told.
+fn revisions_between(ids: &[String], from: &str, to: &str) -> Vec<String> {
+    let (Some(a), Some(b)) = (ids.iter().position(|i| i == from), ids.iter().position(|i| i == to)) else { return Vec::new() };
+    if b <= a + 1 {
+        return Vec::new();
+    }
+    ids[a + 1..b].to_vec()
 }
 
 /// `encodeURIComponent`.
@@ -747,6 +859,15 @@ mod tests {
         for i in 0..8 {
             assert_eq!(disk[format!("setting-{i}")], json!(i));
         }
+    }
+
+    #[test]
+    fn finds_revisions_written_in_between() {
+        let ids: Vec<String> = ["r1", "r2", "r3", "r4"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(revisions_between(&ids, "r2", "r3"), Vec::<String>::new(), "nothing in between");
+        assert_eq!(revisions_between(&ids, "r1", "r4"), vec!["r2".to_string(), "r3".to_string()]);
+        assert!(revisions_between(&ids, "gone", "r4").is_empty(), "pruned history tells nothing");
+        assert!(revisions_between(&ids, "r4", "r2").is_empty());
     }
 
     #[test]
