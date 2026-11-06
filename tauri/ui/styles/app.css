@@ -5365,8 +5365,10 @@ body[data-compact-nav="true"] .sidebar .nav-icon {
 
 .sg-block:hover,
 .sg-block + .sg-block:hover {
-  background: color-mix(in srgb, var(--things-card) 100%, var(--side-hover));
-  box-shadow: 0 0 0 .5px var(--sep), inset 0 0 0 100px var(--side-hover);
+  /* The hover tint is a full-size layer over the card. (An inset 100px shadow used
+     to leave an untinted strip in the middle of tiles wider or taller than 200px.) */
+  background: linear-gradient(var(--side-hover), var(--side-hover)), var(--things-card);
+  box-shadow: 0 0 0 .5px var(--sep);
 }
 
 .sg-head {
