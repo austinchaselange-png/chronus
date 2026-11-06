@@ -7,6 +7,8 @@ Chronus is a Windows desktop time tracker built with Tauri 2, Rust, and a plain 
 - `tauri/` is the current Tauri application source.
 - `src/` is preserved Electron-era source and history in the private GitHub repository.
 
+Version 1.0.2 loads only days from November 4, 2026 onward (earlier days stay in the saved tracker and every save keeps them). Version 1.0.1 and its full history are archived unchanged in the `chronus-legacy` repository.
+
 The downloadable source archive contains this README, the current `tauri/` source, and the audit report. It omits the historical Electron tree; that source remains available in the private repository.
 
 ## Build from source (Windows)
@@ -25,7 +27,7 @@ Run the Rust library tests and isolated JavaScript regression tests from the rep
 
 ```powershell
 cargo test --manifest-path tauri/src-tauri/Cargo.toml --lib
-node --test tauri/tests/autocomplete.test.cjs tauri/tests/away-fill.test.cjs tauri/tests/calendar-dst.test.cjs tauri/tests/starter-data.test.cjs tauri/tests/quick-log-hotkey.test.cjs
+node --test tauri/tests/autocomplete.test.cjs tauri/tests/away-fill.test.cjs tauri/tests/calendar-dst.test.cjs tauri/tests/starter-data.test.cjs tauri/tests/quick-log-hotkey.test.cjs tauri/tests/storage-generation.test.cjs tauri/tests/v102.test.cjs
 ```
 
 The isolated UI smoke checks use a local browser profile and fixtures. They do not use the installed application profile:
