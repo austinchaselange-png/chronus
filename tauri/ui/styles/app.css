@@ -11671,3 +11671,8 @@ body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) .activity-rail .ac
 body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) .activity-rail .search-field { background: var(--fill); }
 body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) #toggle-activities[aria-pressed="true"] { color: var(--accent); }
 .tb-sep-actions { margin: 0 6px; }
+
+/* ---------- 1.0.2: right-click menu on sidebar tiles ---------- */
+.tile-menu { min-width: 200px; }
+.tile-menu .menu-item:focus-visible { outline: none; background: var(--accent); color: var(--accent-text, #fff); }
+.menu-heading { padding: 4px 8px 2px 32px; color: var(--label-3); font: 600 var(--t11, 11px) var(--font); }

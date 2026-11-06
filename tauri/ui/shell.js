@@ -445,6 +445,82 @@
     if (target && typeof switchView === 'function') switchView(target.dataset.go);
   });
 
+  /* ---- right-click menu on a sidebar tile ---- */
+  // Open, tile-specific options, move up / down, hide, and Sidebar settings.
+  const TILE_OPEN = { today: 'Open Timeline', week: 'Open Overview', month: 'Open Overview', upcoming: 'Open Upcoming', now: 'Open Timeline', sleep: 'Open Timeline', streak: 'Open Timeline', goals: 'Open Overview', things: 'Open Things', macro: 'Open MacroTrack' };
+  const tileCheck = '<svg class="mi-check" viewBox="0 0 14 14" aria-hidden="true"><path d="m3 7.4 2.6 2.6L11 4.4"/></svg>';
+  let tileMenu = null;
+  function closeTileMenu() { tileMenu?.remove(); tileMenu = null; }
+  function setTilePref(key, value) { const st = appState(); if (!st) return; if (typeof setPreference === 'function') setPreference(key, value); else st.preferences[key] = value; window.ChronoGlance.refresh(); }
+  function tileMenuItems(id, tile) {
+    const st = appState(), p = st?.preferences || {}, order = tileOrder(st), at = order.indexOf(id);
+    const items = [{ label: TILE_OPEN[id] || 'Open', run: () => tile.querySelector('.sg-block')?.click() }];
+    const radio = (label, key, current, options) => { items.push({ heading: label }); for (const [value, text] of options) items.push({ label: text, checked: current === value, run: () => setTilePref(key, value) }); };
+    if (id === 'today' || id === 'now') {
+      items.push({ label: 'Quick Log…', shortcut: 'Ctrl+Alt+L', run: () => window.ChronoQuickLog?.open() });
+      if (id === 'today') { items.push('sep'); radio('Top activities', 'sidebarTodayCount', p.sidebarTodayCount ?? 5, [[0, 'Bar only'], [3, '3'], [5, '5'], [8, '8']]); }
+    }
+    if (id === 'upcoming') {
+      items.push({ label: 'New Event…', run: () => typeof openEventEditor === 'function' && openEventEditor() });
+      items.push('sep');
+      radio('Count down in', 'eventCountdownUnit', p.eventCountdownUnit || 'auto', [['auto', 'Auto'], ['days', 'Days'], ['weeks', 'Weeks'], ['months', 'Months']]);
+      items.push('sep');
+      radio('Events to show', 'sidebarEventCount', p.sidebarEventCount ?? 3, [[1, '1'], [3, '3'], [5, '5'], [8, '8']]);
+    }
+    if (id === 'week' || id === 'month') items.push({ label: 'Open Insights', run: () => typeof switchView === 'function' && switchView('analysis') });
+    items.push('sep');
+    const move = delta => { const next = [...order]; next.splice(at, 1); next.splice(at + delta, 0, id); setTilePref('sidebarTiles', next); };
+    items.push({ label: 'Move Up', disabled: at <= 0, run: () => move(-1) });
+    items.push({ label: 'Move Down', disabled: at < 0 || at >= order.length - 1, run: () => move(1) });
+    items.push({ label: 'Hide Tile', run: () => { setTilePref('sidebarTiles', order.filter(x => x !== id)); if (typeof toast === 'function') toast('Tile hidden. Turn it back on in Settings › Sidebar.'); } });
+    items.push('sep');
+    items.push({ label: 'Sidebar Settings…', run: () => typeof openSettings === 'function' && openSettings('sidebar') });
+    return items;
+  }
+  function openTileMenu(tile, x, y) {
+    closeTileMenu();
+    const id = tile.dataset.tile, items = tileMenuItems(id, tile), key = spec => (typeof shortcutLabel === 'function' ? shortcutLabel(spec) : spec);
+    tileMenu = document.createElement('div');
+    tileMenu.className = 'menu-pop tile-menu';
+    tileMenu.setAttribute('role', 'menu');
+    tileMenu.setAttribute('aria-label', `${(window.ChronoGlance.tiles.find(t => t[0] === id) || [, 'Tile'])[1]} tile`);
+    tileMenu.innerHTML = items.map((item, i) => item === 'sep' ? '<div class="menu-sep" role="separator"></div>'
+      : item.heading ? `<div class="menu-heading">${esc(item.heading)}</div>`
+      : `<button type="button" role="${item.checked === undefined ? 'menuitem' : 'menuitemradio'}" class="menu-item${item.checked ? ' checked' : ''}" data-i="${i}" ${item.checked === undefined ? '' : `aria-checked="${item.checked}"`} ${item.disabled ? 'disabled' : ''}>${tileCheck}<span>${esc(item.label)}</span>${item.shortcut ? `<kbd>${esc(key(item.shortcut))}</kbd>` : '<span></span>'}</button>`).join('');
+    tileMenu._items = items;
+    document.body.appendChild(tileMenu);
+    const w = tileMenu.offsetWidth, h = tileMenu.offsetHeight;
+    tileMenu.style.left = `${Math.max(6, Math.min(x, innerWidth - w - 6))}px`;
+    tileMenu.style.top = `${Math.max(6, Math.min(y, innerHeight - h - 6))}px`;
+    tileMenu.querySelector('.menu-item:not(:disabled)')?.focus();
+  }
+  $('#side-glance').addEventListener('contextmenu', event => {
+    const tile = event.target.closest('.sg-tile');
+    if (!tile) return;
+    event.preventDefault();
+    openTileMenu(tile, event.clientX, event.clientY);
+  });
+  $('#side-glance').addEventListener('keydown', event => {
+    const tile = event.target.closest?.('.sg-tile');
+    if (tile && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) { event.preventDefault(); const r = tile.getBoundingClientRect(); openTileMenu(tile, r.left + 16, r.top + 24); }
+  });
+  document.addEventListener('mousedown', event => { if (tileMenu && !event.target.closest('.tile-menu')) closeTileMenu(); }, true);
+  document.addEventListener('click', event => {
+    const button = event.target.closest('.tile-menu .menu-item');
+    if (!button || button.disabled) return;
+    const item = tileMenu?._items[Number(button.dataset.i)];
+    closeTileMenu();
+    item?.run?.();
+  });
+  document.addEventListener('keydown', event => {
+    if (!tileMenu) return;
+    const list = [...tileMenu.querySelectorAll('.menu-item:not(:disabled)')], at = list.indexOf(document.activeElement);
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeTileMenu(); }
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); list[(at + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus(); }
+  }, true);
+  window.addEventListener('blur', closeTileMenu);
+  window.addEventListener('resize', closeTileMenu);
+
   /* ---- "now" marker on today's timeline row ---- */
   let gridObserver = null;
   function placeNow() {
