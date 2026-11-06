@@ -11607,3 +11607,10 @@ mark {
 .group-menu-item.is-current { font-weight: 600; }
 .group-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; }
 .group-menu-sep { height: 1px; margin: 4px 6px; background: var(--sep, var(--hair)); }
+
+/* ---------- 1.0.2: Upcoming (count-down units, hidden events) ---------- */
+.ev-head-actions { display: flex; align-items: center; gap: 10px; }
+.ev-units button { min-width: 0; padding: 0 10px; }
+.ev-row.is-hidden { opacity: .62; }
+.ev-row.is-hidden:hover { opacity: 1; }
+.ev-form select { width: 100%; }
