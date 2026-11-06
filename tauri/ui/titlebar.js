@@ -57,7 +57,7 @@
         v('Overview', 'dashboard', 4), v('Insights', 'analysis', 5), v('Notes', 'notes', 7), v('Weekly Review', 'review', 8),
         SEP,
         { label: 'Sidebar', shortcut: 'Mod+\\', checked: !compact, run: () => click('sidebar-toggle') },
-        { label: 'Activities', checked: railOn && RAIL_PAGES.includes(page()), disabled: !RAIL_PAGES.includes(page()), run: () => click('toggle-activities') },
+        { label: 'Activities', checked: railOn && RAIL_PAGES.includes(page()) && !(document.body.dataset.railMode !== 'separate' && ['cal-open', 'things-open', 'macro-open'].some(c => document.body.classList.contains(c))), disabled: !RAIL_PAGES.includes(page()), run: () => click('toggle-activities') },
         { label: 'Calendar', shortcut: 'Ctrl+Alt+C', checked: calOn, run: () => click('toggle-calendar') },
         { label: 'Things', shortcut: 'Ctrl+Alt+T', checked: document.body.classList.contains('things-open'), run: () => click('toggle-things') },
         { label: 'MacroTrack', shortcut: 'Ctrl+Alt+M', checked: document.body.classList.contains('macro-open'), run: () => click('toggle-macro') },
@@ -150,23 +150,30 @@
   // One setting decides whether the activities pane shows, whether or not the
   // calendar is open. Showing or hiding it only flips a body attribute (the CSS
   // does the rest), so it is instant and never redraws the grid.
+  // In panel mode (the default) Activities shares the right-hand panel with the
+  // Calendar, Things and MacroTrack: only one shows at a time.
+  const panelMode = () => document.body.dataset.railMode !== 'separate';
+  const otherPanelOpen = () => ['cal-open', 'things-open', 'macro-open'].some(c => document.body.classList.contains(c));
   function toggleActivities() {
     const s = appState(); if (!s || !RAIL_PAGES.includes(page())) return;
     // No room beside the timeline: the button floats the pane over it instead.
     if (squeezed()) { setPeek(document.body.dataset.railPeek !== 'true'); return; }
-    s.preferences.showActivityRail = s.preferences.showActivityRail === false;
+    const shown = s.preferences.showActivityRail !== false && !(panelMode() && otherPanelOpen());
+    s.preferences.showActivityRail = !shown;
+    // Opening it in the shared panel closes whichever panel is there.
+    if (!shown && panelMode()) window.dispatchEvent(new CustomEvent('chrono:side-panel', { detail: 'activities' }));
     document.body.dataset.activityRail = s.preferences.showActivityRail ? 'visible' : 'hidden';
     syncButtons();
     call('save');
   }
   document.addEventListener('click', event => {
-    if (event.target.closest('#toggle-activities')) toggleActivities();
+    if (event.target.closest('#toggle-activities, [data-rail-close]')) toggleActivities();
   });
   function syncButtons() {
     const s = appState();
     const btn = $('#toggle-activities'); if (!btn) return;
     const usable = RAIL_PAGES.includes(page());
-    const on = squeezed() ? document.body.dataset.railPeek === 'true' : !s || s.preferences.showActivityRail !== false;
+    const on = squeezed() ? document.body.dataset.railPeek === 'true' : (!s || s.preferences.showActivityRail !== false) && !(panelMode() && otherPanelOpen());
     btn.disabled = !usable;
     btn.setAttribute('aria-pressed', String(usable && on));
     btn.title = usable ? (on ? 'Hide Activities' : 'Show Activities') : 'Activities (Timeline, Month and Range)';
@@ -174,7 +181,7 @@
     const th = $('#toggle-things'); if (th) th.setAttribute('aria-pressed', String(document.body.classList.contains('things-open')));
     const mt = $('#toggle-macro'); if (mt) mt.setAttribute('aria-pressed', String(document.body.classList.contains('macro-open')));
   }
-  new MutationObserver(syncButtons).observe(document.body, { attributes: true, attributeFilter: ['data-page', 'class', 'data-compact-nav', 'data-activity-rail', 'data-rail-squeezed', 'data-rail-peek'] });
+  new MutationObserver(syncButtons).observe(document.body, { attributes: true, attributeFilter: ['data-page', 'class', 'data-compact-nav', 'data-activity-rail', 'data-rail-squeezed', 'data-rail-peek', 'data-rail-mode'] });
 
   /* ---- room for the timeline ----
      When the window (or the calendar) leaves the timeline too little room beside
@@ -189,7 +196,9 @@
   function checkRoom() {
     const main = $('.main-col'); if (!main) return;
     const rail = parseFloat(getComputedStyle(document.body).getPropertyValue('--chrono-rail-width')) || 240;
-    const free = main.clientWidth - rail;
+    // In panel mode the pane sits outside the sheet, so the sheet is already narrower while it shows.
+    const inPanel = panelMode() && !otherPanelOpen() && document.body.dataset.activityRail !== 'hidden';
+    const free = main.clientWidth - (inPanel && !squeezed() ? 0 : rail);
     const next = squeezed() ? free < UNFOLD_AT : free < FOLD_BELOW;
     if (next === squeezed()) return;
     if (next) document.body.dataset.railSqueezed = 'true'; else { delete document.body.dataset.railSqueezed; setPeek(false); }

@@ -2,8 +2,9 @@
 
 // Things side panel: Today (with This Evening), Upcoming and the Inbox from
 // Things Cloud, through the Things 3 app's sync engine on the Rust side.
-// It can tick to-dos and checklist items, move a to-do to Today / This
-// Evening / Tomorrow / Someday, and add a to-do to Today; nothing else.
+// It can tick, rename, add notes and deadlines to, schedule (any day, Anytime,
+// Someday, Inbox), cancel and delete to-dos, tick and add checklist items, and
+// add to-dos to Today, This Evening or the Inbox. Right-click a to-do for its menu.
 // It shares the right-hand spot with the calendar (opening one closes the
 // other), feeds the sidebar's Things tile, and never touches tracker data.
 // Title-bar button, View › Things or Ctrl+Alt+T toggles it.
@@ -34,7 +35,11 @@
     setDone: (id, done, baseRev) => call('things_set_done', { id, done, baseRev }),
     setChecklist: (id, done, baseRev) => call('things_set_checklist', { id, done, baseRev }),
     schedule: (id, when, baseRev) => call('things_schedule', { id, when, baseRev }),
-    create: (title, evening) => call('things_create', { title, evening }),
+    create: (title, evening, when) => call('things_create', { title, evening, when: when || null, notes: null }),
+    update: (id, baseRev, fields) => call('things_update', { id, baseRev, ...fields }),
+    trash: (id, trashed, baseRev) => call('things_set_trashed', { id, trashed, baseRev }),
+    cancel: (id, canceled, baseRev) => call('things_set_canceled', { id, canceled, baseRev }),
+    addChecklist: (taskId, title) => call('things_add_checklist', { taskId, title }),
     open: id => call('things_open', { id }),
   } : sampleApi();
 
@@ -58,6 +63,15 @@
       inbox: [it('j', 'Look into summer internships', { startDate: null }), it('k', 'Buy printer ink', { startDate: null })],
     };
     const lists = () => [data.day, data.evening, data.inbox, ...data.upcoming.map(g => g.items)];
+    const trash = new Map();
+    // Puts a to-do where `when` says, like the Things engine would.
+    const place = (x, when) => {
+      const day = when === 'tomorrow' ? d(1) : /^\d{4}-\d{2}-\d{2}$/.test(when) ? when : null;
+      if (when === 'today' || (day && day <= d(0))) data.day.push({ ...x, evening: false, startDate: d(0) });
+      else if (when === 'evening') data.evening.push({ ...x, evening: true, startDate: d(0) });
+      else if (when === 'inbox') data.inbox.push({ ...x, evening: false, startDate: null });
+      else if (day) { let g = data.upcoming.find(u => u.date === day); if (!g) { g = { date: day, items: [] }; data.upcoming.push(g); data.upcoming.sort((a, b) => a.date.localeCompare(b.date)); } g.items.push({ ...x, evening: false, startDate: day }); }
+    };
     const find = id => { for (const l of lists()) { const i = l.findIndex(x => x.id === id); if (i >= 0) return { l, i, x: l[i] }; } return null; };
     const status = () => ({ connected, email: connected ? 'sample@example.com' : null, things3Email: connected ? null : 'sample@example.com', lastSyncAt: Date.now(), lastError: null, canWrite: true });
     const view = () => ({ status: status(), today: d(0), ...JSON.parse(JSON.stringify(data)), later: 2 });
@@ -70,8 +84,12 @@
       refresh: async () => view(),
       setDone: async (id, done) => { const f = find(id); if (f) f.x.done = done; return view(); },
       setChecklist: async (id, done) => { for (const l of lists()) for (const x of l) for (const c of x.checklist) if (c.id === id) { c.done = done; x.checklistDone = x.checklist.filter(y => y.done).length; } return view(); },
-      schedule: async (id, when) => { const f = find(id); if (!f) return view(); f.l.splice(f.i, 1); const x = { ...f.x, evening: when === 'evening' }; if (when === 'today') data.day.push(x); else if (when === 'evening') data.evening.push(x); else if (when === 'tomorrow') data.upcoming[0].items.push({ ...x, startDate: d(1) }); return view(); },
-      create: async (title, evening) => { (evening ? data.evening : data.day).push(it(`n${n++}`, title, { evening })); return view(); },
+      schedule: async (id, when) => { const f = find(id); if (!f) return view(); f.l.splice(f.i, 1); place(f.x, when); return view(); },
+      create: async (title, evening, when) => { place(it(`n${n++}`, title), when || (evening ? 'evening' : 'today')); return view(); },
+      update: async (id, _rev, fields) => { const f = find(id); if (f) { if (fields.title != null) f.x.title = fields.title; if (fields.notes != null) { f.x.notes = fields.notes; f.x.hasNotes = !!fields.notes.trim(); } if ('deadline' in fields) f.x.deadline = fields.deadline; } return view(); },
+      trash: async (id, trashed) => { if (trashed) { const f = find(id); if (f) { f.l.splice(f.i, 1); trash.set(id, f.x); } } else if (trash.has(id)) { const x = trash.get(id); trash.delete(id); place(x, x.evening ? 'evening' : x.startDate && x.startDate > d(0) ? x.startDate : x.startDate ? 'today' : 'inbox'); } return view(); },
+      cancel: async (id, canceled) => { const f = find(id); if (f && canceled) f.l.splice(f.i, 1); return view(); },
+      addChecklist: async (taskId, title) => { const f = find(taskId); if (f) { f.x.checklist.push(cl(`c${n++}`, title, false)); f.x.checklistTotal++; } return view(); },
       open: async () => {},
     };
   }
@@ -122,6 +140,9 @@
     plus: () => svg(12, '<path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>'),
     chev: open => svg(10, open ? '<path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' : '<path d="m6 4 4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'),
     out: () => svg(11, '<path d="M9.5 2.5h4v4M13.5 2.5 8 8M11.5 9.5v3a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'),
+    trash: () => svg(12, '<path d="M2.8 4.3h10.4M6.2 4.3V2.8h3.6v1.5M4.2 4.3l.6 9h6.4l.6-9M6.8 6.8v4.2M9.2 6.8v4.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>'),
+    pencil: () => svg(11, '<path d="M10.6 2.6 13.4 5.4 5.6 13.2l-3.4.6.6-3.4z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>'),
+    layers: s => svg(s, '<path d="M8 2 14 5 8 8 2 5z" fill="currentColor"/><path d="m2 8.2 6 3 6-3M2 11.2l6 3 6-3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>'),
     tick: on => `<svg class="th-tick" width="12" height="12" viewBox="0 0 16 16" aria-hidden="true">${on ? '<path d="m3.4 8.4 3 3 6.2-6.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' : ''}</svg>`,
   };
   // Things' progress pie: a ring that fills as the day's to-dos get done.
@@ -138,6 +159,7 @@
   const S = {
     open: pref('chrono.things.open') === '1', view: null, status: null, loading: false, error: null, menu: false,
     pending: new Map(), justDone: new Set(), expanded: null, adding: false, draft: '', draftEvening: false,
+    addingTo: 'today', editing: null, editValue: '', ctx: null, clDraft: '',
     showDone: pref('chrono.things.showDone') !== '0', days: Number(pref('chrono.things.days')) || 14,
     inboxOpen: pref('chrono.things.inboxOpen') === '1', undo: null,
     setup: { email: '', password: '', busy: false, err: null, manual: false },
@@ -243,21 +265,92 @@
       return;
     }
   }
-  async function schedule(id, when) {
+  const WHEN_LABEL = { today: 'Today', evening: 'This Evening', tomorrow: 'Tomorrow', anytime: 'Anytime', someday: 'Someday', inbox: 'the Inbox' };
+  const whenLabel = when => WHEN_LABEL[when] || parseDay(when).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  // Where a to-do sits now, as a value schedule() takes, so a move can be undone.
+  function whereIs(id) {
+    const v = S.view;
+    if (!v) return null;
+    if (v.inbox.some(x => x.id === id)) return 'inbox';
+    if (v.evening.some(x => x.id === id)) return 'evening';
+    const inDay = v.day.find(x => x.id === id);
+    if (inDay) return inDay.dueOnly ? null : 'today';
+    const g = v.upcoming.find(u => u.items.some(x => x.id === id));
+    return g ? g.date : null;
+  }
+  async function schedule(id, when, { fromUndo = false } = {}) {
     const item = findItem(id);
     if (!item) return;
-    const label = { today: 'Today', evening: 'This Evening', tomorrow: 'Tomorrow', someday: 'Someday' }[when];
-    if (await write(() => api.schedule(id, when, item.rev), `Couldn’t move “${item.title}”`)) showUndo(`Moved “${item.title}” to ${label}`);
+    const before = whereIs(id);
+    if (await write(() => api.schedule(id, when, findItem(id)?.rev ?? item.rev), `Couldn’t move “${item.title}”`) && !fromUndo)
+      showUndo(`Moved “${item.title}” to ${whenLabel(when)}`, before && before !== when ? () => schedule(id, before, { fromUndo: true }) : null);
   }
   async function create() {
     const title = S.draft.trim();
     if (!title) return;
     S.draft = '';
-    if (await write(() => api.create(title, S.draftEvening), `Couldn’t add “${title}”`)) {
+    const when = S.addingTo === 'inbox' ? 'inbox' : S.draftEvening ? 'evening' : 'today';
+    if (await write(() => api.create(title, when === 'evening', when), `Couldn’t add “${title}”`)) {
       requestAnimationFrame(() => $('#th-new', panel)?.focus());
     } else S.draft = title;
   }
-
+  async function rename(id, title) {
+    const item = findItem(id);
+    title = title.trim();
+    if (!item || !title || title === item.title) return;
+    const old = item.title;
+    item.title = title;
+    if (await write(() => api.update(id, item.rev, { title }), `Couldn’t rename “${old}”`)) showUndo(`Renamed to “${title}”`, () => rename(id, old));
+  }
+  async function saveNotes(id, notes) {
+    const item = findItem(id);
+    if (!item || notes.trimEnd() === (item.notes || '').trimEnd()) return;
+    item.notes = notes; item.hasNotes = !!notes.trim();
+    await write(() => api.update(id, item.rev, { notes }), `Couldn’t save the notes for “${item.title}”`);
+  }
+  async function setDeadline(id, deadline) {
+    const item = findItem(id);
+    if (!item || (item.deadline || null) === (deadline || null)) return;
+    const before = item.deadline || null;
+    if (await write(() => api.update(id, item.rev, { deadline: deadline || null }), `Couldn’t change the deadline of “${item.title}”`))
+      showUndo(deadline ? `Deadline set for ${whenLabel(deadline)}` : 'Deadline removed', () => setDeadline(id, before));
+  }
+  async function trashItem(id) {
+    const item = findItem(id);
+    if (!item) return;
+    if (S.expanded === id) S.expanded = null;
+    if (await write(() => api.trash(id, true, item.rev), `Couldn’t delete “${item.title}”`))
+      showUndo(`Moved “${item.title}” to the Trash`, () => write(() => api.trash(id, false, null), `Couldn’t restore “${item.title}”`));
+  }
+  async function cancelItem(id) {
+    const item = findItem(id);
+    if (!item) return;
+    if (await write(() => api.cancel(id, true, item.rev), `Couldn’t cancel “${item.title}”`))
+      showUndo(`Canceled “${item.title}”`, () => write(() => api.cancel(id, false, null), `Couldn’t reopen “${item.title}”`));
+  }
+  async function addChecklistItem(id) {
+    const title = S.clDraft.trim();
+    if (!title) return;
+    S.clDraft = '';
+    if (await write(() => api.addChecklist(id, title), 'Couldn’t add the checklist item')) requestAnimationFrame(() => $('#th-cl-new', panel)?.focus());
+    else S.clDraft = title;
+  }
+  // A native date picker, anchored where the click was. Calls back with YYYY-MM-DD.
+  function pickDate(x, y, initial, onPick) {
+    const input = document.createElement('input');
+    input.type = 'date';
+    input.className = 'th-date-input';
+    input.min = S.view?.today || '';
+    input.value = initial || '';
+    input.style.left = `${x}px`; input.style.top = `${y}px`;
+    document.body.appendChild(input);
+    let done = false;
+    const finish = () => { if (done) return; done = true; const v = input.value; input.remove(); if (v && /^\d{4}-\d{2}-\d{2}$/.test(v)) onPick(v); };
+    input.addEventListener('change', finish);
+    input.addEventListener('blur', () => setTimeout(() => { if (!done) { done = true; input.remove(); } }, 150));
+    input.focus();
+    try { input.showPicker(); } catch { }
+  }
   let undoTimer = 0;
   function showUndo(text, undo) {
     clearTimeout(undoTimer);
@@ -303,29 +396,72 @@
     const cls = ['th-item', it.done ? 'done' : '', S.pending.has(it.id) ? 'saving' : '', open ? 'open' : ''].filter(Boolean).join(' ');
     return `<div class="${cls}" data-item="${esc(it.id)}">
       <button class="th-check" data-done="${esc(it.id)}" role="checkbox" aria-checked="${it.done}" aria-label="${it.done ? 'Mark not done' : 'Mark done'}: ${esc(it.title)}" ${can ? '' : 'disabled title="Changes are off for this account"'}>${IC.check()}</button>
-      <button class="th-body" data-expand="${esc(it.id)}" aria-expanded="${open}"><span class="th-title">${esc(it.title)}</span>${meta.length ? `<span class="th-meta">${meta.join('')}</span>` : ''}</button>
+      ${S.editing === `title:${it.id}` ? `<input id="th-title-edit" class="th-title-edit" data-title-for="${esc(it.id)}" value="${esc(S.editValue)}" maxlength="500" aria-label="To-do title" autocomplete="off">`
+        : `<button class="th-body" data-expand="${esc(it.id)}" aria-expanded="${open}" title="${can && !it.done ? 'Click to open · double-click to rename · right-click for more' : ''}"><span class="th-title">${esc(it.title)}</span>${meta.length ? `<span class="th-meta">${meta.join('')}</span>` : ''}</button>`}
       ${dl ? `<span class="th-due ${dl.tone}">${IC.flag()} ${esc(dl.text)}</span>` : ''}
       ${open ? detailHTML(it, place) : ''}
     </div>`;
   }
 
+  // Where a to-do can go from here, with Things' icons.
+  function whenOptions(place) {
+    return [['today', 'Today', IC.star(11)], ['evening', 'This Evening', IC.moon(11)], ['tomorrow', 'Tomorrow', IC.cal(11)], ['anytime', 'Anytime', IC.layers(11)], ['someday', 'Someday', IC.box(11)], ['inbox', 'Inbox', IC.inbox(11)]]
+      .filter(([w]) => w !== place);
+  }
+  function linkify(text) {
+    return esc(text).replace(/(https:\/\/[^\s<>"')\]]+)/g, u => `<a href="#" data-url="${u}">${u.replace(/^https:\/\/(www\.)?/, '').slice(0, 40)}${u.length > 48 ? '…' : ''}</a>`);
+  }
   function detailHTML(it, place) {
-    const can = S.status?.canWrite;
-    const notes = it.notes ? `<p class="th-notes">${esc(it.notes).replace(/(https:\/\/[^\s<>"')\]]+)/g, u => `<a href="#" data-url="${u}">${u.replace(/^https:\/\/(www\.)?/, '').slice(0, 40)}${u.length > 48 ? '…' : ''}</a>`)}</p>` : '';
-    const checklist = it.checklist.length ? `<div class="th-cl">${it.checklist.map(c => `<button class="th-cl-item${c.done ? ' done' : ''}" data-cl="${esc(c.id)}" role="checkbox" aria-checked="${c.done}" ${can ? '' : 'disabled'}><i>${IC.check()}</i><span>${esc(c.title)}</span></button>`).join('')}</div>` : '';
-    const whens = [['today', 'Today', IC.star(11)], ['evening', 'This Evening', IC.moon(11)], ['tomorrow', 'Tomorrow', ''], ['someday', 'Someday', IC.box(11)]]
-      .filter(([w]) => !(w === place));
-    const chips = can && !it.done ? `<div class="th-when">${whens.map(([w, l, i]) => `<button class="th-chip th-chip-${w}" data-when="${w}" data-id="${esc(it.id)}">${i}${l}</button>`).join('')}</div>` : '';
-    return `<div class="th-detail">${notes}${checklist}${chips}<button class="th-open" data-open="${esc(it.id)}">${IC.out()} Open in Things 3</button></div>`;
+    const can = S.status?.canWrite && !it.done;
+    const editingNotes = S.editing === `notes:${it.id}`;
+    const notes = editingNotes
+      ? `<textarea id="th-notes-edit" class="th-notes-edit" data-notes-for="${esc(it.id)}" rows="4" placeholder="Notes" aria-label="Notes (Ctrl+Enter to save, Esc to cancel)">${esc(S.editValue)}</textarea>`
+      : it.notes ? `<p class="th-notes${can && !it.notesTruncated ? ' editable' : ''}" ${can && !it.notesTruncated ? `data-edit-notes="${esc(it.id)}" title="Click to edit notes"` : ''}>${linkify(it.notes)}${it.notesTruncated ? '<span class="th-fine-inline"> · long notes: edit them in Things 3</span>' : ''}</p>`
+      : can ? `<button class="th-ghost" data-edit-notes="${esc(it.id)}">${IC.note()} Add notes</button>` : '';
+    const checklist = it.checklist.length || can ? `<div class="th-cl">${it.checklist.map(c => `<button class="th-cl-item${c.done ? ' done' : ''}" data-cl="${esc(c.id)}" role="checkbox" aria-checked="${c.done}" ${S.status?.canWrite ? '' : 'disabled'}><i>${IC.check()}</i><span>${esc(c.title)}</span></button>`).join('')}
+      ${can ? `<div class="th-cl-add"><i aria-hidden="true">${IC.plus()}</i><input id="th-cl-new" data-cl-for="${esc(it.id)}" value="${esc(S.clDraft)}" placeholder="${it.checklist.length ? 'Add item' : 'Add checklist'}" maxlength="500" aria-label="New checklist item" autocomplete="off"></div>` : ''}</div>` : '';
+    const chips = can ? `<div class="th-when">${whenOptions(place).map(([w, l, i]) => `<button class="th-chip th-chip-${w}" data-when="${w}" data-id="${esc(it.id)}">${i}${l}</button>`).join('')}
+      <button class="th-chip" data-pick-day="${esc(it.id)}">${IC.cal(11)}Pick a Day…</button></div>` : '';
+    const dl = can ? `<div class="th-dl-row">${it.deadline
+      ? `<button class="th-chip th-chip-deadline" data-pick-deadline="${esc(it.id)}">${IC.flag()} Deadline ${esc(whenLabel(it.deadline))}</button><button class="th-chip th-chip-x" data-clear-deadline="${esc(it.id)}" aria-label="Remove deadline" title="Remove deadline">${IC.close()}</button>`
+      : `<button class="th-chip" data-pick-deadline="${esc(it.id)}">${IC.flag()} Add Deadline</button>`}</div>` : '';
+    const foot = `<div class="th-detail-foot"><button class="th-open" data-open="${esc(it.id)}">${IC.out()} Open in Things 3</button><span class="th-grow"></span>
+      ${S.status?.canWrite ? `<button class="th-icon-btn sm" data-trash="${esc(it.id)}" aria-label="Delete to-do" title="Move to the Trash (Delete)">${IC.trash()}</button>` : ''}</div>`;
+    return `<div class="th-detail">${notes}${checklist}${chips}${dl}${foot}</div>`;
   }
 
-  function addRowHTML() {
+  // Right-click menu for a to-do.
+  function ctxMenuHTML() {
+    const c = S.ctx, it = c && findItem(c.id);
+    if (!it) return '';
+    const can = S.status?.canWrite, open = can && !it.done;
+    const b = (act, label, icon = '', extra = '') => `<button class="th-menu-btn" role="menuitem" data-ctx="${act}" ${extra}>${icon ? `<span class="th-ctx-ic">${icon}</span>` : '<span class="th-ctx-ic"></span>'}${label}</button>`;
+    const rows = [];
+    if (can) rows.push(b('done', it.done ? 'Mark as Not Done' : 'Mark as Done', IC.check()));
+    if (open) {
+      rows.push('<div class="th-menu-sep"></div><div class="th-menu-label">When</div>');
+      for (const [w, l, i] of whenOptions(c.place)) rows.push(b(`when:${w}`, l, i));
+      rows.push(b('pick-day', 'Pick a Day…', IC.cal(11)));
+      rows.push('<div class="th-menu-sep"></div>');
+      rows.push(b('rename', 'Rename', IC.pencil()));
+      rows.push(b('notes', it.hasNotes ? 'Edit Notes' : 'Add Notes', IC.note()));
+      rows.push(b('deadline', it.deadline ? 'Change Deadline…' : 'Add Deadline…', IC.flag()));
+      if (it.deadline) rows.push(b('clear-deadline', 'Remove Deadline', ''));
+    }
+    rows.push('<div class="th-menu-sep"></div>');
+    rows.push(b('open', 'Open in Things 3', IC.out()));
+    if (open) rows.push(b('cancel', 'Mark as Canceled', IC.close()));
+    if (can) rows.push(`<button class="th-menu-btn danger" role="menuitem" data-ctx="trash"><span class="th-ctx-ic">${IC.trash()}</span>Delete</button>`);
+    return `<div class="th-menu th-ctx-menu" role="menu" aria-label="${esc(it.title)}" style="left:${c.x}px;top:${c.y}px">${rows.join('')}</div>`;
+  }
+
+  function addRowHTML(to = 'today') {
     if (!S.status?.canWrite) return '';
-    if (!S.adding) return `<button class="th-add" data-act="add">${IC.plus()} New To-Do</button>`;
+    if (!S.adding || S.addingTo !== to) return `<button class="th-add" data-act="add" data-to="${to}">${IC.plus()} New To-Do${to === 'inbox' ? ' in Inbox' : ''}</button>`;
     return `<div class="th-add-row">
       <span class="th-check th-check-ghost" aria-hidden="true"></span>
-      <input id="th-new" class="th-new" value="${esc(S.draft)}" placeholder="New To-Do" aria-label="New to-do title" maxlength="500" autocomplete="off">
-      <button class="th-icon-btn sm${S.draftEvening ? ' on' : ''}" data-act="draft-evening" aria-pressed="${S.draftEvening}" title="${S.draftEvening ? 'Adding to This Evening' : 'Add to This Evening'}">${IC.moon(12)}</button>
+      <input id="th-new" class="th-new" value="${esc(S.draft)}" placeholder="${to === 'inbox' ? 'New To-Do in Inbox' : S.draftEvening ? 'New To-Do for This Evening' : 'New To-Do for Today'}" aria-label="New to-do title" maxlength="500" autocomplete="off">
+      ${to === 'today' ? `<button class="th-icon-btn sm${S.draftEvening ? ' on' : ''}" data-act="draft-evening" aria-pressed="${S.draftEvening}" title="${S.draftEvening ? 'Adding to This Evening' : 'Add to This Evening'}">${IC.moon(12)}</button>` : ''}
     </div>`;
   }
 
@@ -354,7 +490,9 @@
     // Inbox, folded away unless asked for
     if (v.inbox.length) {
       html += `<button class="th-h th-h-inbox" data-act="toggle-inbox" aria-expanded="${S.inboxOpen}"><span class="th-h-icon">${IC.inbox(16)}</span>Inbox<span class="th-count">${v.inbox.length}</span><span class="th-fold">${IC.chev(S.inboxOpen)}</span></button>`;
-      if (S.inboxOpen) html += section(v.inbox, 'inbox');
+      if (S.inboxOpen) html += section(v.inbox, 'inbox') + addRowHTML('inbox');
+    } else if (S.inboxOpen || (S.adding && S.addingTo === 'inbox')) {
+      html += `<button class="th-h th-h-inbox" data-act="toggle-inbox" aria-expanded="true"><span class="th-h-icon">${IC.inbox(16)}</span>Inbox<span class="th-fold">${IC.chev(true)}</span></button><p class="th-empty">Inbox is empty.</p>${addRowHTML('inbox')}`;
     }
     return html + '</div>';
   }
@@ -365,7 +503,7 @@
     return `<div class="th-setup">
       ${LOGO(64, 'th-setup-art')}
       <h2>Things</h2>
-      <p class="th-lead">See Today, Upcoming and your Inbox beside your time log. Tick to-dos and checklist items, move them between days, or add one to Today.</p>
+      <p class="th-lead">See Today, Upcoming and your Inbox beside your time log. Tick, rename, schedule and add to-dos, edit notes, checklists and deadlines. Right-click a to-do for everything it can do.</p>
       ${reuse ? `
         <button class="th-btn primary wide" data-act="reuse"${u.busy ? ' disabled' : ''}>${u.busy ? 'Connecting…' : 'Use the Things 3 app’s sign-in'}</button>
         <p class="th-fine">${esc(st.things3Email)} · read from Windows Credential Manager</p>
@@ -390,7 +528,7 @@
     const list = $('.th-scroll', panel), keep = list ? list.scrollTop : 0;
     const active = document.activeElement, inPanel = panel.contains(active);
     const focusKey = inPanel ? (active.id ? `#${active.id}` : active.dataset?.done ? `[data-done="${active.dataset.done}"]` : active.dataset?.expand ? `[data-expand="${active.dataset.expand}"]` : active.dataset?.cl ? `[data-cl="${active.dataset.cl}"]` : null) : null;
-    const caret = active?.id === 'th-new' ? active.selectionStart : null;
+    const caret = ['th-new', 'th-title-edit', 'th-notes-edit', 'th-cl-new'].includes(active?.id) ? active.selectionStart : null;
     const connected = S.status?.connected;
     const banner = S.error || (connected && S.status.lastError) ? `<div class="th-banner" role="status">${esc(S.error || S.status.lastError)}</div>` : '';
     const readOnly = connected && !S.status.canWrite ? '<div class="th-banner">Changes are turned off: this account uses a Things format the connector doesn’t fully understand yet. Lists still update.</div>' : '';
@@ -398,10 +536,19 @@
     const body = !S.status && !S.error ? '<div class="th-center"><div class="th-spinner"></div></div>'
       : !connected ? setupHTML()
       : `${banner}${readOnly}<div class="th-scroll">${S.view ? listHTML() : ''}</div>${toast}<div class="th-foot">${S.loading ? 'Syncing…' : `Synced ${esc(ago(S.status.lastSyncAt))}`}</div>`;
-    panel.innerHTML = '<div class="cal-resize" role="separator" aria-orientation="vertical" aria-label="Resize Things" tabindex="0"></div>' + top() + (connected ? '' : banner) + body;
+    panel.innerHTML = '<div class="cal-resize" role="separator" aria-orientation="vertical" aria-label="Resize Things" tabindex="0"></div>' + top() + (connected ? '' : banner) + body + (connected && S.view ? ctxMenuHTML() : '');
     const box = $('.th-scroll', panel);
     if (box) box.scrollTop = keep;
     if (focusKey) { const el = panel.querySelector(focusKey); if (el) { el.focus(); if (caret != null) try { el.setSelectionRange(caret, caret); } catch {} } }
+    const notesBox = $('#th-notes-edit', panel);
+    if (notesBox) { notesBox.style.height = 'auto'; notesBox.style.height = `${Math.min(240, notesBox.scrollHeight + 2)}px`; }
+    const menu = $('.th-ctx-menu', panel);
+    if (menu) {
+      // Keep the menu inside the panel.
+      const box = panel.getBoundingClientRect(), r = menu.getBoundingClientRect();
+      if (r.bottom > box.bottom - 6) menu.style.top = `${Math.max(6, S.ctx.y - (r.bottom - box.bottom + 6))}px`;
+      if (r.right > box.right - 6) menu.style.left = `${Math.max(6, S.ctx.x - (r.right - box.right + 6))}px`;
+    }
   }
 
   /* ---------- events ---------- */
@@ -409,9 +556,60 @@
     if (e.target.id === 'th-email') S.setup.email = e.target.value;
     if (e.target.id === 'th-password') S.setup.password = e.target.value;
     if (e.target.id === 'th-new') S.draft = e.target.value;
+    if (e.target.id === 'th-cl-new') S.clDraft = e.target.value;
+    if (e.target.id === 'th-title-edit' || e.target.id === 'th-notes-edit') S.editValue = e.target.value;
+    if (e.target.id === 'th-notes-edit') { e.target.style.height = 'auto'; e.target.style.height = `${Math.min(240, e.target.scrollHeight + 2)}px`; }
+  });
+  function startEdit(kind, id) {
+    const it = findItem(id);
+    if (!it || !S.status?.canWrite || it.done) return;
+    if (kind === 'notes' && it.notesTruncated) { S.error = 'These notes are long, so edit them in Things 3.'; render(); return; }
+    S.editing = `${kind}:${id}`;
+    S.editValue = kind === 'title' ? it.title : it.notes || '';
+    if (kind === 'notes') S.expanded = id;
+    S.ctx = null;
+    render();
+    requestAnimationFrame(() => { const el = $(kind === 'title' ? '#th-title-edit' : '#th-notes-edit', panel); if (el) { el.focus(); if (kind === 'title') el.select(); else el.setSelectionRange(el.value.length, el.value.length); } });
+  }
+  function finishEdit(commit) {
+    const [kind, id] = (S.editing || '').split(/:(.*)/s);
+    const value = S.editValue;
+    S.editing = null; S.editValue = '';
+    if (commit && kind === 'title') rename(id, value);
+    else if (commit && kind === 'notes') saveNotes(id, value);
+    render();
+  }
+  // Leaving an edit box saves it. Ignored when a repaint swaps the box for a fresh copy.
+  panel.addEventListener('focusout', e => {
+    const id = e.target.id;
+    if (id !== 'th-title-edit' && id !== 'th-notes-edit') return;
+    setTimeout(() => { if (S.editing && !['th-title-edit', 'th-notes-edit'].includes(document.activeElement?.id)) finishEdit(true); }, 0);
   });
   panel.addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.target.id === 'th-email' || e.target.id === 'th-password')) $('[data-act=connect]', panel)?.click();
+    if (e.target.id === 'th-title-edit') {
+      if (e.key === 'Enter') { e.preventDefault(); finishEdit(true); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishEdit(false); }
+      return;
+    }
+    if (e.target.id === 'th-notes-edit') {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finishEdit(true); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishEdit(false); }
+      return;
+    }
+    if (e.target.id === 'th-cl-new') {
+      if (e.key === 'Enter') { e.preventDefault(); addChecklistItem(e.target.dataset.clFor); }
+      if (e.key === 'Escape') { e.stopPropagation(); S.clDraft = ''; e.target.blur(); render(); }
+      return;
+    }
+    if (S.ctx && e.key === 'Escape') { e.stopPropagation(); S.ctx = null; render(); return; }
+    // On a to-do: Delete moves it to the Trash, F2 renames, Shift+F10 / the menu key opens its menu.
+    const row = e.target.closest?.('.th-item');
+    if (row && !e.target.matches('input, textarea')) {
+      if (e.key === 'Delete' && S.status?.canWrite) { e.preventDefault(); trashItem(row.dataset.item); return; }
+      if (e.key === 'F2') { e.preventDefault(); startEdit('title', row.dataset.item); return; }
+      if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) { e.preventDefault(); const r = e.target.getBoundingClientRect(), p = panel.getBoundingClientRect(); openCtx(row, r.left - p.left + 12, r.bottom - p.top); return; }
+    }
     if (e.target.id === 'th-new') {
       if (e.key === 'Enter') { e.preventDefault(); create(); }
       if (e.key === 'Escape') { e.stopPropagation(); S.adding = false; S.draft = ''; render(); }
@@ -444,6 +642,19 @@
     if (cl) { toggleChecklist(cl.dataset.cl); return; }
     const when = e.target.closest('[data-when]');
     if (when) { schedule(when.dataset.id, when.dataset.when); return; }
+    const ctxBtn = e.target.closest('[data-ctx]');
+    if (ctxBtn) { ctxAction(ctxBtn.dataset.ctx); return; }
+    if (S.ctx && !e.target.closest('.th-ctx-menu')) { S.ctx = null; render(); if (!e.target.closest('[data-done], [data-expand]')) return; }
+    const editNotes = e.target.closest('[data-edit-notes]');
+    if (editNotes && !link) { startEdit('notes', editNotes.dataset.editNotes); return; }
+    const pickDay = e.target.closest('[data-pick-day]');
+    if (pickDay) { const id = pickDay.dataset.pickDay, r = pickDay.getBoundingClientRect(); pickDate(r.left, r.bottom, findItem(id)?.startDate, day => schedule(id, day)); return; }
+    const pickDl = e.target.closest('[data-pick-deadline]');
+    if (pickDl) { const id = pickDl.dataset.pickDeadline, r = pickDl.getBoundingClientRect(); pickDate(r.left, r.bottom, findItem(id)?.deadline, day => setDeadline(id, day)); return; }
+    const clearDl = e.target.closest('[data-clear-deadline]');
+    if (clearDl) { setDeadline(clearDl.dataset.clearDeadline, null); return; }
+    const trashBtn = e.target.closest('[data-trash]');
+    if (trashBtn) { trashItem(trashBtn.dataset.trash); return; }
     const openIt = e.target.closest('[data-open]');
     if (openIt) { api.open(openIt.dataset.open).catch(err => { S.error = `Couldn’t open Things 3: ${asMessage(err)}`; render(); }); return; }
     const expand = e.target.closest('[data-expand]');
@@ -461,7 +672,7 @@
       case 'open-things': S.menu = false; api.open('today').catch(err => { S.error = `Couldn’t open Things 3: ${asMessage(err)}`; }); render(); break;
       case 'disconnect': S.menu = false; api.disconnect().then(st => { S.status = st; S.view = null; publish(); render(); }, err => { S.error = asMessage(err); render(); }); break;
       case 'undo': { const u = S.undo; S.undo = null; clearTimeout(undoTimer); u?.undo?.(); render(); break; }
-      case 'add': S.adding = true; render(); requestAnimationFrame(() => $('#th-new', panel)?.focus()); break;
+      case 'add': S.adding = true; S.addingTo = e.target.closest('[data-to]')?.dataset.to || 'today'; S.draft = ''; render(); requestAnimationFrame(() => $('#th-new', panel)?.focus()); break;
       case 'draft-evening': S.draftEvening = !S.draftEvening; render(); break;
       case 'reuse': signIn(() => api.connectFromThings3()); break;
       case 'connect': signIn(() => api.connect(S.setup.email, S.setup.password)); break;
@@ -469,7 +680,63 @@
       case 'manual-off': S.setup.manual = false; S.setup.err = null; render(); break;
     }
   });
-  document.addEventListener('mousedown', e => { if (S.menu && !e.target.closest('.th-menu-wrap')) { S.menu = false; render(); } });
+  document.addEventListener('mousedown', e => {
+    if (S.menu && !e.target.closest('.th-menu-wrap')) { S.menu = false; render(); }
+    if (S.ctx && !e.target.closest('.th-ctx-menu')) { S.ctx = null; render(); }
+  });
+  function placeOfRow(row) {
+    const id = row.dataset.item, v = S.view;
+    if (v.inbox.some(x => x.id === id)) return 'inbox';
+    if (v.evening.some(x => x.id === id)) return 'evening';
+    if (v.day.some(x => x.id === id)) return 'today';
+    return 'upcoming';
+  }
+  function openCtx(row, x, y) {
+    if (!S.view) return;
+    S.menu = false;
+    S.ctx = { id: row.dataset.item, place: placeOfRow(row), x: Math.round(x), y: Math.round(y) };
+    render();
+    requestAnimationFrame(() => $('.th-ctx-menu .th-menu-btn', panel)?.focus());
+  }
+  panel.addEventListener('contextmenu', e => {
+    const row = e.target.closest('.th-item');
+    if (!row || e.target.matches('input, textarea')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const p = panel.getBoundingClientRect();
+    openCtx(row, e.clientX - p.left, e.clientY - p.top);
+  });
+  panel.addEventListener('dblclick', e => {
+    const body = e.target.closest('.th-body');
+    if (body) { e.preventDefault(); startEdit('title', body.dataset.expand); }
+  });
+  function ctxAction(act) {
+    const c = S.ctx;
+    S.ctx = null;
+    if (!c) return render();
+    const id = c.id, it = findItem(id), p = panel.getBoundingClientRect(), x = p.left + c.x, y = p.top + c.y;
+    if (!it) return render();
+    if (act.startsWith('when:')) { render(); schedule(id, act.slice(5)); return; }
+    switch (act) {
+      case 'done': render(); toggleDone(id); break;
+      case 'pick-day': render(); pickDate(x, y, it.startDate, day => schedule(id, day)); break;
+      case 'deadline': render(); pickDate(x, y, it.deadline, day => setDeadline(id, day)); break;
+      case 'clear-deadline': render(); setDeadline(id, null); break;
+      case 'rename': startEdit('title', id); break;
+      case 'notes': startEdit('notes', id); break;
+      case 'open': render(); api.open(id).catch(err => { S.error = `Couldn’t open Things 3: ${asMessage(err)}`; render(); }); break;
+      case 'cancel': render(); cancelItem(id); break;
+      case 'trash': render(); trashItem(id); break;
+      default: render();
+    }
+  }
+  // Arrow keys move through the open menu.
+  panel.addEventListener('keydown', e => {
+    if (!S.ctx || !e.target.closest('.th-ctx-menu') || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    e.preventDefault();
+    const items = [...panel.querySelectorAll('.th-ctx-menu .th-menu-btn')], at = items.indexOf(e.target);
+    items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+  });
 
   // Resizable from its left edge, like the calendar; double-click resets.
   function setWidth(w) { WIDTH = Math.round(Math.max(MIN_W, Math.min(MAX_W, w))); pref('chrono.calendar.width', String(WIDTH)); panel.style.width = `${shownWidth()}px`; window.dispatchEvent(new Event('resize')); }

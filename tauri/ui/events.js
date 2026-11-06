@@ -38,9 +38,50 @@ function eventCountdown(e, now = new Date()) {
         return { big: 'Today', unit: '', short: 'Today', tone: 'now' };
     }
     if (days === 1) return { big: '1', unit: 'day', short: 'Tmrw', tone: 'now' };
-    return { big: String(days), unit: 'days', short: days >= 70 ? `${Math.round(days / 7)}w` : `${days}d`, tone: days <= 7 ? 'soon' : '' };
+    const tone = days <= 7 ? 'soon' : '', unit = typeof state !== 'undefined' ? state?.preferences?.eventCountdownUnit : 'auto';
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    if (unit === 'weeks' && days >= 7) {
+        const w = Math.floor(days / 7), rest = days % 7;
+        return { big: String(w), unit: `${w === 1 ? 'week' : 'weeks'}${rest ? `, ${plural(rest, 'day')}` : ''}`, short: `${w}w${rest ? ` ${rest}d` : ''}`, tone };
+    }
+    if (unit === 'months') {
+        const { months, rest } = eventMonthsAway(e, now);
+        if (months >= 1) return { big: String(months), unit: `${months === 1 ? 'month' : 'months'}${rest ? `, ${plural(rest, 'day')}` : ''}`, short: `${months}mo${rest ? ` ${rest}d` : ''}`, tone };
+    }
+    if (unit === 'days') return { big: String(days), unit: 'days', short: `${days}d`, tone };
+    return { big: String(days), unit: 'days', short: days >= 70 ? `${Math.round(days / 7)}w` : `${days}d`, tone };
 }
-function upcomingEvents(now = new Date()) { return (state.events || []).filter(e => eventIsUpcoming(e, now)); }
+// Whole calendar months until the event, and the days left over after them.
+function eventMonthsAway(e, now = new Date()) {
+    const from = eventDate(localDateKey(now)), to = eventDate(e.date);
+    let months = (to.getFullYear() - from.getFullYear()) * 12 + to.getMonth() - from.getMonth();
+    const step = n => { const d = new Date(from); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(from.getDate(), new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return d; };
+    if (step(months) > to) months--;
+    months = Math.max(0, months);
+    return { months, rest: Math.round((to - step(months)) / 86400000) };
+}
+const EVENT_UNITS = [['auto', 'Auto'], ['days', 'Days'], ['weeks', 'Weeks'], ['months', 'Months']];
+// Hidden events (far off, say) stay on the Upcoming page under "Hidden" but leave the
+// sidebar and the list. hideDays: 0 hides until shown again; n > 0 hides until n days before.
+const EVENT_HIDE_CHOICES = [[null, 'Show in Upcoming'], [7, 'Hide until a week before'], [14, 'Hide until 2 weeks before'], [30, 'Hide until a month before'], [90, 'Hide until 3 months before'], [0, 'Hide until I show it again']];
+function eventIsHidden(e, now = new Date()) { return Number.isInteger(e.hideDays) && (e.hideDays === 0 || eventDaysAway(e, now) > e.hideDays); }
+function eventHideLabel(e) { return e.hideDays === 0 ? 'Hidden' : `Hidden until ${e.hideDays === 7 ? 'a week' : e.hideDays === 30 ? 'a month' : e.hideDays === 90 ? '3 months' : `${e.hideDays} days`} before`; }
+function upcomingEvents(now = new Date()) { return (state.events || []).filter(e => eventIsUpcoming(e, now) && !eventIsHidden(e, now)); }
+function hiddenEvents(now = new Date()) { return (state.events || []).filter(e => eventIsUpcoming(e, now) && eventIsHidden(e, now)); }
+function setEventHidden(id, hideDays) {
+    const e = state.events.find(x => x.id === id);
+    if (!e) return;
+    if (hideDays === null) delete e.hideDays; else { e.hideDays = hideDays; e.pinned = false; }
+    save(hideDays === null ? 'Event shown' : 'Event hidden');
+    render();
+}
+async function chooseEventHide(id) {
+    const e = state.events.find(x => x.id === id);
+    if (!e) return;
+    const choice = await showDialog({ title: `Hide “${e.title}”?`, message: 'Hidden events leave the sidebar and the Upcoming list. They stay under Hidden on this page, and can come back on their own as the date gets close.', actions: [{ label: 'Cancel', value: false, role: 'cancel' }, { label: 'Until a month before', value: 30 }, { label: 'Until a week before', value: 7 }, { label: 'Until I show it', value: 0, role: 'default' }] });
+    if (choice === false || choice === undefined || choice === null) return;
+    setEventHidden(id, choice);
+}
 
 /* ---- sidebar ---- */
 function eventsGlanceHTML() {
@@ -62,15 +103,18 @@ function eventsGlanceHTML() {
 }
 
 /* ---- page ---- */
+const EYE_ICON = '<svg class="icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.75 8S4 3.75 8 3.75 14.25 8 14.25 8 12 12.25 8 12.25 1.75 8 1.75 8z"/><circle cx="8" cy="8" r="2"/></svg>';
+const EYE_OFF_ICON = '<svg class="icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4A6.6 6.6 0 0 1 8 3.75C12 3.75 14.25 8 14.25 8a11 11 0 0 1-1.6 2.1M10.2 11.7A5.6 5.6 0 0 1 8 12.25C4 12.25 1.75 8 1.75 8a11 11 0 0 1 2.4-2.9M2.5 2.5l11 11M6.6 6.6a2 2 0 0 0 2.8 2.8"/></svg>';
 function eventRowHTML(e, now) {
-    const kind = eventKind(e), c = eventCountdown(e, now), d = eventDate(e.date), past = eventDaysAway(e, now) < 0;
-    return `<div class="ev-row${past ? ' is-past' : ''}" style="--ev-color:${kind.color}">
+    const kind = eventKind(e), c = eventCountdown(e, now), d = eventDate(e.date), past = eventDaysAway(e, now) < 0, hidden = !past && eventIsHidden(e, now);
+    return `<div class="ev-row${past ? ' is-past' : ''}${hidden ? ' is-hidden' : ''}" style="--ev-color:${kind.color}">
       <div class="ev-date"><small>${d.toLocaleDateString(undefined, { weekday: 'short' })}</small><strong>${d.getDate()}</strong></div>
       <div class="ev-body"><div class="ev-title">${esc(e.title)}</div>
-        <div class="ev-sub"><span class="ev-chip">${kind.label}</span>${e.pinned ? '<span class="ev-chip" style="--ev-color:var(--accent)" title="Always shown in the sidebar">Pinned</span>' : ''}${e.time ? `<span>${eventTimeLabel(e.time)}</span>` : ''}${e.note ? `<span>${esc(e.note)}</span>` : ''}</div></div>
+        <div class="ev-sub"><span class="ev-chip">${kind.label}</span>${e.pinned ? '<span class="ev-chip" style="--ev-color:var(--accent)" title="Always shown in the sidebar">Pinned</span>' : ''}${hidden ? `<span class="ev-chip" style="--ev-color:var(--label-3)">${esc(eventHideLabel(e))}</span>` : ''}${e.time ? `<span>${eventTimeLabel(e.time)}</span>` : ''}${e.note ? `<span>${esc(e.note)}</span>` : ''}</div></div>
       <div class="ev-count ${c.tone}">${esc(c.unit && c.big !== 'Today' && c.big !== 'Now' ? `${c.big} ${c.unit}` : c.big)}</div>
       <div class="ev-actions">
         <button class="icon-button${e.pinned ? ' is-on' : ''}" data-ev-pin="${esc(e.id)}" title="${e.pinned ? 'Unpin from sidebar' : 'Pin to sidebar'}" aria-label="${e.pinned ? 'Unpin' : 'Pin'} ${esc(e.title)}" aria-pressed="${e.pinned}">${icon('pin')}</button>
+        ${hidden ? `<button class="icon-button" data-ev-unhide="${esc(e.id)}" title="Show in Upcoming" aria-label="Show ${esc(e.title)}">${EYE_ICON}</button>` : `<button class="icon-button" data-ev-hide="${esc(e.id)}" title="Hide from Upcoming" aria-label="Hide ${esc(e.title)}">${EYE_OFF_ICON}</button>`}
         <button class="icon-button" data-ev-edit="${esc(e.id)}" title="Edit" aria-label="Edit ${esc(e.title)}">${icon('pencil')}</button>
         <button class="icon-button danger" data-ev-delete="${esc(e.id)}" title="Delete" aria-label="Delete ${esc(e.title)}">${icon('trash')}</button>
       </div></div>`;
@@ -84,17 +128,21 @@ function renderEventsV3() {
         hero = `<section class="ev-hero" style="--ev-color:${kind.color}"><div class="ev-hero-count"><strong class="${c.tone === 'now' ? 'ev-count now' : ''}">${esc(c.big)}</strong><span>${esc(c.unit)}</span></div>
           <div><div class="ev-sub"><span class="ev-chip">${kind.label}</span><span>Next up</span></div><div class="ev-hero-title">${esc(next.title)}</div>
           <div class="ev-hero-meta">${esc(eventDate(next.date).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }))}${next.time ? ` · ${eventTimeLabel(next.time)}` : ''}</div>${next.note ? `<div class="ev-hero-note">${esc(next.note)}</div>` : ''}</div>
-          <div class="ev-actions" style="opacity:1"><button class="icon-button${next.pinned ? ' is-on' : ''}" data-ev-pin="${esc(next.id)}" title="${next.pinned ? 'Unpin from sidebar' : 'Pin to sidebar'}" aria-pressed="${next.pinned}">${icon('pin')}</button><button class="icon-button" data-ev-edit="${esc(next.id)}" title="Edit">${icon('pencil')}</button></div></section>`;
+          <div class="ev-actions" style="opacity:1"><button class="icon-button${next.pinned ? ' is-on' : ''}" data-ev-pin="${esc(next.id)}" title="${next.pinned ? 'Unpin from sidebar' : 'Pin to sidebar'}" aria-pressed="${next.pinned}">${icon('pin')}</button><button class="icon-button" data-ev-hide="${esc(next.id)}" title="Hide from Upcoming">${EYE_OFF_ICON}</button><button class="icon-button" data-ev-edit="${esc(next.id)}" title="Edit">${icon('pencil')}</button></div></section>`;
     }
     const months = new Map();
     for (const e of rest) { const key = e.date.slice(0, 7); months.set(key, [...(months.get(key) || []), e]); }
     const list = [...months.entries()].map(([key, items]) => `<div class="ev-month">${esc(eventDate(`${key}-01`).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</div><div class="ev-list">${items.map(e => eventRowHTML(e, now)).join('')}</div>`).join('');
     const empty = emptyPageCard('Nothing coming up', 'Add an exam, deadline or trip to count down to. You can also right-click a future day on the Timeline or Month view.', '<button class="button primary" id="ev-new-empty">' + icon('plus', 14) + ' New Event</button>');
     const sidebarSetting = `<section class="setting-section ev-settings"><h2>Sidebar</h2><div class="form-group">${settingsRow('Upcoming events in the sidebar', 'The next events by date. Pinned events always show as well, however far away they are.', `<select id="ev-sidebar-count" aria-label="Number of upcoming events in the sidebar">${EVENT_SIDEBAR_COUNTS.map(n => `<option value="${n}" ${n === count ? 'selected' : ''}>${n === 0 ? 'Pinned only' : `Next ${n}`}</option>`).join('')}</select>`)}</div></section>`;
+    const hidden = hiddenEvents(now);
+    const hiddenBlock = hidden.length ? `<details class="ev-past ev-hidden"><summary>Hidden (${hidden.length})</summary><div class="ev-list">${hidden.map(e => eventRowHTML(e, now)).join('')}</div></details>` : '';
+    const unit = state.preferences.eventCountdownUnit || 'auto';
+    const unitControl = `<div class="segmented ev-units" role="radiogroup" aria-label="Count down in">${EVENT_UNITS.map(([v, l]) => `<button type="button" role="radio" data-ev-unit="${v}" class="${v === unit ? 'active' : ''}" aria-checked="${v === unit}">${l}</button>`).join('')}</div>`;
     const pastBlock = past.length ? `<details class="ev-past"><summary>Past events (${past.length})</summary><div class="ev-list">${past.map(e => eventRowHTML(e, now)).join('')}</div></details>` : '';
     const sub = next ? `${upcoming.length} upcoming · next ${eventDaysAway(next, now) === 0 ? 'today' : eventDaysAway(next, now) === 1 ? 'tomorrow' : `in ${eventDaysAway(next, now)} days`}` : 'Exams, deadlines and trips to count down to';
-    return `<div class="page events-page"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-yellow)">${icon('flagUp', 18)}</span>Upcoming</h1><div class="page-sub">${esc(sub)}</div></div><button class="button primary" id="ev-new">${icon('plus', 14)} New Event</button></header>
-      ${hero}${upcoming.length ? list : empty}${pastBlock}</div>`;
+    return `<div class="page events-page"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-yellow)">${icon('flagUp', 18)}</span>Upcoming</h1><div class="page-sub">${esc(sub)}</div></div><div class="ev-head-actions">${unitControl}<button class="button primary" id="ev-new">${icon('plus', 14)} New Event</button></div></header>
+      ${hero}${upcoming.length ? list : empty}${hiddenBlock}${pastBlock}</div>`;
 }
 function bindEvents() {
     $('#ev-new')?.addEventListener('click', () => openEventEditor());
@@ -103,6 +151,9 @@ function bindEvents() {
     $$('[data-ev-edit]').forEach(b => b.onclick = () => openEventEditor({ id: b.dataset.evEdit }));
     $$('[data-ev-pin]').forEach(b => b.onclick = () => { const e = state.events.find(x => x.id === b.dataset.evPin); if (!e) return; e.pinned = !e.pinned; save(e.pinned ? 'Pinned' : 'Unpinned'); render(); });
     $$('[data-ev-delete]').forEach(b => b.onclick = () => deleteEvent(b.dataset.evDelete));
+    $$('[data-ev-hide]').forEach(b => b.onclick = () => chooseEventHide(b.dataset.evHide));
+    $$('[data-ev-unhide]').forEach(b => b.onclick = () => setEventHidden(b.dataset.evUnhide, null));
+    $$('[data-ev-unit]').forEach(b => b.onclick = () => { state.preferences.eventCountdownUnit = b.dataset.evUnit; save(); render(); });
 }
 async function deleteEvent(id) {
     const e = state.events.find(x => x.id === id);
@@ -133,6 +184,7 @@ function openEventEditor({ id = null, date = null, time = null, fromCell = false
         <div class="ev-two"><label>Date<input type="date" id="ev-date" value="${esc(draft.date)}"></label><label>Time <span style="color:var(--label-3)">(optional)</span><input type="time" id="ev-time" value="${esc(draft.time || '')}"></label></div>
         <label>Note <span style="color:var(--label-3)">(optional)</span><textarea id="ev-note" maxlength="500" placeholder="Room, chapters covered, what to bring…">${esc(draft.note)}</textarea></label>
         <label class="ev-check"><input type="checkbox" id="ev-pinned" ${draft.pinned ? 'checked' : ''}> Pin to the sidebar so its countdown always shows</label>
+        <label>In Upcoming<select id="ev-hide">${EVENT_HIDE_CHOICES.map(([v, l]) => `<option value="${v === null ? '' : v}" ${(Number.isInteger(draft.hideDays) ? draft.hideDays : null) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <div class="dialog-error" id="ev-error" style="color:var(--red);font-size:var(--t12)" hidden></div>
       </form>
       <div class="dialog-actions">${existing ? '<button type="button" class="button destructive" data-ev-action="delete" style="margin-right:auto">Delete</button>' : ''}<button type="button" class="button" data-ev-action="cancel">Cancel</button><button type="button" class="button primary" data-ev-action="save">${existing ? 'Save' : 'Add Event'}</button></div>
@@ -144,6 +196,8 @@ function openEventEditor({ id = null, date = null, time = null, fromCell = false
         const title = $('#ev-title').value.trim(), dateValue = $('#ev-date').value, err = $('#ev-error');
         if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(dateValue)) { err.textContent = !title ? 'Give the event a title.' : 'Choose a date.'; err.hidden = false; (!title ? $('#ev-title') : $('#ev-date')).focus(); return; }
         const next = { id: existing?.id || `ev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, title: title.slice(0, 120), date: dateValue, time: $('#ev-time').value || null, kind: form.querySelector('[data-kind].active')?.dataset.kind || 'event', note: $('#ev-note').value.trim().slice(0, 500), pinned: $('#ev-pinned').checked };
+        const hide = $('#ev-hide').value;
+        if (hide !== '') { next.hideDays = Number(hide); next.pinned = false; }
         state.events = existing ? state.events.map(e => e.id === existing.id ? next : e) : [...state.events, next];
         sortEvents();
         close();

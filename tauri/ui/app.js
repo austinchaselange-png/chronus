@@ -246,8 +246,8 @@ function ensureDaysThroughToday() {
     const today = localDateKey();
     let last = state.days.map(d => d.date).sort().at(-1);
     if (!last) {
-        // An empty tracker starts with the current calendar year.
-        last = `${today.slice(0, 4)}-01-01`;
+        // An empty tracker starts with the current calendar year, but never before the load window.
+        last = `${today.slice(0, 4)}-01-01` < Core.LOAD_FROM ? Core.LOAD_FROM : `${today.slice(0, 4)}-01-01`;
         state.days.push(emptyDay(last));
     }
     else if (today <= last)
@@ -327,6 +327,8 @@ function applyPreferences() {
     setData('navIcons', state.preferences.navIcons === 'mono' ? 'mono' : 'color');
     setData('layoutProfile', profile);
     setData('activityRail', state.preferences.showActivityRail === false ? 'hidden' : 'visible');
+    // Activities in the shared right-hand panel (with Calendar, Things, MacroTrack) or beside the grid.
+    setData('railMode', state.preferences.activityRailMode === 'separate' ? 'separate' : 'panel');
     setData('page', currentView);
     $('#app').classList.toggle('full-width', ['tracker', 'range', 'monthly', 'analysis'].includes(currentView));
     $('#app').classList.toggle('grid-view', ['tracker', 'range', 'monthly'].includes(currentView));
@@ -968,6 +970,11 @@ function scrollToTodayOrLatest() { scrollToToday('auto'); }
 // Neighbouring half-hours draw as one block only when they match in every way that
 // shows: activity, second activity, pre-planned and note. A stretch with its own note
 // (or none, inside a noted block) therefore reads as its own piece of the same activity.
+// The shared diagonal ignores notes: a note on one half-hour of a run (which splits
+// the rounded block) must not break the diagonal across the run.
+function sameSplit(day, a, b) { if (b < 0 || b >= Core.SLOT_COUNT)
+    return false; const va = day.slots[a]; if (!va || va === 'X' || va !== day.slots[b])
+    return false; return (day.secondarySlots?.[a] ?? null) === (day.secondarySlots?.[b] ?? null) && Boolean(day.planned?.[a]) === Boolean(day.planned?.[b]); }
 function sameRun(day, a, b) { if (b < 0 || b >= Core.SLOT_COUNT)
     return false; const va = day.slots[a], vb = day.slots[b]; if (!va || va === 'X' || va !== vb)
     return false; return (day.secondarySlots?.[a] ?? null) === (day.secondarySlots?.[b] ?? null) && Boolean(day.planned?.[a]) === Boolean(day.planned?.[b]) && (day.notes[a] || null) === (day.notes[b] || null); }
@@ -979,16 +986,16 @@ function runClasses(day, index) { const value = day.slots[index]; if (!value || 
 // and position in the run (--rl, --rp) so its background slice lines up with its
 // neighbours, and the codes sit at the two ends: primary first, secondary last.
 function splitRun(day, index) { const value = day.slots[index]; if (!value || value === 'X' || !Core.validSecondary(value, day.secondarySlots?.[index] ?? null))
-    return null; let start = index, end = index; while (sameRun(day, start, start - 1))
-    start--; while (sameRun(day, end, end + 1))
+    return null; let start = index, end = index; while (sameSplit(day, start, start - 1))
+    start--; while (sameSplit(day, end, end + 1))
     end++; return { start, end, length: end - start + 1, position: index - start }; }
 function splitStyle(run) { return run && run.length > 1 ? `--rl:${run.length};--rp:${run.position}` : ''; }
 function cellCodes(day, index, run = splitRun(day, index)) { if (!state.preferences.showCodes)
     return ''; const value = day.slots[index]; if (!run)
     return esc(value ?? ''); const secondary = day.secondarySlots[index], primaryCode = `<span class="primary-code">${esc(value)}</span>`, secondaryCode = `<span class="secondary-code">${esc(secondary)}</span>`; if (run.length === 1)
     return primaryCode + secondaryCode; return run.position === 0 ? primaryCode : run.position === run.length - 1 ? secondaryCode : ''; }
-function syncSplitRuns(day, index) { let start = Math.max(0, index - 1), end = Math.min(Core.SLOT_COUNT - 1, index + 1); while (start > 0 && sameRun(day, start, start - 1))
-    start--; while (end < Core.SLOT_COUNT - 1 && sameRun(day, end, end + 1))
+function syncSplitRuns(day, index) { let start = Math.max(0, index - 1), end = Math.min(Core.SLOT_COUNT - 1, index + 1); while (start > 0 && sameSplit(day, start, start - 1))
+    start--; while (end < Core.SLOT_COUNT - 1 && sameSplit(day, end, end + 1))
     end++; for (let i = start; i <= end; i++) {
     const cell = cellByKey(`${day.date}|${i}`);
     if (!cell)
@@ -1701,7 +1708,7 @@ document.addEventListener('click', e => { if (e.target.closest?.('[data-ts-toggl
 function gridV3(days, { leading = '', monthDividers = true, earlierDays = 0, laterDays = 0, footer = '' } = {}) {
     const zoom = state.preferences.timelineZoom, today = localDateKey(), railHidden = state.preferences.showActivityRail === false;
     const rows = gridRowsHTML(days, monthDividers);
-    return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${leading}</div><div class="toolbar-group"><button class="button" id="jump-today" title="Scroll to today">Today</button><div class="segmented icon-segmented history-controls"><button id="undo-edit" title="Undo (${shortcutLabel('Mod+Z')})" aria-label="Undo" ${editHistory.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button id="redo-edit" title="Redo (${shortcutLabel(isMac ? 'Shift+Mod+Z' : 'Mod+Y')})" aria-label="Redo" ${editHistory.redo.length ? '' : 'disabled'}>${icon('redo')}</button></div>${state.preferences.autoFit === false ? `<label class="tl-zoom" title="Zoom (Ctrl+= / Ctrl+-)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h4"/></svg><input type="range" id="grid-zoom" min="20" max="150" step="2" value="${state.preferences.timelineZoom}" aria-label="Timeline zoom"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg><span class="zoom-value">${state.preferences.timelineZoom}%</span></label>` : ''}</div><div class="toolbar-spacer"></div><div id="selection-summary" class="selection-summary" aria-live="polite"></div></div><div class="tracker-scroll" id="tracker-scroll"><div class="time-grid" role="grid" aria-label="Half-hour timeline"><div class="grid-head" role="row"><div class="day-head" aria-label="Weekday"></div><div class="date-head" aria-label="Date"></div>${slotLabels.map((l, i) => `<div class="time-head${i % 4 === 0 ? ' labeled' : ''}${i % 12 === 0 ? ' quarter' : ''}" title="${l}"><span>${timeAxisLabel(i)}</span></div>`).join('')}<div class="mood-head" title="Mood and energy"><span>Mood</span></div></div><div class="grid-body">${earlierDays ? `<div class="load-earlier" id="load-earlier"><button type="button" class="load-more" id="show-earlier">${moreDaysLabel(earlierDays, 'earlier')}</button></div>` : ''}${rows}${laterDays ? `<div class="load-later" id="load-later"><button type="button" class="load-more" id="show-later">${moreDaysLabel(laterDays, 'more')}</button></div>` : ''}</div></div></div>${footer}</section><div class="rail-resizer" id="rail-resizer" role="separator" aria-orientation="vertical" aria-label="Resize activities pane"></div><aside class="activity-rail" aria-label="Activities"><div class="rail-head"><div class="rail-title">Activities</div><label class="search-field">${icon('search', 14)}<input class="activity-search" id="rail-search" type="search" placeholder="Search" aria-label="Search activities"></label></div><div class="activity-list" id="rail-list">${groupedActivities()}</div><div class="rail-foot">Select time, then click an activity or type its code. Right-click for more.</div></aside></div>${picker()}`;
+    return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${leading}</div><div class="toolbar-group"><button class="button" id="jump-today" title="Scroll to today">Today</button><div class="segmented icon-segmented history-controls"><button id="undo-edit" title="Undo (${shortcutLabel('Mod+Z')})" aria-label="Undo" ${editHistory.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button id="redo-edit" title="Redo (${shortcutLabel(isMac ? 'Shift+Mod+Z' : 'Mod+Y')})" aria-label="Redo" ${editHistory.redo.length ? '' : 'disabled'}>${icon('redo')}</button></div>${state.preferences.autoFit === false ? `<label class="tl-zoom" title="Zoom (Ctrl+= / Ctrl+-)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h4"/></svg><input type="range" id="grid-zoom" min="20" max="150" step="2" value="${state.preferences.timelineZoom}" aria-label="Timeline zoom"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg><span class="zoom-value">${state.preferences.timelineZoom}%</span></label>` : ''}</div><div class="toolbar-spacer"></div><div id="selection-summary" class="selection-summary" aria-live="polite"></div></div><div class="tracker-scroll" id="tracker-scroll"><div class="time-grid" role="grid" aria-label="Half-hour timeline"><div class="grid-head" role="row"><div class="day-head" aria-label="Weekday"></div><div class="date-head" aria-label="Date"></div>${slotLabels.map((l, i) => `<div class="time-head${i % 4 === 0 ? ' labeled' : ''}${i % 12 === 0 ? ' quarter' : ''}" title="${l}"><span>${timeAxisLabel(i)}</span></div>`).join('')}<div class="mood-head" title="Mood and energy"><span>Mood</span></div></div><div class="grid-body">${earlierDays ? `<div class="load-earlier" id="load-earlier"><button type="button" class="load-more" id="show-earlier">${moreDaysLabel(earlierDays, 'earlier')}</button></div>` : ''}${rows}${laterDays ? `<div class="load-later" id="load-later"><button type="button" class="load-more" id="show-later">${moreDaysLabel(laterDays, 'more')}</button></div>` : ''}</div></div></div>${footer}</section><div class="rail-resizer" id="rail-resizer" role="separator" aria-orientation="vertical" aria-label="Resize activities pane"></div><aside class="activity-rail" aria-label="Activities"><div class="rail-head"><div class="rail-title">Activities<button type="button" class="rail-close" data-rail-close title="Hide Activities" aria-label="Hide Activities"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div><label class="search-field">${icon('search', 14)}<input class="activity-search" id="rail-search" type="search" placeholder="Search" aria-label="Search activities"></label></div><div class="activity-list" id="rail-list">${groupedActivities()}</div><div class="rail-foot">Select time, then click an activity or type its code. Right-click for more.</div></aside></div>${picker()}`;
 }
 // Every day up to the latest one (or today): the Notes page lists notes from all of them.
 function allTimelineDays() { const latest = Core.latestDate(state), today = localDateKey(), last = today > latest && state.days.some(d => d.date === today) ? today : latest; return state.days.filter(d => d.date <= last); }
@@ -2038,7 +2045,144 @@ function markSettingsDirty() { settingsDirty = true; const bar = $('#settings-sa
     bar.hidden = false;
     bar.classList.add('enter');
 } }
-function newCategoryRow(index, code) { return `<div class="category-editor is-new" data-category="${index}" data-new><label class="color-well" style="--swatch:#8e8e93" title="Color"><input class="color-field" type="color" data-field="color" value="#8e8e93" aria-label="Color"></label><input class="code-field" type="text" data-field="code" value="${esc(code)}" aria-label="Code"><input class="name-field" type="text" data-field="name" value="New activity" aria-label="Name"><input class="group-field" type="text" data-field="group" list="group-list" value="Other" aria-label="Group"><input class="switch small" type="checkbox" data-field="active" checked aria-label="Show in pickers" title="Show in pickers"><button class="icon-button danger" data-remove="${index}" title="Remove activity" aria-label="Remove new activity">${icon('trash')}</button></div>`; }
+// Settings › Activities › Shown: applies straight away, like the other switches in Settings.
+function setCategoryShown(index, shown) {
+    const c = state.categories[index];
+    if (!c || c.code === 'X' || c.active === shown)
+        return;
+    c.active = shown;
+    save();
+    toast(shown ? `“${c.name}” is shown in the pickers` : `“${c.name}” is hidden from the pickers`);
+}
+// Settings › Activities: drag a row by its handle to reorder. Saved rows only; the
+// new order is saved at once and carried into any unsaved edits on the page.
+function bindCategoryReorder() {
+    $('#app').addEventListener('pointerdown', e => {
+        const grip = e.target.closest('[data-cat-grip]');
+        if (!grip || e.button !== 0)
+            return;
+        const row = grip.closest('.category-editor'), list = $('#category-editors');
+        if (!row || !list)
+            return;
+        e.preventDefault();
+        grip.setPointerCapture(e.pointerId);
+        const saved = () => [...list.querySelectorAll('.category-editor:not([data-new])')];
+        const startY = e.clientY, rowTop = row.getBoundingClientRect().top;
+        let moved = false;
+        row.classList.add('is-dragging');
+        document.body.classList.add('cat-reordering');
+        const move = ev => {
+            const dy = ev.clientY - startY;
+            if (!moved && Math.abs(dy) < 3)
+                return;
+            moved = true;
+            // Move the row in the list to the slot under the pointer, then shift it so it stays under the pointer.
+            const others = saved().filter(r => r !== row), y = ev.clientY;
+            let before = null;
+            for (const other of others) {
+                const box = other.getBoundingClientRect();
+                if (y < box.top + box.height / 2) { before = other; break; }
+            }
+            const firstNew = list.querySelector('.category-editor[data-new]');
+            list.insertBefore(row, before || firstNew || null);
+            row.style.transform = '';
+            const offset = ev.clientY - startY - (row.getBoundingClientRect().top - rowTop);
+            row.style.transform = `translateY(${Math.round(offset)}px)`;
+            const scroller = list.closest('.settings-body') || document.scrollingElement, sb = scroller.getBoundingClientRect?.() || { top: 0, bottom: innerHeight };
+            if (ev.clientY < sb.top + 40) scroller.scrollTop -= 12; else if (ev.clientY > sb.bottom - 40) scroller.scrollTop += 12;
+        };
+        const up = () => {
+            grip.removeEventListener('pointermove', move);
+            grip.removeEventListener('pointerup', up);
+            grip.removeEventListener('pointercancel', up);
+            row.classList.remove('is-dragging');
+            row.style.transform = '';
+            document.body.classList.remove('cat-reordering');
+            if (!moved)
+                return;
+            const order = saved().map(r => Number(r.dataset.category));
+            if (order.every((index, at) => index === at))
+                return;
+            const draft = captureSettingsDraft();
+            state.categories = order.map(index => state.categories[index]);
+            save();
+            render();
+            restoreSettingsDraft(draft);
+            toast('Activity order saved');
+        };
+        grip.addEventListener('pointermove', move);
+        grip.addEventListener('pointerup', up);
+        grip.addEventListener('pointercancel', up);
+    });
+}
+// Settings › Activities › Group: the arrow lists every group (a datalist would only
+// show the ones matching what is typed). Picking one fills the field.
+function bindGroupPicker() {
+    const close = () => $('#group-menu')?.remove();
+    $('#app').addEventListener('click', e => {
+        const button = e.target.closest('[data-group-pick]'), field = e.target.closest('.group-field');
+        const choice = e.target.closest('[data-group-choice]');
+        if (choice) {
+            const menu = $('#group-menu'), input = menu?._field;
+            close();
+            if (!input)
+                return;
+            if (choice.dataset.groupNew !== undefined) {
+                input.value = '';
+                input.placeholder = 'New group name';
+                input.focus();
+            }
+            else {
+                input.value = choice.dataset.groupChoice;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            return;
+        }
+        if (!button && !field) {
+            if (!e.target.closest('#group-menu'))
+                close();
+            return;
+        }
+        const input = (button || field).closest('.group-cell')?.querySelector('.group-field');
+        if (!input)
+            return;
+        if ($('#group-menu')?._field === input && button) {
+            close();
+            return;
+        }
+        close();
+        const groups = [...new Set([...state.categories.filter(c => c.code !== 'X').map(c => c.group), ...$$('.category-editor .group-field').map(f => f.value.trim()).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
+        const menu = document.createElement('div');
+        menu.id = 'group-menu';
+        menu.className = 'group-menu';
+        menu.setAttribute('role', 'listbox');
+        menu.innerHTML = groups.map(g => `<button type="button" role="option" class="group-menu-item${g === input.value.trim() ? ' is-current' : ''}" data-group-choice="${esc(g)}" aria-selected="${g === input.value.trim()}"><span class="group-dot" style="background:${groupColor(g)}"></span>${esc(g)}</button>`).join('') + '<div class="group-menu-sep"></div><button type="button" class="group-menu-item" data-group-choice="" data-group-new>New Group…</button>';
+        menu._field = input;
+        $('#app').appendChild(menu);
+        const box = input.getBoundingClientRect(), h = menu.offsetHeight;
+        menu.style.left = `${Math.round(box.left)}px`;
+        menu.style.minWidth = `${Math.round(box.width + 24)}px`;
+        menu.style.top = `${Math.round(box.bottom + h + 8 > innerHeight ? Math.max(8, box.top - h - 4) : box.bottom + 4)}px`;
+    });
+    $('#app').addEventListener('keydown', e => {
+        if (e.key === 'Escape' && $('#group-menu')) { e.stopPropagation(); close(); }
+        if (e.key === 'ArrowDown' && e.target.matches('.group-field')) { e.preventDefault(); e.target.closest('.group-cell')?.querySelector('[data-group-pick]')?.click(); $('#group-menu .group-menu-item')?.focus(); }
+    });
+    document.addEventListener('keydown', e => {
+        const menu = $('#group-menu');
+        if (!menu || !e.target.closest?.('#group-menu'))
+            return;
+        if (e.key === 'Escape') { menu._field?.focus(); close(); }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const items = [...menu.querySelectorAll('.group-menu-item')], at = items.indexOf(e.target);
+            items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+        }
+    });
+    window.addEventListener('scroll', close, true);
+}
+function newCategoryRow(index, code) { return `<div class="category-editor is-new" data-category="${index}" data-new><span class="cat-grip is-disabled" title="Save the new activity to reorder it" aria-hidden="true"></span><label class="color-well" style="--swatch:#8e8e93" title="Color"><input class="color-field" type="color" data-field="color" value="#8e8e93" aria-label="Color"></label><input class="code-field" type="text" data-field="code" value="${esc(code)}" aria-label="Code"><input class="name-field" type="text" data-field="name" value="New activity" aria-label="Name">${groupCellHTML('Other')}<input class="switch small" type="checkbox" data-field="active" checked aria-label="Show in pickers" title="Show in pickers"><button class="icon-button danger" data-remove="${index}" title="Remove activity" aria-label="Remove new activity">${icon('trash')}</button></div>`; }
 function setPreference(key, value, { rerender = false } = {}) { state.preferences[key] = value; applyPreferences(); save(); if (rerender)
     renderKeepingSettingsDraft(); }
 // Unsaved goal/activity edits live only in the form. Re-rendering Settings (an
@@ -2082,6 +2226,8 @@ function bindSettingsControls() {
         setPreference('gridPalette', value);
     else if (group.dataset.choice === 'nav-icons')
         setPreference('navIcons', value);
+    else if (group.dataset.choice === 'rail-mode')
+        setPreference('activityRailMode', value);
     else if (group.dataset.choice === 'week-start') {
         setPreference('weekStartsOn', value);
         window.ChronoGlance?.refresh();
@@ -2109,7 +2255,8 @@ function bindSettingsControls() {
     $('#calendar-on-timeline')?.addEventListener('change', e => { setPreference('calendarOnTimeline', e.target.checked); window.ChronoTimelineEvents?.refresh(); });
     $('#show-codes')?.addEventListener('change', e => setPreference('showCodes', e.target.checked));
     $('#shade-today')?.addEventListener('change', e => setPreference('shadeToday', e.target.checked));
-    const dirtyScope = '[data-group-goal], .category-editor input';
+    // "Shown" on a saved activity applies at once (see the change handler), so it is not a draft edit.
+    const dirtyScope = '[data-group-goal], .category-editor input:not([data-field="active"]), .category-editor[data-new] input';
     if (settingsFormBound)
         return;
     settingsFormBound = true;
@@ -2117,8 +2264,14 @@ function bindSettingsControls() {
         markSettingsDirty(); if (e.target.matches('.color-field'))
         e.target.closest('.color-well')?.style.setProperty('--swatch', e.target.value); });
     $('#app').addEventListener('change', e => { if (e.target.matches(dirtyScope))
-        markSettingsDirty(); if (e.target.matches('[data-field="active"]'))
-        e.target.closest('.category-editor')?.classList.toggle('is-inactive', !e.target.checked); });
+        markSettingsDirty(); if (e.target.matches('[data-field="active"]')) {
+        const row = e.target.closest('.category-editor');
+        row?.classList.toggle('is-inactive', !e.target.checked);
+        if (row && row.dataset.new === undefined)
+            setCategoryShown(Number(row.dataset.category), e.target.checked);
+    } });
+    bindCategoryReorder();
+    bindGroupPicker();
 }
 function saveSettingsV3() {
     const old = state.categories.map(c => c.code), draft = [];
@@ -2208,6 +2361,9 @@ async function restoreBackup() { if (!await confirmDialog('Restore from a backup
         await alertDialog('The backup couldn’t be restored', reloaded ? 'Chronus reloaded the tracker currently saved on disk.' : 'Chronus could not reload the saved tracker. Keep this window open and export a copy if needed.', 'The restore did not complete.');
         return;
     }
+    // The whole backup was saved; from here on the page only holds the load window.
+    Core.trimDaysBeforeLoadWindow(state);
+    dayIndexSource = null;
     editHistory = Core.createEditHistory(100);
     resetSelection();
     selectedPeriod = state.preferences.overviewPeriod;
