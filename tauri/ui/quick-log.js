@@ -77,7 +77,9 @@
   btn.setAttribute('aria-label', 'Focus timer');
   const clockSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M10 2.8h4M18.5 6l1.2-1.2"/></svg>';
   const group = document.querySelector('.tb-actions');
-  group ? group.prepend(btn) : document.getElementById('toggle-calendar')?.before(btn);
+  // After the Activities button and its divider, before Calendar / Things / MacroTrack.
+  const sep = document.getElementById('tb-actions-sep');
+  sep ? sep.after(btn) : group ? group.prepend(btn) : document.getElementById('toggle-calendar')?.before(btn);
 
   function draw() {
     if (!focus) { btn.innerHTML = clockSvg; btn.title = 'Focus timer'; btn.classList.remove('is-running'); btn.style.removeProperty('--c'); return; }

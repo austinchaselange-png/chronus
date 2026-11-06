@@ -11614,3 +11614,58 @@ mark {
 .ev-row.is-hidden { opacity: .62; }
 .ev-row.is-hidden:hover { opacity: 1; }
 .ev-form select { width: 100%; }
+
+/* ---------- 1.0.2: Activities in the shared right-hand panel ----------
+   Default (Settings › Sidebar › Activities pane: In the side panel). The pane stays
+   in the grid view's markup but is drawn outside the sheet, where the Calendar,
+   Things and MacroTrack panels go; only one of them shows at a time. */
+.rail-close { display: none; }
+body[data-rail-mode="panel"]:not(.cal-open, .things-open, .macro-open, [data-rail-squeezed="true"])[data-activity-rail="visible"]:has(#app .activity-rail) .main-col {
+  margin-right: var(--chrono-rail-width, 240px);
+  border-top-right-radius: var(--sheet-r);
+  box-shadow: inset 1px 1px 0 var(--sep), inset -1px 0 0 var(--sep);
+}
+body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) .activity-rail {
+  position: fixed;
+  top: var(--app-tb-h);
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  width: var(--chrono-rail-width, 240px);
+  max-width: none;
+  background: var(--sidebar);
+  border-left: 0;
+  animation: calIn .18s var(--ease, ease);
+}
+body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) .rail-resizer {
+  position: fixed;
+  top: var(--app-tb-h);
+  bottom: 0;
+  right: calc(var(--chrono-rail-width, 240px) - 3px);
+  width: 6px;
+  background: transparent;
+  z-index: 45;
+}
+body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) .rail-resizer::after { inset: 0 2px; }
+body[data-rail-mode="panel"]:is(.cal-open, .things-open, .macro-open) .activity-rail,
+body[data-rail-mode="panel"]:is(.cal-open, .things-open, .macro-open) .rail-resizer {
+  display: none !important;
+}
+body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) .rail-head { background: transparent; }
+body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) .rail-title { display: flex; align-items: center; justify-content: space-between; }
+body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) .rail-close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: -4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-2);
+}
+body[data-rail-mode="panel"] .rail-close:hover { background: var(--hover, var(--fill)); color: var(--label); }
+body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) .activity-rail .activity-group { background: transparent; }
+body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) .activity-rail .search-field { background: var(--fill); }
+body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) #toggle-activities[aria-pressed="true"] { color: var(--accent); }
+.tb-sep-actions { margin: 0 6px; }

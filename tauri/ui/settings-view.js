@@ -108,7 +108,8 @@ function sidebarSettingsHTML() {
         + `<div class="settings-group"><h2>Pages</h2><div class="form-group">${settingsRow('Page icons', 'Colour gives each page its own tint, like Things. Greyscale keeps the sidebar quiet.', segmentedChoice('nav-icons', state.preferences.navIcons === 'mono' ? 'mono' : 'color', [['color', 'Colour'], ['mono', 'Greyscale']]))}</div></div>`
         + `<div class="settings-group"><div class="section-title-row"><h2>Tiles</h2><button class="button small" id="sidebar-tiles-reset">Restore Defaults</button></div><div class="form-group" id="sidebar-tiles">${sidebarTileRowsHTML()}</div><p class="section-foot">Shown tiles sit at the bottom of the sidebar, top to bottom in this order. Turn one on to add it at the end.</p></div>`
         + `<div class="settings-group"><h2>Today tile</h2><div class="form-group">${settingsRow('Top activities to show', 'How many of today’s activities are listed under the bar. 0 shows just the bar.', `<select id="sidebar-today-count">${[0, 1, 2, 3, 4, 5, 6, 7, 8, 10].map(n => `<option value="${n}" ${n === (state.preferences.sidebarTodayCount ?? 5) ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}</div></div>`
-        + `<div class="settings-group"><h2>Upcoming tile</h2><div class="form-group">${settingsRow('Events to show', 'Pinned events always show, on top of this many.', `<select id="sidebar-event-count">${[0, 1, 2, 3, 4, 5, 6, 8, 10].map(n => `<option value="${n}" ${n === count ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}</div></div>`;
+        + `<div class="settings-group"><h2>Upcoming tile</h2><div class="form-group">${settingsRow('Events to show', 'Pinned events always show, on top of this many. Hidden events never do.', `<select id="sidebar-event-count">${[0, 1, 2, 3, 4, 5, 6, 8, 10].map(n => `<option value="${n}" ${n === count ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}${settingsRow('Count down in', 'Auto shows days, then weeks for events more than ten weeks away.', `<select id="sidebar-event-unit">${[['auto', 'Auto'], ['days', 'Days'], ['weeks', 'Weeks'], ['months', 'Months']].map(([v, l]) => `<option value="${v}" ${v === (state.preferences.eventCountdownUnit || 'auto') ? 'selected' : ''}>${l}</option>`).join('')}</select>`)}</div></div>`
+        + `<div class="settings-group"><h2>Activities pane</h2><div class="form-group">${settingsRow('Where it shows', 'In the side panel, Activities takes the right-hand spot that Calendar, Things and MacroTrack use, and opening one of those hides it. Separate keeps it beside the grid, so it can show alongside them.', segmentedChoice('rail-mode', state.preferences.activityRailMode === 'separate' ? 'separate' : 'panel', [['panel', 'Side panel'], ['separate', 'Separate']]))}</div></div>`;
 }
 function setSidebarTiles(list) {
     setPreference('sidebarTiles', list);
@@ -140,6 +141,7 @@ document.addEventListener('change', event => {
     }
     else if (event.target.id === 'sidebar-today-count') { state.preferences.sidebarTodayCount = Number(event.target.value); save(); window.ChronoGlance?.refresh(); }
     else if (event.target.id === 'sidebar-event-count') { state.preferences.sidebarEventCount = Number(event.target.value); save(); window.ChronoGlance?.refresh(); }
+    else if (event.target.id === 'sidebar-event-unit') { state.preferences.eventCountdownUnit = event.target.value; save(); window.ChronoGlance?.refresh(); }
 });
 // Settings › Accounts: every connected service in one place. Filled in after render.
 const ACCOUNT_ICONS = {
