@@ -134,10 +134,10 @@ function ensureCellColorSheet() {
     if (key === cellColorKey)
         return;
     cellColorKey = key;
-    let css = '.slot.k0{--cell-color:#636366;--cell-text:#ffffff}.slot.q0{--secondary-color:#636366}';
+    let css = '.slot.k0{--cell-color:#636366;--cell-text:#ffffff}.slot.q0{--secondary-color:#636366;--secondary-text:#ffffff}';
     for (const c of state.categories) {
         const id = cellColorId(c.code), color = uiColor(c.color) || '#636366';
-        css += `.slot.k${id}{--cell-color:${color};--cell-text:${readableText(color)}}.slot.q${id}{--secondary-color:${color}}`;
+        css += `.slot.k${id}{--cell-color:${color};--cell-text:${readableText(color)}}.slot.q${id}{--secondary-color:${color};--secondary-text:${readableText(color)}}`;
     }
     let sheet = document.getElementById('cell-colors');
     if (!sheet) {
@@ -974,6 +974,32 @@ function sameRun(day, a, b) { if (b < 0 || b >= Core.SLOT_COUNT)
 const noteEnds = (day, index) => Boolean(day.notes[index]) && !(day.notes[index + 1] === day.notes[index] && sameRun(day, index, index + 1));
 function runClasses(day, index) { const value = day.slots[index]; if (!value || value === 'X')
     return noteEnds(day, index) ? ' note-end' : ''; return `${sameRun(day, index, index - 1) ? '' : ' run-start'}${sameRun(day, index, index + 1) ? '' : ' run-end'}${noteEnds(day, index) ? ' note-end' : ''}`; }
+// A run of half-hours that share both a primary and a secondary activity draws one
+// diagonal across the whole run instead of one per cell. Each cell gets its length
+// and position in the run (--rl, --rp) so its background slice lines up with its
+// neighbours, and the codes sit at the two ends: primary first, secondary last.
+function splitRun(day, index) { const value = day.slots[index]; if (!value || value === 'X' || !Core.validSecondary(value, day.secondarySlots?.[index] ?? null))
+    return null; let start = index, end = index; while (sameRun(day, start, start - 1))
+    start--; while (sameRun(day, end, end + 1))
+    end++; return { start, end, length: end - start + 1, position: index - start }; }
+function splitStyle(run) { return run && run.length > 1 ? `--rl:${run.length};--rp:${run.position}` : ''; }
+function cellCodes(day, index, run = splitRun(day, index)) { if (!state.preferences.showCodes)
+    return ''; const value = day.slots[index]; if (!run)
+    return esc(value ?? ''); const secondary = day.secondarySlots[index], primaryCode = `<span class="primary-code">${esc(value)}</span>`, secondaryCode = `<span class="secondary-code">${esc(secondary)}</span>`; if (run.length === 1)
+    return primaryCode + secondaryCode; return run.position === 0 ? primaryCode : run.position === run.length - 1 ? secondaryCode : ''; }
+function syncSplitRuns(day, index) { let start = Math.max(0, index - 1), end = Math.min(Core.SLOT_COUNT - 1, index + 1); while (start > 0 && sameRun(day, start, start - 1))
+    start--; while (end < Core.SLOT_COUNT - 1 && sameRun(day, end, end + 1))
+    end++; for (let i = start; i <= end; i++) {
+    const cell = cellByKey(`${day.date}|${i}`);
+    if (!cell)
+        continue;
+    const run = splitRun(day, i), style = splitStyle(run), codes = cellCodes(day, i, run);
+    if ((cell.getAttribute('style') || '') !== style)
+        style ? cell.setAttribute('style', style) : cell.removeAttribute('style');
+    cell.classList.toggle('split-run', Boolean(run && run.length > 1));
+    if (cell.innerHTML !== codes)
+        cell.innerHTML = codes;
+} }
 function syncRunEdges(day, index) { for (const i of [index - 1, index, index + 1]) {
     if (i < 0 || i >= Core.SLOT_COUNT)
         continue;
@@ -990,7 +1016,7 @@ function syncCell(day, index) { syncRunEdges(day, index); const cell = cellByKey
     cell.setAttribute('aria-label', cellSpokenName(focusedGridKey)); const value = day.slots[index], secondary = day.secondarySlots?.[index] ?? null, category = cat(value), secondaryCategory = cat(secondary), filled = value && value !== 'X', split = filled && Core.validSecondary(value, secondary), planned = Core.isFuturePlanned(day, index); cell.classList.toggle('filled', Boolean(filled)); cell.classList.toggle('split', Boolean(split)); cell.classList.toggle('slot-x', value === 'X'); cell.classList.toggle('has-note', Boolean(day.notes[index])); cell.classList.toggle('preplanned', planned); for (const name of [...cell.classList])
     if (/^[kq]\d+$/.test(name))
         cell.classList.remove(name); const colors = cellColorClasses(category, secondaryCategory, filled, split).trim(); if (colors)
-    cell.classList.add(...colors.split(' ')); cell.innerHTML = state.preferences.showCodes ? (split ? `<span class="primary-code">${esc(value)}</span><span class="secondary-code">${esc(secondary)}</span>` : esc(value ?? '')) : ''; if (cell.hasAttribute('title'))
+    cell.classList.add(...colors.split(' ')); syncSplitRuns(day, index); if (cell.hasAttribute('title'))
     cell.title = cellTitle(day, index); }
 function assignSelection(code, planned = false) { if (!selection.size) {
     toast('Select time first');
@@ -1056,9 +1082,139 @@ function clearSelected() { if (!selection.size)
         day.notes[index] = null;
         day.planned[index] = false;
     } } }); closeQuickEntry(); restoreScrollPosition(scroll); toast(`${cells.length} block${cells.length === 1 ? '' : 's'} cleared`); }
-function groupedActivities(q = '', withCombos = false) { const query = q.toLowerCase(), items = state.categories.filter(c => c.active && c.code !== 'X' && (c.name.toLowerCase().includes(query) || c.code.toLowerCase().includes(query))), groups = [...new Set(items.map(c => c.group))], recent = withCombos && pickerPurpose === 'primary' ? (state.preferences.recentCombinations || []).filter(pair => { const first = cat(pair.primary), second = cat(pair.secondary), text = `${first?.name || ''} ${second?.name || ''} ${pair.primary} ${pair.secondary}`.toLowerCase(); return first?.active && second?.active && (!query || text.includes(query)); }).slice(0, 5) : []; return (recent.length ? `<div class="activity-group">Recent combinations</div>${recent.map(pair => { const first = cat(pair.primary), second = cat(pair.secondary); return `<button class="activity-item combination-item" data-combination-primary="${esc(pair.primary)}" data-combination-secondary="${esc(pair.secondary)}"><span class="dual-swatch" style="--first:${uiColor(first.color)};--second:${uiColor(second.color)}"></span><span class="activity-name" title="${esc(first.name)} + ${esc(second.name)}">${esc(first.name)} + ${esc(second.name)}</span><span class="activity-code">${esc(pair.primary)}+${esc(pair.secondary)}</span></button>`; }).join('')}` : '') + groups.map(g => `<div class="activity-group">${esc(g)}</div>${items.filter(c => c.group === g).map(c => `<button class="activity-item" data-assign="${esc(c.code)}"><span class="swatch" style="background:${uiColor(c.color)}"></span><span class="activity-name" title="${esc(c.name)}">${esc(c.name)}</span><span class="activity-code">${esc(c.code)}</span></button>`).join('')}`).join(''); }
-function picker() { return `<div id="floating-picker" class="floating-picker hidden" role="dialog" aria-labelledby="picker-mode"><div class="picker-top"><label class="search-field large">${icon('search')}<input id="picker-search" type="search" placeholder="Search activities or enter a code…" aria-label="Search activities"></label><div class="picker-mode" id="picker-mode">Choose activity</div></div><div class="activity-list" id="picker-list">${groupedActivities('', false)}</div></div>`; }
-function openPicker(cell, mode = 'actual') { assignmentMode = mode === 'planned' ? 'planned' : 'actual'; pickerPurpose = mode === 'secondary' ? 'secondary' : 'primary'; const p = $('#floating-picker'), r = cell.getBoundingClientRect(), planned = mode === 'planned', secondary = mode === 'secondary'; $('#picker-mode').textContent = secondary ? 'Add secondary activity' : planned ? 'Pre-plan an activity' : 'Choose activity'; $('#picker-search').placeholder = secondary ? 'Type to choose the simultaneous activity…' : planned ? 'Search an activity to schedule…' : 'Search activities or enter a code…'; $('#picker-list').innerHTML = groupedActivities('', false); bindAssign(p); p.classList.toggle('planned-picker', planned); p.classList.toggle('secondary-picker', secondary); p.classList.remove('hidden'); p.style.left = `${Math.min(innerWidth - 326, Math.max(12, r.left - 120))}px`; p.style.top = `${Math.min(innerHeight - 410, Math.max(72, r.bottom + 8))}px`; $('#picker-search').value = ''; $('#picker-search').focus(); }
+function groupedActivities(q = '', withCombos = false) { if (q.trim() && window.ChronoAutocomplete) {
+    const A = window.ChronoAutocomplete, matches = A.rank(state.categories.filter(c => c.active && c.code !== 'X'), q, c => [c.code, c.name, c.group]);
+    return matches.length ? `<div class="activity-group">${matches.length} match${matches.length === 1 ? '' : 'es'}</div>${matches.map(c => `<button class="activity-item" data-assign="${esc(c.code)}"><span class="swatch" style="background:${uiColor(c.color)}"></span><span class="activity-name" title="${esc(c.name)}">${A.mark(c.name, q)}</span><span class="activity-code">${A.mark(c.code, q)}</span></button>`).join('')}` : `<div class="picker-empty">No activity matches “${esc(q.trim())}”</div>`;
+} const query = q.toLowerCase(), items = state.categories.filter(c => c.active && c.code !== 'X' && (c.name.toLowerCase().includes(query) || c.code.toLowerCase().includes(query))), groups = [...new Set(items.map(c => c.group))], recent = withCombos && pickerPurpose === 'primary' ? (state.preferences.recentCombinations || []).filter(pair => { const first = cat(pair.primary), second = cat(pair.secondary), text = `${first?.name || ''} ${second?.name || ''} ${pair.primary} ${pair.secondary}`.toLowerCase(); return first?.active && second?.active && (!query || text.includes(query)); }).slice(0, 5) : []; return (recent.length ? `<div class="activity-group">Recent combinations</div>${recent.map(pair => { const first = cat(pair.primary), second = cat(pair.secondary); return `<button class="activity-item combination-item" data-combination-primary="${esc(pair.primary)}" data-combination-secondary="${esc(pair.secondary)}"><span class="dual-swatch" style="--first:${uiColor(first.color)};--second:${uiColor(second.color)}"></span><span class="activity-name" title="${esc(first.name)} + ${esc(second.name)}">${esc(first.name)} + ${esc(second.name)}</span><span class="activity-code">${esc(pair.primary)}+${esc(pair.secondary)}</span></button>`; }).join('')}` : '') + groups.map(g => `<div class="activity-group">${esc(g)}</div>${items.filter(c => c.group === g).map(c => `<button class="activity-item" data-assign="${esc(c.code)}"><span class="swatch" style="background:${uiColor(c.color)}"></span><span class="activity-name" title="${esc(c.name)}">${esc(c.name)}</span><span class="activity-code">${esc(c.code)}</span></button>`).join('')}`).join(''); }
+// Activity picker: a search field with a ranked, keyboard-driven list. In the
+// primary and planning modes it takes up to two activities (primary, then
+// secondary): Shift+Enter, Ctrl/Shift+click or typing "+" adds the highlighted
+// activity as a chip, and Enter or a click finishes with the chips plus the
+// highlighted one. Backspace in an empty field removes the last chip.
+let pickerPicks = [], pickerNav = null;
+function picker() { return `<div id="floating-picker" class="floating-picker hidden" role="dialog" aria-labelledby="picker-mode"><div class="picker-top"><div class="picker-mode" id="picker-mode">Choose activity</div><div class="picker-field" id="picker-field">${icon('search')}<span class="picker-chips" id="picker-chips"></span><input id="picker-search" type="text" placeholder="Search activities or enter a code…" aria-label="Search activities" autocomplete="off" spellcheck="false" aria-expanded="true"></div></div><div class="activity-list picker-list" id="picker-list" role="listbox" aria-label="Activities"></div><div class="picker-foot" id="picker-foot"></div></div>`; }
+function pickerPrimaries() { return new Set(selectedCells().map(({ day, index }) => day.slots[index]).filter(Boolean)); }
+function pickerOption(c, query, { group = false, secondaryBlocked = null } = {}) { const order = pickerPicks.indexOf(c.code), picked = order >= 0, disabled = secondaryBlocked?.has(c.code), A = window.ChronoAutocomplete; return `<div role="option" class="activity-item picker-option${picked ? ' is-picked' : ''}" data-pick="${esc(c.code)}" aria-selected="false"${disabled ? ' aria-disabled="true" title="Already the primary activity here"' : ''}><span class="swatch" style="background:${uiColor(c.color)}"></span><span class="activity-name"><span class="picker-option-label">${A.mark(c.name, query)}</span>${group ? `<small class="picker-option-group">${esc(c.group)}</small>` : ''}</span>${picked ? `<span class="picker-role">${order === 0 ? 'Primary' : 'Secondary'}</span>` : ''}<kbd class="activity-code">${A.mark(c.code, query)}</kbd></div>`; }
+function renderPickerList({ keep = false } = {}) {
+    const list = $('#picker-list'), input = $('#picker-search'); if (!list || !input)
+        return;
+    const A = window.ChronoAutocomplete, query = input.value.trim(), secondary = pickerPurpose === 'secondary', planned = assignmentMode === 'planned', blocked = secondary ? pickerPrimaries() : null, active = state.categories.filter(c => c.active && c.code !== 'X'), sections = [];
+    if (!query) {
+        if (!secondary && !pickerPicks.length) {
+            const combos = (state.preferences.recentCombinations || []).filter(pair => cat(pair.primary)?.active && cat(pair.secondary)?.active).slice(0, 4);
+            if (combos.length)
+                sections.push(`<div class="activity-group" role="presentation">Recent combinations</div>${combos.map(pair => { const first = cat(pair.primary), second = cat(pair.secondary); return `<div role="option" class="activity-item picker-option combination-item" data-combo-primary="${esc(pair.primary)}" data-combo-secondary="${esc(pair.secondary)}" aria-selected="false"><span class="dual-swatch" style="--first:${uiColor(first.color)};--second:${uiColor(second.color)}"></span><span class="activity-name">${esc(first.name)} + ${esc(second.name)}</span><kbd class="activity-code">${esc(pair.primary)}+${esc(pair.secondary)}</kbd></div>`; }).join('')}`);
+        }
+        const recent = (state.preferences.recentActivities || []).map(cat).filter(c => c?.active && c.code !== 'X').slice(0, 5);
+        if (recent.length)
+            sections.push(`<div class="activity-group" role="presentation">Recent</div>${recent.map(c => pickerOption(c, '', { secondaryBlocked: blocked })).join('')}`);
+        for (const group of [...new Set(active.map(c => c.group))])
+            sections.push(`<div class="activity-group" role="presentation">${esc(group)}</div>${active.filter(c => c.group === group).map(c => pickerOption(c, '', { secondaryBlocked: blocked })).join('')}`);
+    }
+    else {
+        const matches = A.rank(active, query, c => [c.code, c.name, c.group]);
+        if (matches.length)
+            sections.push(`<div class="activity-group" role="presentation">${matches.length} match${matches.length === 1 ? '' : 'es'}</div>${matches.map(c => pickerOption(c, query, { group: true, secondaryBlocked: blocked })).join('')}`);
+        else
+            sections.push(`<div class="picker-empty" role="presentation">No activity matches “${esc(query)}”</div>`);
+    }
+    list.innerHTML = sections.join('');
+    $('#picker-chips').innerHTML = pickerPicks.map((code, i) => { const c = cat(code); return `<span class="picker-chip" style="--chip:${uiColor(c?.color)}" title="${i === 0 ? 'Primary' : 'Secondary'}"><i></i>${esc(c?.name || code)}<button type="button" data-unpick="${esc(code)}" aria-label="Remove ${esc(c?.name || code)}" tabindex="-1">${icon('close', 10)}</button></span>`; }).join('');
+    $('#picker-chips').querySelectorAll('[data-unpick]').forEach(button => { button.onmousedown = e => e.preventDefault(); button.onclick = e => { e.stopPropagation(); pickerPicks = pickerPicks.filter(code => code !== button.dataset.unpick); renderPickerList(); input.focus(); }; });
+    input.placeholder = pickerPicks.length === 1 ? 'Add a second activity, or press Enter…' : pickerPicks.length === 2 ? 'Press Enter to apply' : secondary ? 'Type to choose the simultaneous activity…' : planned ? 'Search an activity to schedule…' : 'Search activities or enter a code…';
+    const foot = $('#picker-foot'), names = pickerPicks.map(code => esc(cat(code)?.name || code)).join(' + ');
+    foot.innerHTML = pickerPicks.length ? `<span class="picker-foot-summary">${names}</span><button type="button" class="button small" data-picker-clear>Clear</button><button type="button" class="button small primary" data-picker-apply>${planned ? 'Plan' : 'Apply'}</button>` : `<span><kbd>↑↓</kbd></span><span><kbd>${shortcutLabel('Enter')}</kbd> choose</span>${secondary ? '' : `<span><kbd>${shortcutLabel('Shift+Enter')}</kbd> add second</span>`}<span><kbd>esc</kbd> close</span>`;
+    foot.querySelector('[data-picker-apply]')?.addEventListener('click', e => { e.stopPropagation(); commitPicker(pickerPicks); });
+    foot.querySelector('[data-picker-clear]')?.addEventListener('click', e => { e.stopPropagation(); pickerPicks = []; renderPickerList(); input.focus(); });
+    foot.querySelectorAll('button').forEach(button => button.onmousedown = e => e.preventDefault());
+    pickerNav?.reset({ keep });
+}
+function togglePick(code) { if (!cat(code))
+    return; pickerPicks = pickerPicks.includes(code) ? pickerPicks.filter(c => c !== code) : [...pickerPicks.slice(0, 1), code]; const input = $('#picker-search'); input.value = ''; renderPickerList(); input.focus(); }
+function closePicker() { $('#floating-picker')?.classList.add('hidden'); pickerPurpose = 'primary'; pickerPicks = []; }
+function commitPicker(codes) { const planned = assignmentMode === 'planned', [primary, secondary] = codes; if (!primary)
+    return; if (secondary && primary !== secondary)
+    applyCombination(primary, secondary, planned);
+else
+    assignSelection(primary, planned); closePicker(); if ($('#floating-picker')?.classList.contains('hidden'))
+    cellByKey([...selection][0])?.focus({ preventScroll: true }); }
+function pickFromPicker(el, event, { navigated } = {}) {
+    if (el.dataset.comboPrimary) {
+        applyCombination(el.dataset.comboPrimary, el.dataset.comboSecondary, assignmentMode === 'planned');
+        closePicker();
+        cellByKey([...selection][0])?.focus({ preventScroll: true });
+        return;
+    }
+    const code = el.dataset.pick, input = $('#picker-search'), keyboard = event.type === 'keydown';
+    if (pickerPurpose === 'secondary') {
+        assignSecondary(code);
+        closePicker();
+        cellByKey([...selection][0])?.focus({ preventScroll: true });
+        return;
+    }
+    // Enter in an empty field with chips applies them, unless the arrows chose a row.
+    if (keyboard && !input.value.trim() && pickerPicks.length && !navigated && !event.shiftKey)
+        return commitPicker(pickerPicks);
+    if (event.shiftKey || event.ctrlKey || event.metaKey)
+        return togglePick(code);
+    if (pickerPicks.includes(code))
+        return commitPicker(pickerPicks);
+    commitPicker([...pickerPicks.slice(0, 1), code]);
+}
+function ensurePickerNav() {
+    const p = $('#floating-picker'), input = $('#picker-search'), list = $('#picker-list');
+    if (!p || p._nav)
+        return;
+    p._nav = pickerNav = window.ChronoAutocomplete.listNav({ input, list, onPick: pickFromPicker, onEscape: () => { if (input.value) {
+            input.value = '';
+            renderPickerList();
+        }
+        else {
+            closePicker();
+            cellByKey([...selection][0])?.focus({ preventScroll: true });
+        } }, enterWithoutActive: () => { if (pickerPicks.length)
+            commitPicker(pickerPicks); } });
+    input.addEventListener('input', () => {
+        // "read+mus": a "+" turns the best match so far into a chip and starts the second search.
+        const plus = input.value.indexOf('+');
+        if (plus >= 0 && pickerPurpose !== 'secondary') {
+            const before = input.value.slice(0, plus).trim(), after = input.value.slice(plus + 1);
+            if (before) {
+                const best = window.ChronoAutocomplete.rank(state.categories.filter(c => c.active && c.code !== 'X'), before, c => [c.code, c.name, c.group])[0];
+                if (best && !pickerPicks.includes(best.code))
+                    pickerPicks = [...pickerPicks.slice(0, 1), best.code];
+            }
+            input.value = after.replace(/\+/g, '');
+        }
+        renderPickerList();
+    });
+    input.addEventListener('keydown', e => { if (e.key === 'Backspace' && !input.value && pickerPicks.length && input.selectionStart === 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        pickerPicks = pickerPicks.slice(0, -1);
+        renderPickerList();
+    } });
+    p.addEventListener('mousedown', e => { if (!e.target.closest('input')) e.preventDefault(); });
+}
+function openPicker(cell, mode = 'actual') {
+    assignmentMode = mode === 'planned' ? 'planned' : 'actual';
+    pickerPurpose = mode === 'secondary' ? 'secondary' : 'primary';
+    pickerPicks = [];
+    ensurePickerNav();
+    const p = $('#floating-picker'), r = cell.getBoundingClientRect(), planned = mode === 'planned', secondary = mode === 'secondary', cells = selection.size || 1, input = $('#picker-search');
+    $('#picker-mode').innerHTML = `<span>${secondary ? 'Add secondary activity' : planned ? 'Pre-plan an activity' : 'Choose activity'}</span><small>${cells === 1 ? '1 half-hour' : `${cells} half-hours`}</small>`;
+    input.value = '';
+    p.classList.toggle('planned-picker', planned);
+    p.classList.toggle('secondary-picker', secondary);
+    p.classList.remove('hidden');
+    renderPickerList();
+    // Open below the cell, or above it when there is no room below.
+    const width = p.offsetWidth || 326, height = p.offsetHeight || 420, below = r.bottom + 8, above = r.top - 8 - height;
+    p.style.left = `${Math.max(12, Math.min(innerWidth - width - 12, r.left - 120))}px`;
+    p.style.top = `${below + height <= innerHeight - 12 || above < 56 ? Math.max(56, Math.min(innerHeight - height - 12, below)) : above}px`;
+    p.style.transformOrigin = below + height <= innerHeight - 12 ? 'top left' : 'bottom left';
+    input.focus();
+}
 function closeCellContextMenu() { document.querySelector('#cell-context-menu')?.remove(); dispatchEditor({ type: 'CLOSE_CONTEXT_MENU' }); }
 function contextMenuButton(action, iconName, label, detail = '', shortcut = '', options = {}) { return `<button class="cell-menu-item ${options.danger ? 'danger' : ''}" type="button" role="menuitem" data-context-action="${action}" ${options.disabled ? 'disabled aria-disabled="true"' : ''}><span class="cell-menu-icon">${icon(iconName)}</span><span class="cell-menu-copy">${esc(label)}</span>${shortcut ? `<kbd>${esc(shortcutLabel(shortcut))}</kbd>` : ''}</button>`; }
 function openCellContextMenu(event, cell) { event.preventDefault(); finishDrag(); closeQuickEntry(); closeCellContextMenu(); $('#floating-picker')?.classList.add('hidden'); const point = pointForCell(cell), key = cell.dataset.key; dispatchEditor({ type: 'OPEN_CONTEXT_MENU', value: { key } }); if (!selection.has(key)) {
@@ -1094,15 +1250,23 @@ else if (action === 'event')
 else if (action === 'clear')
     clearSelected(); }); menu.querySelector('button:not([disabled])')?.focus({ preventScroll: true }); }
 function quickMatches(query) { const q = query.trim().toLowerCase(); if (!q)
-    return []; return state.categories.filter(c => c.active && c.code !== 'X' && (c.code.toLowerCase().startsWith(q) || c.name.toLowerCase().includes(q))).sort((a, b) => { const score = c => c.code.toLowerCase() === q ? 0 : c.name.toLowerCase() === q ? 1 : c.code.toLowerCase().startsWith(q) ? 2 : 3; return score(a) - score(b) || a.name.localeCompare(b.name); }).slice(0, 6); }
+    return []; const active = state.categories.filter(c => c.active && c.code !== 'X'); if (window.ChronoAutocomplete)
+    return window.ChronoAutocomplete.rank(active, q, c => [c.code, c.name]).slice(0, 6); return active.filter(c => c.code.toLowerCase().startsWith(q) || c.name.toLowerCase().includes(q)).sort((a, b) => { const score = c => c.code.toLowerCase() === q ? 0 : c.name.toLowerCase() === q ? 1 : c.code.toLowerCase().startsWith(q) ? 2 : 3; return score(a) - score(b) || a.name.localeCompare(b.name); }).slice(0, 6); }
+// "s+r" in the type-a-code popup means primary S with secondary R.
+function quickEntryParts(buffer) { const plus = buffer.indexOf('+'); return plus < 0 ? { first: buffer, second: null } : { first: buffer.slice(0, plus), second: buffer.slice(plus + 1) }; }
+function quickEntryPrimary(buffer) { const { first } = quickEntryParts(buffer), q = first.trim().toLowerCase(); return state.categories.find(c => c.active && c.code !== 'X' && c.code.toLowerCase() === q) || quickMatches(first)[0] || null; }
 function closeQuickEntry() { if (quickEntry?.timer)
     clearTimeout(quickEntry.timer); quickEntry = null; document.querySelector('#quick-entry')?.remove(); }
 function renderQuickEntry() {
     if (!quickEntry)
         return;
-    const query = quickEntry.buffer.trim().toLowerCase(), matches = quickMatches(quickEntry.buffer), exact = matches.find(c => c.code.toLowerCase() === query), ambiguous = exact && state.categories.some(c => c.active && c.code !== exact.code && c.code.toLowerCase().startsWith(query));
+    const parts = quickEntryParts(quickEntry.buffer), pairing = parts.second !== null, primary = pairing ? quickEntryPrimary(quickEntry.buffer) : null, typed = pairing ? parts.second : parts.first;
+    const query = typed.trim().toLowerCase(), matches = quickMatches(typed).filter(c => !primary || c.code !== primary.code), exact = matches.find(c => c.code.toLowerCase() === query), ambiguous = exact && state.categories.some(c => c.active && c.code !== exact.code && c.code.toLowerCase().startsWith(query));
     const namePrefix = state.categories.some(c => c.active && (c.name || '').toLowerCase().startsWith(query));
-    if (exact && !ambiguous && !namePrefix) {
+    quickEntry.matches = matches.map(c => c.code);
+    if (!matches.some(c => c.code === quickEntry.activeCode))
+        quickEntry.activeCode = matches[0]?.code || null;
+    if (exact && !ambiguous && !namePrefix && !pairing && !quickEntry.navigated) {
         commitQuickEntry(exact.code);
         return;
     }
@@ -1119,13 +1283,16 @@ function renderQuickEntry() {
     const r = target.getBoundingClientRect();
     pop.style.left = `${Math.max(8, Math.min(innerWidth - 286, r.left))}px`;
     pop.style.top = `${Math.max(56, Math.min(innerHeight - 220, r.bottom + 5))}px`;
-    pop.innerHTML = `<div class="quick-entry-line"><span class="quick-entry-caret"><strong>${esc(quickEntry.buffer)}</strong></span><small>${quickEntry.keys.size} cell${quickEntry.keys.size === 1 ? '' : 's'}</small></div><div class="quick-entry-matches">${matches.length ? matches.map((c, i) => `<button class="quick-match ${i === 0 ? 'active' : ''}" data-quick-code="${esc(c.code)}"><span class="swatch" style="background:${uiColor(c.color)}"></span><span>${esc(c.name)}</span><kbd>${esc(c.code)}</kbd></button>`).join('') : '<div class="quick-no-match">No matching activity</div>'}</div><div class="quick-entry-help"><span><kbd>${shortcutLabel('Enter')}</kbd> apply</span><span><kbd>${shortcutLabel('Tab')}</kbd> next</span><span><kbd>esc</kbd> cancel</span></div>`;
+    const A = window.ChronoAutocomplete, mark = (text, q) => A ? A.mark(text, q) : esc(text);
+    pop.innerHTML = `<div class="quick-entry-line"><span class="quick-entry-caret">${pairing ? `<span class="quick-entry-pair" style="--chip:${uiColor(primary?.color) || 'var(--fill)'}">${esc(primary?.name || parts.first)}</span><span class="quick-entry-plus">+</span>` : ''}<strong>${esc(typed)}</strong></span><small>${quickEntry.keys.size} cell${quickEntry.keys.size === 1 ? '' : 's'}</small></div><div class="quick-entry-matches">${matches.length ? matches.map(c => `<button class="quick-match ${c.code === quickEntry.activeCode ? 'active' : ''}" data-quick-code="${esc(c.code)}" role="option" aria-selected="${c.code === quickEntry.activeCode}"><span class="swatch" style="background:${uiColor(c.color)}"></span><span>${mark(c.name, typed)}</span><kbd>${mark(c.code, typed)}</kbd></button>`).join('') : pairing && !query ? '<div class="quick-no-match">Type the second activity</div>' : '<div class="quick-no-match">No matching activity</div>'}</div><div class="quick-entry-help"><span><kbd>↑↓</kbd></span><span><kbd>${shortcutLabel('Enter')}</kbd> apply</span>${pairing ? '' : '<span><kbd>+</kbd> add second</span>'}<span><kbd>${shortcutLabel('Tab')}</kbd> next</span><span><kbd>esc</kbd> cancel</span></div>`;
     pop.querySelectorAll('[data-quick-code]').forEach(button => button.onmousedown = e => { e.preventDefault(); commitQuickEntry(button.dataset.quickCode); });
     if (quickEntry.timer)
         clearTimeout(quickEntry.timer);
-    if (exact && !ambiguous)
+    if (exact && !ambiguous && !quickEntry.navigated)
         quickEntry.timer = setTimeout(() => commitQuickEntry(exact.code), 180);
 }
+function moveQuickEntry(delta) { if (!quickEntry?.matches?.length)
+    return; const list = quickEntry.matches, at = list.indexOf(quickEntry.activeCode); quickEntry.activeCode = list[((at < 0 ? 0 : at + delta) + list.length) % list.length]; quickEntry.navigated = true; renderQuickEntry(); }
 function startQuickEntry(character) { const target = selection.size ? cellByKey([...selection][0]) : null; if (!target)
     return false; const key = target.dataset.key; if (!selection.has(key)) {
     selection = new Set([key]);
@@ -1136,7 +1303,17 @@ function startQuickEntry(character) { const target = selection.size ? cellByKey(
 function appendQuickEntry(character) { if (!quickEntry)
     return startQuickEntry(character); quickEntry.buffer += character; renderQuickEntry(); return true; }
 function commitQuickEntry(code) { if (!quickEntry)
-    return false; const matches = quickMatches(quickEntry.buffer), choice = code ? cat(code) : (matches.find(c => c.code.toLowerCase() === quickEntry.buffer.trim().toLowerCase() || c.name.toLowerCase() === quickEntry.buffer.trim().toLowerCase()) || matches[0]); if (!choice) {
+    return false; const parts = quickEntryParts(quickEntry.buffer); if (parts.second !== null) {
+    const primary = quickEntryPrimary(quickEntry.buffer), secondary = code ? cat(code) : cat(quickEntry.activeCode) || quickMatches(parts.second).find(c => c.code !== primary?.code);
+    if (!primary || !secondary || !Core.validSecondary(primary.code, secondary.code)) {
+        toast(primary ? 'Choose a different second activity' : 'No matching activity');
+        return false;
+    }
+    selection = new Set(quickEntry.keys);
+    closeQuickEntry();
+    applyCombination(primary.code, secondary.code);
+    return true;
+} const matches = quickMatches(quickEntry.buffer), typed = quickEntry.buffer.trim().toLowerCase(), choice = code ? cat(code) : (quickEntry.navigated && cat(quickEntry.activeCode)) || (matches.find(c => c.code.toLowerCase() === typed || c.name.toLowerCase() === typed) || matches[0]); if (!choice) {
     toast('No matching activity');
     return false;
 } selection = new Set(quickEntry.keys); assignSelection(choice.code); return true; }
@@ -1190,9 +1367,10 @@ function noteSpanLabel(keys) {
 function noteActivity(keys) { const [date, i] = keys[0].split('|'), day = dayByDate(date), code = day?.slots[Number(i)], c = cat(code); return { name: code === 'X' ? 'Not tracked' : c?.name || 'Unlogged', color: c && code !== 'X' ? uiColor(c.color) : null }; }
 function notesIn(keys) { return keys.map(key => { const [date, i] = key.split('|'); return { key, note: dayByDate(date)?.notes[Number(i)] || '' }; }); }
 let noteScope = null;
-// Note suggestions: after two typed letters that begin one of your earlier notes,
-// one quiet line offers it ("Tab to use"). Tab or a click accepts; anything else
-// ignores it. Most recent and most used notes come first.
+// Note suggestions: after two typed letters, a short list offers earlier notes that
+// start with (or contain a word starting with) what you typed. Arrows move, Tab or
+// Enter after an arrow takes the highlighted one, a click takes any, and Esc hides
+// the list. Plain Enter still saves the note. Most recent and most used come first.
 function noteSuggestionPool() {
     const seen = new Map();
     for (let d = state.days.length - 1, age = 0; d >= 0 && seen.size < 400; d--, age++) {
@@ -1207,29 +1385,35 @@ function noteSuggestionPool() {
     return [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
 }
 function attachNoteSuggestions(sheet) {
-    const pool = noteSuggestionPool();
-    if (!pool.length) return;
+    const pool = noteSuggestionPool(), A = window.ChronoAutocomplete;
+    if (!pool.length || !A) return;
     sheet.querySelectorAll('.note-input').forEach(input => {
-        const hint = document.createElement('div');
-        hint.className = 'note-suggest';
-        hint.hidden = true;
-        input.after(hint);
-        let current = '';
+        const menu = document.createElement('div');
+        menu.className = 'note-suggest';
+        menu.setAttribute('role', 'listbox');
+        menu.hidden = true;
+        input.after(menu);
+        let dismissed = '';
+        const typedText = () => input.value.trim();
         const update = () => {
-            const typed = input.value;
-            current = '';
-            if (typed.length >= 2 && !typed.includes('\n') && input.selectionStart === typed.length) {
+            const typed = typedText();
+            let items = [];
+            if (typed.length >= 2 && !input.value.includes('\n') && input.selectionStart === input.value.length && typed !== dismissed) {
                 const low = typed.toLowerCase();
-                current = pool.find(t => t.toLowerCase().startsWith(low) && t.length > typed.length) || '';
+                items = pool.filter(t => t.length > typed.length && t.toLowerCase() !== low && A.score(typed, [t]) !== null && A.score(typed, [t]) < 40).slice(0, 5);
             }
-            hint.hidden = !current;
-            if (current) hint.innerHTML = `<kbd>Tab</kbd> to use <b>${esc(current.slice(0, 60))}</b>${current.length > 60 ? '…' : ''}`;
+            menu.hidden = !items.length;
+            menu.innerHTML = items.length ? items.map(t => `<div class="note-suggest-item" role="option" aria-selected="false" data-note-text="${esc(t)}" title="${esc(t)}">${A.mark(t.length > 90 ? t.slice(0, 90) + '…' : t, typed)}</div>`).join('') + `<div class="note-suggest-foot"><kbd>Tab</kbd> use · <kbd>esc</kbd> hide</div>` : '';
+            nav.reset();
         };
-        const accept = () => { input.value = current; input.dispatchEvent(new Event('input', { bubbles: true })); hint.hidden = true; current = ''; input.focus(); };
+        const accept = el => { input.value = el.dataset.noteText; input.dispatchEvent(new Event('input', { bubbles: true })); menu.hidden = true; dismissed = typedText(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); };
+        // The list only takes keys while it shows, and plain Enter still saves the
+        // note unless the arrows picked a suggestion.
+        const nav = A.listNav({ input, list: menu, option: '.note-suggest-item', onPick: accept, onEscape: () => { dismissed = typedText(); menu.hidden = true; }, enabled: e => !menu.hidden && (e.key !== 'Enter' || nav.navigated), keyHost: sheet });
+        input.setAttribute('role', 'textbox');
+        input.addEventListener('keydown', e => { if (e.key === 'Tab' && !e.shiftKey && !menu.hidden && nav.active) { e.preventDefault(); accept(nav.active); } });
         input.addEventListener('input', update);
-        input.addEventListener('keydown', e => { if (e.key === 'Tab' && current && !e.shiftKey) { e.preventDefault(); accept(); } });
-        input.addEventListener('blur', () => setTimeout(() => { hint.hidden = true; }, 150));
-        hint.addEventListener('mousedown', e => { e.preventDefault(); accept(); });
+        input.addEventListener('blur', () => setTimeout(() => { menu.hidden = true; }, 150));
     });
 }
 function openNoteEditor(preferredScope) { const initial = selectedCells(); if (!initial.length) {
@@ -1480,7 +1664,7 @@ function renderDashboardV3() {
 // The hover tooltip for a cell, built when the pointer reaches it (see bindCellTitles)
 // rather than written into every cell's markup.
 function cellTitle(day, i) { const v = day.slots[i], secondary = day.secondarySlots?.[i] ?? null, c = cat(v), secondaryCategory = cat(secondary), split = v && v !== 'X' && Core.validSecondary(v, secondary), description = split ? `${c?.name || v} and ${secondaryCategory?.name || secondary} (simultaneous)` : c?.name || (v === 'X' ? 'Not tracked' : 'Unlogged'); return `${slotLabels[i]} · ${description}${day.planned?.[i] ? ' · Pre-planned' : ''}${day.notes[i] ? ' · Note' : ''}`; }
-function cellV3(day, row, i) { const v = day.slots[i], secondary = day.secondarySlots?.[i] ?? null, c = cat(v), secondaryCategory = cat(secondary), filled = v && v !== 'X', split = filled && Core.validSecondary(v, secondary), note = day.notes[i], planned = Core.isFuturePlanned(day, i), codes = state.preferences.showCodes ? (split ? `<span class="primary-code">${esc(v)}</span><span class="secondary-code">${esc(secondary)}</span>` : esc(v ?? '')) : ''; return `<div role="gridcell" tabindex="-1" class="slot${i % 2 === 0 ? ' hour-start' : ''}${i % 12 === 0 ? ' quarter-start' : ''}${runClasses(day, i)}${v === 'X' ? ' slot-x' : ''}${filled ? ' filled' : ''}${split ? ' split' : ''}${note ? ' has-note' : ''}${planned ? ' preplanned' : ''}${cellColorClasses(c, secondaryCategory, filled, split)}" data-key="${day.date}|${i}" data-slot="${i}">${codes}</div>`; }
+function cellV3(day, row, i) { const v = day.slots[i], secondary = day.secondarySlots?.[i] ?? null, c = cat(v), secondaryCategory = cat(secondary), filled = v && v !== 'X', split = filled && Core.validSecondary(v, secondary), note = day.notes[i], planned = Core.isFuturePlanned(day, i), run = split ? splitRun(day, i) : null, codes = cellCodes(day, i, run), style = splitStyle(run); return `<div role="gridcell" tabindex="-1"${style ? ` style="${style}"` : ''} class="slot${run && run.length > 1 ? ' split-run' : ''}${i % 2 === 0 ? ' hour-start' : ''}${i % 12 === 0 ? ' quarter-start' : ''}${runClasses(day, i)}${v === 'X' ? ' slot-x' : ''}${filled ? ' filled' : ''}${split ? ' split' : ''}${note ? ' has-note' : ''}${planned ? ' preplanned' : ''}${cellColorClasses(c, secondaryCategory, filled, split)}" data-key="${day.date}|${i}" data-slot="${i}">${codes}</div>`; }
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 function timeAxisLabel(i) { if (i % 4)
     return ''; const h = i / 2; return h === 0 ? '12 AM' : h === 12 ? 'Noon' : String(h % 12); }
@@ -1790,9 +1974,22 @@ function bindV3() {
     $('#clear-selection')?.addEventListener('click', clearSelection);
     $('#tray-more')?.addEventListener('click', () => { const cell = $('.slot.selected'); if (cell)
         openPicker(cell); });
-    const filter = (input, list) => input?.addEventListener('input', () => { list.innerHTML = groupedActivities(input.value, false); bindAssign(list); });
-    filter($('#rail-search'), $('#rail-list'));
-    filter($('#picker-search'), $('#picker-list'));
+    // Rail search: arrows move through the matches and Enter assigns the highlighted one.
+    const railSearch = $('#rail-search'), railList = $('#rail-list');
+    if (railSearch && railList && window.ChronoAutocomplete) {
+        const nav = window.ChronoAutocomplete.listNav({ input: railSearch, list: railList, option: '[data-assign],[data-combination-primary]', clicks: false, keepFocus: false, onPick: el => el.click(), onEscape: () => { if (railSearch.value) {
+                railSearch.value = '';
+                railList.innerHTML = groupedActivities('', false);
+                bindAssign(railList);
+            }
+            else
+                railSearch.blur(); } });
+        railSearch.addEventListener('input', () => { railList.innerHTML = groupedActivities(railSearch.value, false); bindAssign(railList); if (railSearch.value.trim())
+            nav.reset();
+        else
+            nav.setActive(null); });
+        railSearch.addEventListener('blur', () => nav.setActive(null));
+    }
     bindMoodButtons();
     $('#tracker-scroll')?.addEventListener('scroll', closeMoodEditor, { passive: true });
     $('#jump-latest')?.addEventListener('click', () => { $('#tracker-scroll').scrollTop = $('#tracker-scroll').scrollHeight; });
@@ -2338,20 +2535,12 @@ function handleKeyboardEvent(event) {
         showShortcuts();
         return;
     }
+    // The activity picker's field handles its own keys (autocomplete.js); this only
+    // closes it when focus has wandered off the field.
     const pickerOpen = !$('#floating-picker')?.classList.contains('hidden') && $('#floating-picker');
-    if (pickerOpen && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && (typing || document.activeElement?.closest('#picker-list'))) {
-        const items = $$('#picker-list button'), index = items.indexOf(document.activeElement);
-        event.preventDefault();
-        if (event.key === 'ArrowUp' && index <= 0)
-            $('#picker-search')?.focus();
-        else
-            items[Math.max(0, Math.min(items.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus();
-        return;
-    }
     if (pickerOpen && event.key === 'Escape' && !typing) {
         event.preventDefault();
-        pickerOpen.classList.add('hidden');
-        pickerPurpose = 'primary';
+        closePicker();
         cellByKey([...selection][0])?.focus({ preventScroll: true });
         return;
     }
@@ -2365,13 +2554,6 @@ function handleKeyboardEvent(event) {
         }
     }
     if (typing) {
-        if (event.key === 'Enter' && !$('#floating-picker')?.classList.contains('hidden'))
-            $('#picker-list button')?.click();
-        if (event.key === 'Escape' && !$('#floating-picker')?.classList.contains('hidden')) {
-            $('#floating-picker').classList.add('hidden');
-            pickerPurpose = 'primary';
-            cellByKey([...selection][0])?.focus({ preventScroll: true });
-        }
         return;
     }
     // Navigation keys belong to whatever control has focus (a toolbar button, a
@@ -2399,7 +2581,20 @@ function handleKeyboardEvent(event) {
                 closeQuickEntry();
             break;
         case 'APPEND_QUICK_ENTRY':
+            if (command.value === '+' && (!quickEntry || quickEntry.buffer.includes('+') || !quickEntryPrimary(quickEntry.buffer)))
+                break;
+            if (command.value === '+' && quickEntry.navigated && quickEntry.activeCode) {
+                quickEntry.buffer = `${quickEntry.activeCode}+`;
+                quickEntry.navigated = false;
+                renderQuickEntry();
+                break;
+            }
+            if (quickEntry)
+                quickEntry.navigated = false;
             appendQuickEntry(command.value);
+            break;
+        case 'QUICK_ENTRY_MOVE':
+            moveQuickEntry(command.delta);
             break;
         case 'ESCAPE':
             if ($('#cell-context-menu'))
