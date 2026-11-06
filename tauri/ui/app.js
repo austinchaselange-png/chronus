@@ -2038,7 +2038,144 @@ function markSettingsDirty() { settingsDirty = true; const bar = $('#settings-sa
     bar.hidden = false;
     bar.classList.add('enter');
 } }
-function newCategoryRow(index, code) { return `<div class="category-editor is-new" data-category="${index}" data-new><label class="color-well" style="--swatch:#8e8e93" title="Color"><input class="color-field" type="color" data-field="color" value="#8e8e93" aria-label="Color"></label><input class="code-field" type="text" data-field="code" value="${esc(code)}" aria-label="Code"><input class="name-field" type="text" data-field="name" value="New activity" aria-label="Name"><input class="group-field" type="text" data-field="group" list="group-list" value="Other" aria-label="Group"><input class="switch small" type="checkbox" data-field="active" checked aria-label="Show in pickers" title="Show in pickers"><button class="icon-button danger" data-remove="${index}" title="Remove activity" aria-label="Remove new activity">${icon('trash')}</button></div>`; }
+// Settings › Activities › Shown: applies straight away, like the other switches in Settings.
+function setCategoryShown(index, shown) {
+    const c = state.categories[index];
+    if (!c || c.code === 'X' || c.active === shown)
+        return;
+    c.active = shown;
+    save();
+    toast(shown ? `“${c.name}” is shown in the pickers` : `“${c.name}” is hidden from the pickers`);
+}
+// Settings › Activities: drag a row by its handle to reorder. Saved rows only; the
+// new order is saved at once and carried into any unsaved edits on the page.
+function bindCategoryReorder() {
+    $('#app').addEventListener('pointerdown', e => {
+        const grip = e.target.closest('[data-cat-grip]');
+        if (!grip || e.button !== 0)
+            return;
+        const row = grip.closest('.category-editor'), list = $('#category-editors');
+        if (!row || !list)
+            return;
+        e.preventDefault();
+        grip.setPointerCapture(e.pointerId);
+        const saved = () => [...list.querySelectorAll('.category-editor:not([data-new])')];
+        const startY = e.clientY, rowTop = row.getBoundingClientRect().top;
+        let moved = false;
+        row.classList.add('is-dragging');
+        document.body.classList.add('cat-reordering');
+        const move = ev => {
+            const dy = ev.clientY - startY;
+            if (!moved && Math.abs(dy) < 3)
+                return;
+            moved = true;
+            // Move the row in the list to the slot under the pointer, then shift it so it stays under the pointer.
+            const others = saved().filter(r => r !== row), y = ev.clientY;
+            let before = null;
+            for (const other of others) {
+                const box = other.getBoundingClientRect();
+                if (y < box.top + box.height / 2) { before = other; break; }
+            }
+            const firstNew = list.querySelector('.category-editor[data-new]');
+            list.insertBefore(row, before || firstNew || null);
+            row.style.transform = '';
+            const offset = ev.clientY - startY - (row.getBoundingClientRect().top - rowTop);
+            row.style.transform = `translateY(${Math.round(offset)}px)`;
+            const scroller = list.closest('.settings-body') || document.scrollingElement, sb = scroller.getBoundingClientRect?.() || { top: 0, bottom: innerHeight };
+            if (ev.clientY < sb.top + 40) scroller.scrollTop -= 12; else if (ev.clientY > sb.bottom - 40) scroller.scrollTop += 12;
+        };
+        const up = () => {
+            grip.removeEventListener('pointermove', move);
+            grip.removeEventListener('pointerup', up);
+            grip.removeEventListener('pointercancel', up);
+            row.classList.remove('is-dragging');
+            row.style.transform = '';
+            document.body.classList.remove('cat-reordering');
+            if (!moved)
+                return;
+            const order = saved().map(r => Number(r.dataset.category));
+            if (order.every((index, at) => index === at))
+                return;
+            const draft = captureSettingsDraft();
+            state.categories = order.map(index => state.categories[index]);
+            save();
+            render();
+            restoreSettingsDraft(draft);
+            toast('Activity order saved');
+        };
+        grip.addEventListener('pointermove', move);
+        grip.addEventListener('pointerup', up);
+        grip.addEventListener('pointercancel', up);
+    });
+}
+// Settings › Activities › Group: the arrow lists every group (a datalist would only
+// show the ones matching what is typed). Picking one fills the field.
+function bindGroupPicker() {
+    const close = () => $('#group-menu')?.remove();
+    $('#app').addEventListener('click', e => {
+        const button = e.target.closest('[data-group-pick]'), field = e.target.closest('.group-field');
+        const choice = e.target.closest('[data-group-choice]');
+        if (choice) {
+            const menu = $('#group-menu'), input = menu?._field;
+            close();
+            if (!input)
+                return;
+            if (choice.dataset.groupNew !== undefined) {
+                input.value = '';
+                input.placeholder = 'New group name';
+                input.focus();
+            }
+            else {
+                input.value = choice.dataset.groupChoice;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            return;
+        }
+        if (!button && !field) {
+            if (!e.target.closest('#group-menu'))
+                close();
+            return;
+        }
+        const input = (button || field).closest('.group-cell')?.querySelector('.group-field');
+        if (!input)
+            return;
+        if ($('#group-menu')?._field === input && button) {
+            close();
+            return;
+        }
+        close();
+        const groups = [...new Set([...state.categories.filter(c => c.code !== 'X').map(c => c.group), ...$$('.category-editor .group-field').map(f => f.value.trim()).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
+        const menu = document.createElement('div');
+        menu.id = 'group-menu';
+        menu.className = 'group-menu';
+        menu.setAttribute('role', 'listbox');
+        menu.innerHTML = groups.map(g => `<button type="button" role="option" class="group-menu-item${g === input.value.trim() ? ' is-current' : ''}" data-group-choice="${esc(g)}" aria-selected="${g === input.value.trim()}"><span class="group-dot" style="background:${groupColor(g)}"></span>${esc(g)}</button>`).join('') + '<div class="group-menu-sep"></div><button type="button" class="group-menu-item" data-group-choice="" data-group-new>New Group…</button>';
+        menu._field = input;
+        $('#app').appendChild(menu);
+        const box = input.getBoundingClientRect(), h = menu.offsetHeight;
+        menu.style.left = `${Math.round(box.left)}px`;
+        menu.style.minWidth = `${Math.round(box.width + 24)}px`;
+        menu.style.top = `${Math.round(box.bottom + h + 8 > innerHeight ? Math.max(8, box.top - h - 4) : box.bottom + 4)}px`;
+    });
+    $('#app').addEventListener('keydown', e => {
+        if (e.key === 'Escape' && $('#group-menu')) { e.stopPropagation(); close(); }
+        if (e.key === 'ArrowDown' && e.target.matches('.group-field')) { e.preventDefault(); e.target.closest('.group-cell')?.querySelector('[data-group-pick]')?.click(); $('#group-menu .group-menu-item')?.focus(); }
+    });
+    document.addEventListener('keydown', e => {
+        const menu = $('#group-menu');
+        if (!menu || !e.target.closest?.('#group-menu'))
+            return;
+        if (e.key === 'Escape') { menu._field?.focus(); close(); }
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const items = [...menu.querySelectorAll('.group-menu-item')], at = items.indexOf(e.target);
+            items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+        }
+    });
+    window.addEventListener('scroll', close, true);
+}
+function newCategoryRow(index, code) { return `<div class="category-editor is-new" data-category="${index}" data-new><span class="cat-grip is-disabled" title="Save the new activity to reorder it" aria-hidden="true"></span><label class="color-well" style="--swatch:#8e8e93" title="Color"><input class="color-field" type="color" data-field="color" value="#8e8e93" aria-label="Color"></label><input class="code-field" type="text" data-field="code" value="${esc(code)}" aria-label="Code"><input class="name-field" type="text" data-field="name" value="New activity" aria-label="Name">${groupCellHTML('Other')}<input class="switch small" type="checkbox" data-field="active" checked aria-label="Show in pickers" title="Show in pickers"><button class="icon-button danger" data-remove="${index}" title="Remove activity" aria-label="Remove new activity">${icon('trash')}</button></div>`; }
 function setPreference(key, value, { rerender = false } = {}) { state.preferences[key] = value; applyPreferences(); save(); if (rerender)
     renderKeepingSettingsDraft(); }
 // Unsaved goal/activity edits live only in the form. Re-rendering Settings (an
@@ -2109,7 +2246,8 @@ function bindSettingsControls() {
     $('#calendar-on-timeline')?.addEventListener('change', e => { setPreference('calendarOnTimeline', e.target.checked); window.ChronoTimelineEvents?.refresh(); });
     $('#show-codes')?.addEventListener('change', e => setPreference('showCodes', e.target.checked));
     $('#shade-today')?.addEventListener('change', e => setPreference('shadeToday', e.target.checked));
-    const dirtyScope = '[data-group-goal], .category-editor input';
+    // "Shown" on a saved activity applies at once (see the change handler), so it is not a draft edit.
+    const dirtyScope = '[data-group-goal], .category-editor input:not([data-field="active"]), .category-editor[data-new] input';
     if (settingsFormBound)
         return;
     settingsFormBound = true;
@@ -2117,8 +2255,14 @@ function bindSettingsControls() {
         markSettingsDirty(); if (e.target.matches('.color-field'))
         e.target.closest('.color-well')?.style.setProperty('--swatch', e.target.value); });
     $('#app').addEventListener('change', e => { if (e.target.matches(dirtyScope))
-        markSettingsDirty(); if (e.target.matches('[data-field="active"]'))
-        e.target.closest('.category-editor')?.classList.toggle('is-inactive', !e.target.checked); });
+        markSettingsDirty(); if (e.target.matches('[data-field="active"]')) {
+        const row = e.target.closest('.category-editor');
+        row?.classList.toggle('is-inactive', !e.target.checked);
+        if (row && row.dataset.new === undefined)
+            setCategoryShown(Number(row.dataset.category), e.target.checked);
+    } });
+    bindCategoryReorder();
+    bindGroupPicker();
 }
 function saveSettingsV3() {
     const old = state.categories.map(c => c.code), draft = [];
