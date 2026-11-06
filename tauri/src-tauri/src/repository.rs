@@ -383,7 +383,9 @@ impl Repository {
             let manifest_file = manifest_path(&entry.path);
             let Some(mut manifest) = read_json(&manifest_file) else { continue };
             let reason = manifest.get("reason").map(jsjson::js_string).unwrap_or_default();
-            if jsjson::truthy(manifest.get("protectedByUser")) || !AUTO.contains(&reason.as_str()) {
+            // Copies kept automatically around a restore or a refused save lapse too.
+            let automatic = AUTO.contains(&reason.as_str()) || reason == "unsaved-edit-during-sync" || reason.starts_with("restored-");
+            if jsjson::truthy(manifest.get("protectedByUser")) || !automatic {
                 continue;
             }
             manifest["protected"] = json!(false);
@@ -734,6 +736,20 @@ mod tests {
         assert_eq!(read(&auto2)["protected"], json!(true));
         let (count, bytes) = r.backup_stats();
         assert!(count >= 4 && bytes > 0);
+    }
+
+    #[test]
+    fn copies_kept_around_restores_and_refused_saves_expire_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = repo(dir.path());
+        r.save(&tracker(), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        let restored = r.create_snapshot("restored-abc", true).unwrap().unwrap();
+        let refused = r.snapshot_payload(&tracker(), "unsaved-edit-during-sync").unwrap();
+        r.build_index().unwrap();
+        r.expire_auto_protection(now_ms() + 31 * 24 * 60 * 60 * 1000);
+        let read = |v: &Value| read_json(&manifest_path(Path::new(v["path"].as_str().unwrap()))).unwrap();
+        assert_eq!(read(&restored)["protected"], json!(false));
+        assert_eq!(read(&refused)["protected"], json!(false));
     }
 
     #[test]

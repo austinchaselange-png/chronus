@@ -216,7 +216,8 @@
       if (key === 'Enter') return { type: 'COMMIT_QUICK_ENTRY' };
       if (key === 'Tab') return { type: 'COMMIT_QUICK_ENTRY', move: event.shiftKey ? 'left' : 'right' };
       if (key === 'Backspace') return { type: 'QUICK_ENTRY_BACKSPACE' };
-      if (key.length === 1 && !modified && !event.altKey && /^[a-zA-Z0-9 ]$/.test(key)) return { type: 'APPEND_QUICK_ENTRY', value: key };
+      if (key === 'ArrowDown' || key === 'ArrowUp') return { type: 'QUICK_ENTRY_MOVE', delta: key === 'ArrowDown' ? 1 : -1 };
+      if (key.length === 1 && !modified && !event.altKey && /^[a-zA-Z0-9 +]$/.test(key)) return { type: 'APPEND_QUICK_ENTRY', value: key };
       return null;
     }
     if (textEditing) return null;

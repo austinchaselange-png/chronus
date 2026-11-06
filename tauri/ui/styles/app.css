@@ -1028,7 +1028,7 @@ then note dot, planned stripes and the split diagonal inside the block. */
   background: var(--sel-layer, linear-gradient(transparent, transparent)) border-box,
     var(--note-layer, linear-gradient(transparent, transparent)) content-box,
     var(--plan-layer, linear-gradient(transparent, transparent)) content-box,
-    var(--split-layer, linear-gradient(transparent, transparent)) content-box,
+    var(--split-layer, linear-gradient(transparent, transparent)) var(--split-x, 0px) var(--split-y, 0px) / var(--split-w, 100%) var(--split-h, 100%) no-repeat var(--split-origin, content-box) content-box,
     var(--block) content-box;
 }
 
@@ -1062,7 +1062,20 @@ then note dot, planned stripes and the split diagonal inside the block. */
 }
 
 .time-grid .slot.filled.split {
-  --split-layer: linear-gradient(135deg, var(--cell-color) 0 calc(50% - .6px), var(--split-line) calc(50% - .6px) calc(50% + .6px), var(--secondary-color) calc(50% + .6px) 100%);
+  --split-layer: linear-gradient(to bottom right, var(--cell-color) 0 calc(50% - .6px), var(--split-line) calc(50% - .6px) calc(50% + .6px), var(--secondary-color) calc(50% + .6px) 100%);
+}
+
+/* A run of cells with the same two activities shares one diagonal, drawn from the
+   run's first corner to its last. Each cell paints its slice of a run-sized gradient:
+   --rl is the run length in cells, --rp this cell's position in it. The ends of a run
+   carry the rounded inset, so the gradient box is inset by that much at both ends. */
+.time-grid .slot.filled.split.split-run {
+  --split-inset: calc(var(--gx) + .75px);
+  --split-origin: border-box;
+  --split-x: calc(var(--split-inset) - var(--rp, 0) * var(--slot-w, var(--slot)));
+  --split-y: var(--gy);
+  --split-w: calc(var(--rl, 1) * var(--slot-w, var(--slot)) - var(--split-inset) * 2);
+  --split-h: calc(100% - var(--gy) * 2);
 }
 
 .time-grid .slot.filled.run-start {
@@ -1108,6 +1121,13 @@ then note dot, planned stripes and the split diagonal inside the block. */
 .time-grid .slot .secondary-code {
   text-align: right;
   padding-right: 2px;
+  color: var(--secondary-text, inherit);
+}
+
+/* In a shared-diagonal run the primary code sits in the first cell and the
+   secondary code in the last, each on its own colour. */
+.time-grid .slot.split-run .secondary-code {
+  margin-top: auto;
 }
 
 body[data-zoom-small="true"] .time-grid .slot.split span,
@@ -11088,3 +11108,342 @@ select.mt-input { flex: 1; }
 .mt-edit .th-btn:not(.primary), .mt-add .th-btn:not(.primary) { background: color-mix(in srgb, var(--text) 8%, transparent) !important; }
 
 .sg-macro .sg-goal .sg-goal-top b { font-variant-numeric: tabular-nums; }
+
+/* ---------- Autocomplete menus (autocomplete.js) ----------
+   One look for every menu driven by a text field: the highlighted row follows the
+   arrow keys and the pointer, matched letters are bold, and a footer shows the keys. */
+.floating-picker {
+  width: 340px;
+  max-height: min(440px, calc(100vh - 80px));
+}
+
+.floating-picker .picker-top {
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--sep);
+}
+
+.floating-picker .picker-mode {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 8px;
+  color: var(--label-2);
+  font-size: var(--t12);
+  font-weight: 650;
+}
+
+.floating-picker .picker-mode small {
+  color: var(--label-3);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.picker-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 4px 8px 4px 30px;
+  position: relative;
+  border-radius: 8px;
+  background: var(--field);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--t-blue) 35%, transparent);
+}
+
+.picker-field > .icon {
+  position: absolute;
+  left: 9px;
+  top: 9px;
+  color: var(--label-3);
+  pointer-events: none;
+}
+
+.picker-chips {
+  display: contents;
+}
+
+.picker-field input {
+  flex: 1 1 90px;
+  min-width: 90px;
+  height: 24px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  box-shadow: none !important;
+  color: var(--label);
+  font-size: var(--t14, 14px);
+  outline: none;
+}
+
+.picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 3px 0 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--chip) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chip) 45%, transparent);
+  color: var(--label);
+  font-size: var(--t12);
+  font-weight: 600;
+  white-space: nowrap;
+  animation: pop-in .12s var(--ease) both;
+}
+
+.picker-chip i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--chip);
+}
+
+.picker-chip + .picker-chip::before {
+  content: "+";
+  margin: 0 3px 0 -14px;
+  color: var(--label-3);
+}
+
+.picker-chip + .picker-chip {
+  margin-left: 12px;
+}
+
+.picker-chip button {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--label-3);
+}
+
+.picker-chip button:hover {
+  background: var(--fill);
+  color: var(--label);
+}
+
+.floating-picker .picker-list {
+  flex: 1 1 auto;
+  padding: 2px 6px 6px;
+  overscroll-behavior: contain;
+  scroll-padding: 28px 0 6px;
+}
+
+.floating-picker .picker-list .activity-group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 9px 8px 4px;
+  background: var(--material-solid);
+  color: var(--label-3);
+  font-size: var(--t11);
+  font-weight: 650;
+}
+
+.floating-picker .picker-option {
+  grid-template-columns: 12px minmax(0, 1fr) auto auto;
+  gap: 9px;
+  min-height: 28px;
+  padding: 4px 6px 4px 9px;
+  border-radius: 6px;
+  cursor: default;
+  user-select: none;
+}
+
+/* The highlighted row is the one Enter will choose; plain hover no longer competes. */
+.floating-picker .picker-option:hover:not(.is-active) {
+  background: transparent;
+  color: var(--label);
+}
+
+.floating-picker .picker-option:hover:not(.is-active) .activity-code {
+  color: var(--t-tag-text);
+}
+
+.floating-picker .picker-option.is-active,
+.activity-rail .activity-item.is-active,
+.quick-match.active,
+.note-suggest-item.is-active,
+.ql-list button.is-active {
+  background: var(--t-blue);
+  color: #fff;
+}
+
+.floating-picker .picker-option.is-active .activity-code,
+.floating-picker .picker-option.is-active .picker-option-group,
+.floating-picker .picker-option.is-active .picker-role,
+.activity-rail .activity-item.is-active .activity-code {
+  background: rgba(255, 255, 255, .2);
+  color: rgba(255, 255, 255, .9);
+}
+
+.floating-picker .picker-option[aria-disabled="true"] {
+  opacity: .4;
+}
+
+.floating-picker .picker-option.is-picked:not(.is-active) {
+  background: color-mix(in srgb, var(--t-blue) 12%, transparent);
+}
+
+.picker-option .activity-name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.picker-option-label {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.picker-option-group {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--label-3);
+  font-size: var(--t11);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.picker-option.is-active .picker-option-group {
+  background: none !important;
+}
+
+.picker-role {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--t-blue) 18%, transparent);
+  color: var(--t-blue);
+  font-size: 10px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: .03em;
+}
+
+.floating-picker .picker-option .activity-code,
+.floating-picker .picker-option kbd {
+  min-width: 22px;
+  padding: 1px 6px;
+  font: 500 var(--t11) / 1.3 var(--font-mono);
+  text-align: center;
+}
+
+mark {
+  background: none;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+.picker-empty {
+  padding: 22px 12px;
+  color: var(--label-3);
+  text-align: center;
+}
+
+.picker-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--sep);
+  color: var(--label-3);
+  font-size: var(--t11);
+  white-space: nowrap;
+}
+
+.picker-foot kbd {
+  margin-right: 3px;
+  padding: 0 5px;
+  font-family: var(--font);
+}
+
+.picker-foot-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label);
+  font-size: var(--t12);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.picker-foot .button {
+  flex: none;
+}
+
+/* Type-a-code popup: the highlighted match follows the arrow keys. */
+.quick-match:hover:not(.active) {
+  background: var(--fill);
+  color: var(--label);
+}
+
+.quick-entry-caret .quick-entry-plus {
+  margin: 0 4px;
+  color: var(--label-3);
+}
+
+.quick-entry-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--chip) 22%, transparent);
+  font: 600 var(--t12) / 1.4 var(--font);
+}
+
+/* Note suggestions: a short list under the note field. */
+.note-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 4px 0 0;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--material-solid);
+  box-shadow: 0 0 0 1px var(--sep), 0 6px 18px rgba(0, 0, 0, .14);
+  white-space: normal;
+}
+
+.note-suggest[hidden] {
+  display: none;
+}
+
+.note-suggest-item {
+  display: block;
+  padding: 4px 8px;
+  overflow: hidden;
+  border-radius: 5px;
+  color: var(--label);
+  font-size: var(--t12);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.note-suggest-foot {
+  padding: 4px 8px 2px;
+  color: var(--label-3);
+  font-size: var(--t11);
+}
+
+.ql-list button.is-active i {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .8);
+}

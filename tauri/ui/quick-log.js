@@ -17,11 +17,26 @@
     box.className = 'ql-modal';
     const recent = (() => { const t = state.days.find(d => d.date === localDateKey()); const seen = []; for (let i = 47; i >= 0; i--) { const c = t?.slots[i]; if (c && c !== 'X' && !seen.includes(c)) seen.push(c); } return seen; })();
     const order = [...recent.map(c => activities().find(a => a.code === c)).filter(Boolean), ...activities().filter(a => !recent.includes(a.code))];
-    box.innerHTML = `<div class="ql-card"><div class="ql-title">${esc(title)}</div>${sub ? `<div class="ql-sub">${sub}</div>` : ''}${extra}<input class="ql-search" placeholder="Activity…" aria-label="Activity"><div class="ql-list">${order.map(a => `<button data-code="${esc(a.code)}"><i style="background:${colorOf(a.code)}"></i>${esc(a.name)}</button>`).join('')}</div></div>`;
+    box.innerHTML = `<div class="ql-card"><div class="ql-title">${esc(title)}</div>${sub ? `<div class="ql-sub">${sub}</div>` : ''}${extra}<input class="ql-search" placeholder="Activity…" aria-label="Activity"><div class="ql-list">${order.map(a => `<button data-code="${esc(a.code)}" data-name="${esc(a.name)}" role="option"><i style="background:${colorOf(a.code)}"></i><span>${esc(a.name)}</span></button>`).join('')}</div></div>`;
     document.body.appendChild(box);
     const search = $('.ql-search', box), close = () => box.remove();
     search.focus();
-    search.addEventListener('input', () => { const q = search.value.toLowerCase(); box.querySelectorAll('.ql-list button').forEach(b => { b.hidden = !!q && !b.textContent.toLowerCase().includes(q) && !b.dataset.code.toLowerCase().startsWith(q); }); });
+    // Ranked like the other activity menus; arrows move the highlight and Enter picks it.
+    const A = window.ChronoAutocomplete, list = $('.ql-list', box), buttons = [...list.querySelectorAll('button')];
+    const nav = A ? A.listNav({ input: search, list, option: 'button', clicks: false, onPick: el => el.click(), onEscape: () => close() }) : null;
+    search.addEventListener('input', () => {
+      const q = search.value.trim();
+      if (A) {
+        const ranked = A.rank(buttons, q, b => [b.dataset.code, b.dataset.name]);
+        buttons.forEach(b => { b.hidden = !ranked.includes(b); b.querySelector('span').innerHTML = A.mark(b.dataset.name, q); });
+        ranked.forEach(b => list.appendChild(b));
+        nav.reset();
+      } else {
+        const low = q.toLowerCase();
+        buttons.forEach(b => { b.hidden = !!low && !b.textContent.toLowerCase().includes(low) && !b.dataset.code.toLowerCase().startsWith(low); });
+      }
+    });
+    nav?.reset();
     box.addEventListener('keydown', e => {
       if (e.key === 'Escape') { e.stopPropagation(); close(); }
       if (e.key === 'Enter' && e.target === search) { e.preventDefault(); box.querySelector('.ql-list button:not([hidden])')?.click(); }

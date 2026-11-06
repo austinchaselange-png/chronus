@@ -2,8 +2,9 @@
 //!
 //! Uses the Things Cloud connector and sync engine from the owner's Things 3
 //! Windows app (`thing3thing/crates`), with its own sign-in and its own cache
-//! in Chrono's data folder, so it never touches that app's files. The only
-//! change it can make is marking a to-do done (or not done again).
+//! in Chrono's data folder, so it never touches that app's files. It can mark
+//! to-dos and checklist items done, move a to-do to another day and add a to-do;
+//! it never deletes anything.
 //! The password and sync key are DPAPI-encrypted in things-account.dat.
 
 use std::path::PathBuf;
@@ -132,6 +133,9 @@ pub struct Things {
     dir: PathBuf,
     account_path: PathBuf,
     inner: Mutex<Inner>,
+    /// The lists as last shown. While a refresh holds `inner` for its network
+    /// sync, status and view answer from here instead of waiting for it.
+    last_view: Mutex<Option<ThingsView>>,
 }
 
 fn now_ms() -> i64 {
@@ -156,6 +160,7 @@ impl Things {
             account_path: data_dir.join("things-account.dat"),
             dir: data_dir,
             inner: Mutex::new(Inner { engine: None, email: None, last_sync_at: None, last_error: None }),
+            last_view: Mutex::new(None),
         };
         if let Some(stored) = things.load() {
             let mut inner = things.lock();
@@ -216,9 +221,30 @@ impl Things {
         (v["mode"] == "cloud").then(|| v["email"].as_str().map(str::to_string)).flatten().filter(|e| !e.is_empty())
     }
 
+    /// `inner` if it is free; None while a refresh is talking to Things Cloud.
+    fn try_lock(&self) -> Option<MutexGuard<'_, Inner>> {
+        match self.inner.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(std::sync::TryLockError::Poisoned(p)) => {
+                self.inner.clear_poison();
+                Some(p.into_inner())
+            }
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+
+    fn cached_view(&self) -> Option<ThingsView> {
+        self.last_view.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     pub fn status(&self) -> ThingsStatus {
-        let inner = self.lock();
-        self.status_of(&inner)
+        if let Some(inner) = self.try_lock() {
+            return self.status_of(&inner);
+        }
+        match self.cached_view() {
+            Some(view) => view.status,
+            None => self.status_of(&self.lock()),
+        }
     }
 
     fn status_of(&self, inner: &Inner) -> ThingsStatus {
@@ -258,9 +284,14 @@ impl Things {
     }
 
     fn finish_connect(&self, stored: Stored) -> Res<ThingsStatus> {
-        self.save(&stored)?;
         let mut inner = self.lock();
+        // Saved only once the account opens, so a failed connect leaves nothing behind.
         self.open(&mut inner, &stored)?;
+        if let Err(e) = self.save(&stored) {
+            inner.engine = None;
+            inner.email = None;
+            return Err(e);
+        }
         Ok(self.status_of(&inner))
     }
 
@@ -281,6 +312,7 @@ impl Things {
         inner.email = None;
         inner.last_sync_at = None;
         inner.last_error = None;
+        *self.last_view.lock().unwrap_or_else(|p| p.into_inner()) = None;
         Ok(self.status_of(&inner))
     }
 
@@ -301,8 +333,13 @@ impl Things {
 
     /// The lists from the local copy, without contacting Things Cloud.
     pub fn view(&self) -> ThingsView {
-        let inner = self.lock();
-        self.view_of(&inner)
+        if let Some(inner) = self.try_lock() {
+            return self.view_of(&inner);
+        }
+        match self.cached_view() {
+            Some(view) => view,
+            None => self.view_of(&self.lock()),
+        }
     }
 
     /// Marks a to-do done or not done.
@@ -371,7 +408,9 @@ impl Things {
             .filter(|t| t.task_type == TaskType::Project && !t.trashed && t.status == Status::Open && !t.title.trim().is_empty())
             .map(|t| ThingsProject { id: t.id.clone(), title: t.title.clone(), area: t.area_id.as_deref().and_then(|a| snap.areas.iter().find(|x| x.id == a)).map(|a| a.title.clone()) })
             .collect();
-        ThingsView { status: self.status_of(inner), today: today.format("%Y-%m-%d").to_string(), day, evening, upcoming, later, inbox, projects }
+        let view = ThingsView { status: self.status_of(inner), today: today.format("%Y-%m-%d").to_string(), day, evening, upcoming, later, inbox, projects };
+        *self.last_view.lock().unwrap_or_else(|p| p.into_inner()) = Some(view.clone());
+        view
     }
 }
 
@@ -470,6 +509,7 @@ mod tests {
             dir: dir.path().to_path_buf(),
             account_path: dir.path().join("synthetic-account.dat"),
             inner: Mutex::new(Inner { engine: None, email: None, last_sync_at: None, last_error: None }),
+            last_view: Mutex::new(None),
         };
         std::fs::write(&things.account_path, b"synthetic account marker").unwrap();
         things.remove_account().unwrap();
@@ -492,6 +532,7 @@ mod tests {
                 last_sync_at: Some(123),
                 last_error: None,
             }),
+            last_view: Mutex::new(None),
         };
         let error = match things.disconnect() {
             Err(error) => error,

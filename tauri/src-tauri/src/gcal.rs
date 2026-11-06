@@ -493,8 +493,26 @@ impl GCal {
         s.client_id.filter(|id| !id.is_empty()).map(|id| (id, s.client_secret.unwrap_or_default()))
     }
 
+    /// Starts a new account generation. Done under the token lock and then the
+    /// cache lock, the same locks under which a fetch checks the generation before
+    /// it stores anything, so a fetch for the old account can never store after this.
     fn new_account_gen(&self) {
+        let mut access = self.access.lock().unwrap();
         self.account_gen.fetch_add(1, Ordering::AcqRel);
+        *access = None;
+        drop(access);
+        self.with_cache(|c| *c = Cache::default());
+    }
+
+    /// Runs `f` on the cache only if the account is still the one `gen` was read under.
+    fn with_cache_if(&self, gen: u64, f: impl FnOnce(&mut Cache)) -> Res<()> {
+        self.with_cache(|c| {
+            if gen != self.account_gen.load(Ordering::Acquire) {
+                return Err(err("noAccount", "The Google account changed. Try again."));
+            }
+            f(c);
+            Ok(())
+        })
     }
 
     // ---------- cache ----------
@@ -517,9 +535,17 @@ impl GCal {
 
     fn save_cache(&self) {
         let _one = self.cache_write.lock().unwrap_or_else(|p| p.into_inner());
-        let body = self.with_cache(|c| serde_json::to_vec(c).unwrap_or_default());
+        let body = self.with_cache(|c| (!c.calendars.is_empty() || !c.events.is_empty() || c.fetched_at.is_some()).then(|| serde_json::to_vec(c).unwrap_or_default()));
         // The cache only speeds up opening and offline viewing; a failed write loses nothing.
-        let _ = write_atomic(&self.cache_path, &body);
+        match body {
+            Some(body) => {
+                let _ = write_atomic(&self.cache_path, &body);
+            }
+            // Nothing cached (signed out): no file, rather than an empty one.
+            None => {
+                let _ = std::fs::remove_file(&self.cache_path);
+            }
+        }
     }
 
     // ---------- account ----------
@@ -551,7 +577,7 @@ impl GCal {
         })?;
         if changed {
             self.new_account_gen();
-            *self.access.lock().unwrap() = None;
+            self.save_cache();
         }
         Ok(self.status())
     }
@@ -595,13 +621,13 @@ impl GCal {
             return Err(err("rejected", "Calendar access wasn't granted. Connect again and tick “See your calendars”."));
         }
         self.new_account_gen();
-        self.set_access(&resp);
+        let gen = self.account_gen.load(Ordering::Acquire);
+        self.set_access(gen, &resp);
         let email = self.get_json("https://openidconnect.googleapis.com/v1/userinfo").ok().and_then(|v| str_of(&v["email"]));
         self.update(|s| {
             s.refresh_token = Some(refresh.to_string());
             s.email = email;
         })?;
-        self.with_cache(|c| *c = Cache::default());
         self.save_cache();
         *self.last_error.lock().unwrap() = None;
         Ok(self.status())
@@ -615,8 +641,6 @@ impl GCal {
             s.email = None;
             s.visibility.clear();
         })?;
-        *self.access.lock().unwrap() = None;
-        self.with_cache(|c| *c = Cache::default());
         let removed = {
             let _one = self.cache_write.lock().unwrap_or_else(|p| p.into_inner());
             match std::fs::remove_file(&self.cache_path) {
@@ -636,10 +660,16 @@ impl GCal {
         Ok(self.status())
     }
 
-    fn set_access(&self, resp: &Value) {
+    /// Caches an access token, unless the account changed since `gen` was read.
+    fn set_access(&self, gen: u64, resp: &Value) -> bool {
         let token = resp["access_token"].as_str().unwrap_or_default().to_string();
         let expires = resp["expires_in"].as_u64().unwrap_or(3000);
-        *self.access.lock().unwrap() = Some(Access { token, expires: Instant::now() + Duration::from_secs(expires.saturating_sub(60)) });
+        let mut access = self.access.lock().unwrap();
+        if gen != self.account_gen.load(Ordering::Acquire) {
+            return false;
+        }
+        *access = Some(Access { token, expires: Instant::now() + Duration::from_secs(expires.saturating_sub(60)) });
+        true
     }
 
     fn token(&self) -> Res<String> {
@@ -667,7 +697,9 @@ impl GCal {
             }
             return Err(err("sync", "Google didn't accept the sign-in. Try connecting Google Calendar again."));
         }
-        self.set_access(&resp);
+        if !self.set_access(gen, &resp) {
+            return Err(err("noAccount", "The Google account changed. Try again."));
+        }
         Ok(resp["access_token"].as_str().unwrap_or_default().to_string())
     }
 
@@ -747,10 +779,7 @@ impl GCal {
                 Err(_) => before.iter().find(|b| b.id == cal.id).map(|b| b.labels.clone()).unwrap_or_default(),
             };
         }
-        if gen != self.account_gen.load(Ordering::Acquire) {
-            return Err(err("noAccount", "The Google account changed. Try again."));
-        }
-        self.with_cache(|c| c.calendars = out.clone());
+        self.with_cache_if(gen, |c| c.calendars = out.clone())?;
         self.save_cache();
         Ok(out)
     }
@@ -852,27 +881,25 @@ impl GCal {
                 return Err(e.clone());
             }
         }
-        if gen != self.account_gen.load(Ordering::Acquire) {
-            return Err(err("noAccount", "The Google account changed. Try again."));
-        }
         events.extend(self.cached_events(&failed, min, max));
         events.sort_by(|a, b| a.start.cmp(&b.start));
-        self.store_events(min, max, &events, &done);
+        self.store_events(gen, min, max, &events, &done)?;
         Ok((events, first_err))
     }
 
     /// Replaces the cached events of these (successfully fetched) calendars in this range.
-    fn store_events(&self, min: chrono::DateTime<chrono::Utc>, max: chrono::DateTime<chrono::Utc>, events: &[CalEvent], calendars: &[String]) {
+    fn store_events(&self, gen: u64, min: chrono::DateTime<chrono::Utc>, max: chrono::DateTime<chrono::Utc>, events: &[CalEvent], calendars: &[String]) -> Res<()> {
         let now = chrono::Utc::now();
         let horizon = chrono::Duration::days(CACHE_DAYS);
-        self.with_cache(|c| {
+        self.with_cache_if(gen, |c| {
             c.events.retain(|_, e| !(calendars.contains(&e.calendar_id) && overlaps(e, min, max)) && overlaps(e, now - horizon, now + horizon));
             for e in events.iter().filter(|e| calendars.contains(&e.calendar_id)) {
                 c.events.insert(key(e), e.clone());
             }
             c.fetched_at = Some(now_ms());
-        });
+        })?;
         self.save_cache();
+        Ok(())
     }
 }
 
@@ -1015,6 +1042,23 @@ mod tests {
     }
 
     #[test]
+    fn a_fetch_for_a_signed_out_account_stores_nothing() {
+        let dir = std::env::temp_dir().join(format!("chrono-gcal-test-{}", new_id()));
+        let g = GCal::new(dir.clone());
+        let old = g.account_gen.load(Ordering::Acquire);
+        let ev = CalEvent { id: "e".into(), calendar_id: "work".into(), title: "Old account".into(), start: chrono::Utc::now().to_rfc3339(), end: (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(), all_day: false, location: None, description: None, link: None, meet: None, color: "#039be5".into(), label: None, declined: false, free: false, organizer: None, attendees: 0 };
+        let (lo, hi) = (chrono::Utc::now() - chrono::Duration::days(1), chrono::Utc::now() + chrono::Duration::days(1));
+        // Signed out while that fetch was running.
+        g.new_account_gen();
+        assert!(g.store_events(old, lo, hi, &[ev], &["work".into()]).is_err());
+        assert!(g.with_cache(|c| c.events.is_empty() && c.fetched_at.is_none()));
+        assert!(!g.set_access(old, &json!({ "access_token": "old-token", "expires_in": 3600 })), "the old account's token is not cached");
+        assert!(g.access.lock().unwrap().is_none());
+        assert!(!dir.join("calendar-cache.json").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_failed_calendar_keeps_its_cached_events() {
         let dir = std::env::temp_dir().join(format!("chrono-gcal-test-{}", new_id()));
         let g = GCal::new(dir.clone());
@@ -1039,8 +1083,9 @@ mod tests {
         };
         let (keep, gone) = (ev("work", "standup"), ev("home", "old"));
         let (lo, hi) = (chrono::Utc::now() - chrono::Duration::days(1), chrono::Utc::now() + chrono::Duration::days(1));
-        g.store_events(lo, hi, &[keep.clone(), gone], &["work".into(), "home".into()]);
-        g.store_events(lo, hi, &[], &["home".into()]);
+        let gen = g.account_gen.load(Ordering::Acquire);
+        g.store_events(gen, lo, hi, &[keep.clone(), gone], &["work".into(), "home".into()]).unwrap();
+        g.store_events(gen, lo, hi, &[], &["home".into()]).unwrap();
         let left = g.cached_events(&HashSet::from(["work".to_string(), "home".to_string()]), lo, hi);
         assert_eq!(left, vec![keep]);
         let _ = std::fs::remove_dir_all(dir);

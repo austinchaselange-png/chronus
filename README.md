@@ -25,7 +25,7 @@ Run the Rust library tests and isolated JavaScript regression tests from the rep
 
 ```powershell
 cargo test --manifest-path tauri/src-tauri/Cargo.toml --lib
-node --test tauri/tests/away-fill.test.cjs tauri/tests/calendar-dst.test.cjs tauri/tests/starter-data.test.cjs tauri/tests/quick-log-hotkey.test.cjs
+node --test tauri/tests/autocomplete.test.cjs tauri/tests/away-fill.test.cjs tauri/tests/calendar-dst.test.cjs tauri/tests/starter-data.test.cjs tauri/tests/quick-log-hotkey.test.cjs
 ```
 
 The isolated UI smoke checks use a local browser profile and fixtures. They do not use the installed application profile:
