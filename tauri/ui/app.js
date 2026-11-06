@@ -968,6 +968,11 @@ function scrollToTodayOrLatest() { scrollToToday('auto'); }
 // Neighbouring half-hours draw as one block only when they match in every way that
 // shows: activity, second activity, pre-planned and note. A stretch with its own note
 // (or none, inside a noted block) therefore reads as its own piece of the same activity.
+// The shared diagonal ignores notes: a note on one half-hour of a run (which splits
+// the rounded block) must not break the diagonal across the run.
+function sameSplit(day, a, b) { if (b < 0 || b >= Core.SLOT_COUNT)
+    return false; const va = day.slots[a]; if (!va || va === 'X' || va !== day.slots[b])
+    return false; return (day.secondarySlots?.[a] ?? null) === (day.secondarySlots?.[b] ?? null) && Boolean(day.planned?.[a]) === Boolean(day.planned?.[b]); }
 function sameRun(day, a, b) { if (b < 0 || b >= Core.SLOT_COUNT)
     return false; const va = day.slots[a], vb = day.slots[b]; if (!va || va === 'X' || va !== vb)
     return false; return (day.secondarySlots?.[a] ?? null) === (day.secondarySlots?.[b] ?? null) && Boolean(day.planned?.[a]) === Boolean(day.planned?.[b]) && (day.notes[a] || null) === (day.notes[b] || null); }
@@ -979,16 +984,16 @@ function runClasses(day, index) { const value = day.slots[index]; if (!value || 
 // and position in the run (--rl, --rp) so its background slice lines up with its
 // neighbours, and the codes sit at the two ends: primary first, secondary last.
 function splitRun(day, index) { const value = day.slots[index]; if (!value || value === 'X' || !Core.validSecondary(value, day.secondarySlots?.[index] ?? null))
-    return null; let start = index, end = index; while (sameRun(day, start, start - 1))
-    start--; while (sameRun(day, end, end + 1))
+    return null; let start = index, end = index; while (sameSplit(day, start, start - 1))
+    start--; while (sameSplit(day, end, end + 1))
     end++; return { start, end, length: end - start + 1, position: index - start }; }
 function splitStyle(run) { return run && run.length > 1 ? `--rl:${run.length};--rp:${run.position}` : ''; }
 function cellCodes(day, index, run = splitRun(day, index)) { if (!state.preferences.showCodes)
     return ''; const value = day.slots[index]; if (!run)
     return esc(value ?? ''); const secondary = day.secondarySlots[index], primaryCode = `<span class="primary-code">${esc(value)}</span>`, secondaryCode = `<span class="secondary-code">${esc(secondary)}</span>`; if (run.length === 1)
     return primaryCode + secondaryCode; return run.position === 0 ? primaryCode : run.position === run.length - 1 ? secondaryCode : ''; }
-function syncSplitRuns(day, index) { let start = Math.max(0, index - 1), end = Math.min(Core.SLOT_COUNT - 1, index + 1); while (start > 0 && sameRun(day, start, start - 1))
-    start--; while (end < Core.SLOT_COUNT - 1 && sameRun(day, end, end + 1))
+function syncSplitRuns(day, index) { let start = Math.max(0, index - 1), end = Math.min(Core.SLOT_COUNT - 1, index + 1); while (start > 0 && sameSplit(day, start, start - 1))
+    start--; while (end < Core.SLOT_COUNT - 1 && sameSplit(day, end, end + 1))
     end++; for (let i = start; i <= end; i++) {
     const cell = cellByKey(`${day.date}|${i}`);
     if (!cell)
