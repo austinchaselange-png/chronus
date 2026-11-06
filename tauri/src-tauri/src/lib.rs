@@ -15,7 +15,7 @@ pub mod repository;
 pub mod things;
 pub mod tray;
 
-use integrity::{compare_payloads, validate_payload, CURRENT_SCHEMA};
+use integrity::{compare_payloads, restore_days_before, trim_days_before, validate_payload, CURRENT_SCHEMA, LOAD_FROM};
 use platform::Kind;
 use repository::{Repository, SaveOptions};
 use serde_json::{json, Value};
@@ -103,7 +103,7 @@ fn initial_payload() -> Res<Value> {
 #[tauri::command]
 async fn store_load(app: Shared<'_>) -> Res<Option<Value>> {
     let repo = app.repo.clone();
-    blocking(move || repo.lock().unwrap().load()).await
+    blocking(move || Ok(repo.lock().unwrap().load()?.map(|payload| trim_days_before(&payload, LOAD_FROM)))).await
 }
 
 #[tauri::command]
@@ -113,7 +113,7 @@ async fn store_load_state(app: Shared<'_>) -> Res<Value> {
     blocking(move || {
         let mut repo = app.repo.lock().unwrap();
         let generation = app.generation.load(Ordering::SeqCst);
-        let payload = repo.load()?;
+        let payload = repo.load()?.map(|payload| trim_days_before(&payload, LOAD_FROM));
         Ok(json!({ "payload": payload, "generation": generation }))
     })
     .await
@@ -153,8 +153,19 @@ async fn store_save_raw(handle: AppHandle, app: Shared<'_>, request: tauri::ipc:
     .await
 }
 
+/// The page only holds days from LOAD_FROM on; this puts the stored earlier
+/// days back so a save, export or recovery point always has the whole history.
+fn with_stored_history(repo: &Mutex<Repository>, mut payload: Value) -> Res<Value> {
+    if let Some(stored) = repo.lock().unwrap().load()? {
+        restore_days_before(&stored, &mut payload, LOAD_FROM);
+    }
+    Ok(payload)
+}
+
 fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Value) -> Res<Value> {
     {
+        // An import is a whole tracker and replaces the history too.
+        let payload = if metadata.get("source").and_then(Value::as_str) == Some("import") { payload } else { with_stored_history(&app.repo, payload)? };
         let validation = validate_payload(&payload);
         if !validation.valid {
             return Err(format!("Refusing to save invalid tracker data: {}", validation.errors.join(" ")));
@@ -255,6 +266,7 @@ async fn recovery_create(app: Shared<'_>, payload: Option<Value>) -> Res<Option<
 async fn recovery_keep_unsaved(app: Shared<'_>, payload: Value) -> Res<Value> {
     let repo = app.repo.clone();
     blocking(move || {
+        let payload = with_stored_history(&repo, payload)?;
         let validation = validate_payload(&payload);
         if !validation.valid {
             return Err(format!("Those edits can't be kept: {}", validation.errors.join(" ")));
@@ -270,6 +282,9 @@ async fn recovery_restore(app: Shared<'_>, revision_id: String) -> Res<Value> {
     blocking(move || {
         let mut repo = app.repo.lock().unwrap();
         let mut restored = repo.restore(&revision_id)?;
+        if let Some(payload) = restored.get("payload") {
+            restored["payload"] = trim_days_before(payload, LOAD_FROM);
+        }
         // A restore replaces the tracker too: saves queued against the old data are refused.
         // The page adopts the new generation with the restored payload, so its next edit saves.
         let generation = app.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -363,8 +378,10 @@ async fn app_open_data_folder(app: Shared<'_>) -> Res<String> {
 // ---------- files ----------
 
 #[tauri::command]
-async fn file_export(handle: AppHandle, payload: Value) -> Res<Value> {
+async fn file_export(handle: AppHandle, app: Shared<'_>, payload: Value) -> Res<Value> {
+    let repo = app.repo.clone();
     blocking(move || {
+        let payload = with_stored_history(&repo, payload)?;
         let validation = validate_payload(&payload);
         if !validation.valid {
             return Err(format!("Cannot export invalid tracker data: {}", validation.errors.join(" ")));
@@ -591,8 +608,30 @@ async fn things_schedule(t: ThingsState<'_>, id: String, when: String, base_rev:
 }
 
 #[tauri::command]
-async fn things_create(t: ThingsState<'_>, title: String, evening: bool) -> things::Res<things::ThingsView> {
-    things_blocking(&t, move |t| t.create(title, evening)).await
+async fn things_create(t: ThingsState<'_>, title: String, evening: bool, when: Option<String>, notes: Option<String>) -> things::Res<things::ThingsView> {
+    things_blocking(&t, move |t| t.create(title, evening, when, notes)).await
+}
+
+/// `deadline`: left out keeps it, null clears it, "YYYY-MM-DD" sets it.
+#[tauri::command]
+async fn things_update(t: ThingsState<'_>, id: String, base_rev: Option<u64>, title: Option<String>, notes: Option<String>, deadline: Option<Value>) -> things::Res<things::ThingsView> {
+    let deadline = deadline.map(|d| d.as_str().map(str::to_string));
+    things_blocking(&t, move |t| t.update(id, base_rev, title, notes, deadline)).await
+}
+
+#[tauri::command]
+async fn things_set_trashed(t: ThingsState<'_>, id: String, trashed: bool, base_rev: Option<u64>) -> things::Res<things::ThingsView> {
+    things_blocking(&t, move |t| t.set_trashed(id, trashed, base_rev)).await
+}
+
+#[tauri::command]
+async fn things_set_canceled(t: ThingsState<'_>, id: String, canceled: bool, base_rev: Option<u64>) -> things::Res<things::ThingsView> {
+    things_blocking(&t, move |t| t.set_canceled(id, canceled, base_rev)).await
+}
+
+#[tauri::command]
+async fn things_add_checklist(t: ThingsState<'_>, task_id: String, title: String) -> things::Res<things::ThingsView> {
+    things_blocking(&t, move |t| t.add_checklist(task_id, title)).await
 }
 
 /// Weekly Review › Export PNG: asks where to save the image the page drew.
@@ -1057,6 +1096,10 @@ pub fn run() {
             things_set_checklist,
             things_schedule,
             things_create,
+            things_update,
+            things_set_trashed,
+            things_set_canceled,
+            things_add_checklist,
             things_open,
             macrotrack::macro_load,
             macrotrack::macro_apply,

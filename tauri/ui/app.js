@@ -246,8 +246,8 @@ function ensureDaysThroughToday() {
     const today = localDateKey();
     let last = state.days.map(d => d.date).sort().at(-1);
     if (!last) {
-        // An empty tracker starts with the current calendar year.
-        last = `${today.slice(0, 4)}-01-01`;
+        // An empty tracker starts with the current calendar year, but never before the load window.
+        last = `${today.slice(0, 4)}-01-01` < Core.LOAD_FROM ? Core.LOAD_FROM : `${today.slice(0, 4)}-01-01`;
         state.days.push(emptyDay(last));
     }
     else if (today <= last)
@@ -2208,6 +2208,9 @@ async function restoreBackup() { if (!await confirmDialog('Restore from a backup
         await alertDialog('The backup couldn’t be restored', reloaded ? 'Chronus reloaded the tracker currently saved on disk.' : 'Chronus could not reload the saved tracker. Keep this window open and export a copy if needed.', 'The restore did not complete.');
         return;
     }
+    // The whole backup was saved; from here on the page only holds the load window.
+    Core.trimDaysBeforeLoadWindow(state);
+    dayIndexSource = null;
     editHistory = Core.createEditHistory(100);
     resetSelection();
     selectedPeriod = state.preferences.overviewPeriod;

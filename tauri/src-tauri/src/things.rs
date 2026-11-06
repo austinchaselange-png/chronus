@@ -78,6 +78,8 @@ pub struct ThingsItem {
     pub checklist: Vec<ChecklistItem>,
     pub has_notes: bool,
     pub notes: String,
+    /// The notes were cut to fit the panel, so they can only be edited in Things 3.
+    pub notes_truncated: bool,
     pub repeats: bool,
     /// Shown in Today because its deadline has come, not because it was scheduled.
     pub due_only: bool,
@@ -140,6 +142,31 @@ pub struct Things {
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
+}
+
+/// A real calendar day as YYYY-MM-DD.
+fn valid_day(s: &str) -> Res<String> {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").map(|d| d.format("%Y-%m-%d").to_string()).map_err(|_| err("invalid", "That isn't a valid date."))
+}
+
+/// The panel's names for where a to-do goes.
+fn parse_when(when: &str, today: NaiveDate) -> Res<When> {
+    Ok(match when {
+        "today" => When::Today,
+        "evening" => When::Evening,
+        "tomorrow" => When::Date { date: (today + Duration::days(1)).format("%Y-%m-%d").to_string() },
+        "anytime" => When::Anytime,
+        "someday" => When::Someday,
+        "inbox" => When::Inbox,
+        day => {
+            let date = valid_day(day).map_err(|_| err("invalid", "Unknown day."))?;
+            if date.as_str() <= today.format("%Y-%m-%d").to_string().as_str() {
+                When::Today
+            } else {
+                When::Date { date }
+            }
+        }
+    })
 }
 
 fn ctx() -> Ctx {
@@ -356,29 +383,31 @@ impl Things {
         self.write(Mutation::UpdateChecklistItem { id, base_rev, title: None, completed: Some(done) })
     }
 
-    /// Moves a to-do to Today, This Evening, Tomorrow or Someday.
+    /// Moves a to-do to Today, This Evening, Tomorrow, Anytime, Someday, the
+    /// Inbox, or a day ("YYYY-MM-DD", today or later).
     pub fn schedule(&self, id: String, when: String, base_rev: Option<u64>) -> Res<ThingsView> {
-        let when = match when.as_str() {
-            "today" => When::Today,
-            "evening" => When::Evening,
-            "tomorrow" => When::Date { date: (Local::now().date_naive() + Duration::days(1)).format("%Y-%m-%d").to_string() },
-            "someday" => When::Someday,
-            _ => return Err(err("invalid", "Unknown day.")),
-        };
+        let when = parse_when(&when, Local::now().date_naive())?;
         self.write(Mutation::Schedule { id, base_rev, when, reminder: None })
     }
 
-    /// Adds a to-do to Today (or This Evening).
-    pub fn create(&self, title: String, evening: bool) -> Res<ThingsView> {
+    /// Adds a to-do. `when` is any value `schedule` takes; without one it goes
+    /// to Today (or This Evening).
+    pub fn create(&self, title: String, evening: bool, when: Option<String>, notes: Option<String>) -> Res<ThingsView> {
         let title = title.trim().to_string();
         if title.is_empty() {
             return Err(err("invalid", "Type a to-do first."));
         }
         let title: String = title.chars().take(500).collect();
+        let when = match when.as_deref() {
+            Some(w) => parse_when(w, Local::now().date_naive())?,
+            None if evening => When::Evening,
+            None => When::Today,
+        };
+        let notes: String = notes.unwrap_or_default().trim().chars().take(NOTES_MAX).collect();
         self.write(Mutation::CreateTask {
             title,
-            notes: String::new(),
-            when: Some(if evening { When::Evening } else { When::Today }),
+            notes,
+            when: Some(when),
             deadline: None,
             area_id: None,
             project_id: None,
@@ -389,6 +418,45 @@ impl Things {
             repeat: None,
             reminder: None,
         })
+    }
+
+    /// Renames a to-do, replaces its notes, or sets or clears its deadline.
+    /// Fields left out are not changed.
+    pub fn update(&self, id: String, base_rev: Option<u64>, title: Option<String>, notes: Option<String>, deadline: Option<Option<String>>) -> Res<ThingsView> {
+        let title = match title {
+            Some(t) if t.trim().is_empty() => return Err(err("invalid", "A to-do needs a title.")),
+            Some(t) => Some(t.trim().chars().take(500).collect::<String>()),
+            None => None,
+        };
+        if let Some(n) = &notes {
+            if n.chars().count() > NOTES_MAX {
+                return Err(err("invalid", "Those notes are too long to edit here. Open the to-do in Things 3."));
+            }
+        }
+        let deadline = match deadline {
+            Some(Some(d)) => Some(Some(valid_day(&d)?)),
+            other => other,
+        };
+        self.write(Mutation::UpdateTask { id, base_rev, title, notes: notes.map(|n| n.trim_end().to_string()), deadline, tag_ids: None })
+    }
+
+    /// Moves a to-do to the Trash, or back out of it (undo).
+    pub fn set_trashed(&self, id: String, trashed: bool, base_rev: Option<u64>) -> Res<ThingsView> {
+        self.write(Mutation::SetTrashed { id, base_rev, trashed })
+    }
+
+    /// Marks a to-do canceled (or open again).
+    pub fn set_canceled(&self, id: String, canceled: bool, base_rev: Option<u64>) -> Res<ThingsView> {
+        self.write(Mutation::SetStatus { id, base_rev, status: if canceled { StatusArg::Canceled } else { StatusArg::Open } })
+    }
+
+    /// Adds a checklist item to the end of a to-do's checklist.
+    pub fn add_checklist(&self, task_id: String, title: String) -> Res<ThingsView> {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return Err(err("invalid", "Type a checklist item first."));
+        }
+        self.write(Mutation::AddChecklistItem { task_id, title: title.chars().take(500).collect() })
     }
 
     fn write(&self, m: Mutation) -> Res<ThingsView> {
@@ -460,6 +528,7 @@ fn lists(snap: &Snapshot, today: NaiveDate) -> (Vec<ThingsItem>, Vec<ThingsItem>
             checklist: checklist.iter().map(|c| ChecklistItem { id: c.id.clone(), rev: c.rev, title: c.title.clone(), done: c.completed }).collect(),
             has_notes: !t.notes.trim().is_empty(),
             notes: t.notes.trim().chars().take(NOTES_MAX).collect(),
+            notes_truncated: t.notes.trim().chars().count() > NOTES_MAX,
             repeats: t.repeat.is_some(),
             due_only: due(t) && !scheduled_today(t),
         }
@@ -645,5 +714,80 @@ mod real_cache {
         let (day, evening, upcoming, later, _inbox) = lists(&snap, Local::now().date_naive());
         println!("tasks in cache: {}; today: {} (+{} evening); upcoming days: {} ({} to-dos); later: {}; format problems: {}",
             snap.tasks.len(), day.len(), evening.len(), upcoming.len(), upcoming.iter().map(|g| g.items.len()).sum::<usize>(), later, e.format_problems().len());
+    }
+}
+
+#[cfg(test)]
+mod editing_tests {
+    use super::*;
+    use things_cloud::fake::FakeCloud;
+    use things_cloud::{id, Item};
+
+    fn things_with(items: Vec<Item>) -> Things {
+        let dir = std::env::temp_dir().join(format!("chrono-things-test-{}", id::new_id()));
+        let fake = std::sync::Arc::new(FakeCloud::persistent(dir.join("history.json"), move || vec![items]));
+        let cache = Cache::open(&dir.join("c.sqlite")).unwrap();
+        let mut e = Engine::open(fake.clone(), fake.history_key(), cache, WritePolicy { writes: true, destructive: false }).unwrap();
+        e.sync().unwrap();
+        Things {
+            dir: dir.clone(),
+            account_path: dir.join("synthetic-account.dat"),
+            inner: Mutex::new(Inner { engine: Some(e), email: Some("synthetic@example.test".into()), last_sync_at: None, last_error: None }),
+            last_view: Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn when_values_the_panel_sends() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
+        assert_eq!(parse_when("inbox", today).unwrap(), When::Inbox);
+        assert_eq!(parse_when("anytime", today).unwrap(), When::Anytime);
+        assert_eq!(parse_when("tomorrow", today).unwrap(), When::Date { date: "2026-11-07".into() });
+        assert_eq!(parse_when("2026-12-25", today).unwrap(), When::Date { date: "2026-12-25".into() });
+        assert_eq!(parse_when("2026-11-06", today).unwrap(), When::Today, "today's date means Today");
+        assert!(parse_when("2026-02-30", today).is_err());
+        assert!(parse_when("next week", today).is_err());
+    }
+
+    #[test]
+    fn rename_notes_deadline_checklist_trash_and_cancel() {
+        let today = Local::now().date_naive();
+        let ts = |d: NaiveDate| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
+        let task = id::new_id();
+        let things = things_with(vec![Item::new(&task, "Task6", 0, json!({ "tt": "Lab", "st": 1, "sr": ts(today), "tir": ts(today) }))]);
+        let find = |v: &ThingsView| v.day.iter().chain(v.evening.iter()).chain(v.inbox.iter()).chain(v.upcoming.iter().flat_map(|g| g.items.iter())).find(|i| i.id == task).cloned();
+
+        let v = things.update(task.clone(), None, Some("  Lab report ".into()), Some("Bring goggles".into()), None).unwrap();
+        let it = find(&v).unwrap();
+        assert_eq!(it.title, "Lab report");
+        assert_eq!(it.notes, "Bring goggles");
+        assert!(!it.notes_truncated);
+        assert!(things.update(task.clone(), None, Some("   ".into()), None, None).is_err(), "a blank title is refused");
+
+        let due = (today + Duration::days(5)).format("%Y-%m-%d").to_string();
+        let v = things.update(task.clone(), None, None, None, Some(Some(due.clone()))).unwrap();
+        assert_eq!(find(&v).unwrap().deadline.as_deref(), Some(due.as_str()));
+        let v = things.update(task.clone(), None, None, None, Some(None)).unwrap();
+        assert_eq!(find(&v).unwrap().deadline, None);
+
+        let v = things.add_checklist(task.clone(), "Step 1".into()).unwrap();
+        assert_eq!(find(&v).unwrap().checklist.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Step 1"]);
+
+        let v = things.schedule(task.clone(), "inbox".into(), None).unwrap();
+        assert!(v.inbox.iter().any(|i| i.id == task));
+        let later = (today + Duration::days(3)).format("%Y-%m-%d").to_string();
+        let v = things.schedule(task.clone(), later.clone(), None).unwrap();
+        assert!(v.upcoming.iter().any(|g| g.date == later && g.items.iter().any(|i| i.id == task)));
+
+        let v = things.set_trashed(task.clone(), true, None).unwrap();
+        assert!(find(&v).is_none(), "a trashed to-do leaves every list");
+        let v = things.set_trashed(task.clone(), false, None).unwrap();
+        assert!(find(&v).is_some(), "undo brings it back");
+
+        let v = things.create("Inbox idea".into(), false, Some("inbox".into()), None).unwrap();
+        assert!(v.inbox.iter().any(|i| i.title == "Inbox idea"));
+
+        let v = things.set_canceled(task.clone(), true, None).unwrap();
+        assert!(find(&v).is_none());
     }
 }

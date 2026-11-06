@@ -11,6 +11,36 @@ use std::path::{Path, PathBuf};
 
 pub const CURRENT_SCHEMA: i64 = 7;
 pub const SLOT_COUNT: usize = 48;
+/// Chronus 1.0.2 and later only load days from this date on, so the page starts
+/// fast. Earlier days stay in the stored tracker: every save puts them back.
+pub const LOAD_FROM: &str = "2026-11-04";
+
+fn day_date(day: &Value) -> &str {
+    day.get("date").and_then(Value::as_str).unwrap_or("")
+}
+
+/// A copy of the tracker with only the days on or after `cutoff`, for the page.
+pub fn trim_days_before(payload: &Value, cutoff: &str) -> Value {
+    let mut out = payload.clone();
+    if let Some(Value::Array(days)) = out.get_mut("days") {
+        days.retain(|day| day_date(day) >= cutoff);
+    }
+    out
+}
+
+/// Puts the stored days before `cutoff` back into a tracker the page sends,
+/// replacing whatever the page held for those dates. The page never loads them,
+/// so the stored copy is always the right one.
+pub fn restore_days_before(stored: &Value, payload: &mut Value, cutoff: &str) {
+    let Some(Value::Array(stored_days)) = stored.get("days") else { return };
+    let Some(Value::Array(days)) = payload.get_mut("days") else { return };
+    let mut merged: Vec<Value> = stored_days.iter().filter(|day| day_date(day) < cutoff).cloned().collect();
+    if merged.is_empty() && days.iter().all(|day| day_date(day) >= cutoff) {
+        return;
+    }
+    merged.extend(days.drain(..).filter(|day| day_date(day) >= cutoff));
+    *days = merged;
+}
 
 fn valid_color(value: &Value) -> bool {
     let s = js_string(value);
@@ -655,4 +685,35 @@ pub fn atomic_write_verified(path: &Path, payload: &Value) -> Result<WriteResult
         return Err(error);
     }
     Ok(WriteResult { saved_at: now_iso(), checksum: expected, summary: serialized_validation.summary, bytes })
+}
+
+#[cfg(test)]
+mod load_window_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tracker(dates: &[&str], code: &str) -> Value {
+        json!({ "days": dates.iter().map(|d| json!({ "date": d, "slots": [code] })).collect::<Vec<_>>() })
+    }
+
+    #[test]
+    fn trimming_keeps_only_days_from_the_cutoff() {
+        let full = tracker(&["2026-10-01", "2026-11-03", "2026-11-04", "2027-02-01"], "S");
+        let trimmed = trim_days_before(&full, LOAD_FROM);
+        let dates: Vec<&str> = trimmed["days"].as_array().unwrap().iter().map(day_date).collect();
+        assert_eq!(dates, ["2026-11-04", "2027-02-01"]);
+        assert_eq!(full["days"].as_array().unwrap().len(), 4, "the stored copy is untouched");
+    }
+
+    #[test]
+    fn saving_puts_the_earlier_stored_days_back() {
+        let stored = tracker(&["2026-10-01", "2026-11-03", "2026-11-04"], "S");
+        // The page edited Nov 4 and (wrongly) held an empty Nov 3.
+        let mut page = json!({ "days": [{ "date": "2026-11-03", "slots": [null] }, { "date": "2026-11-04", "slots": ["W"] }] });
+        restore_days_before(&stored, &mut page, LOAD_FROM);
+        let days = page["days"].as_array().unwrap();
+        assert_eq!(days.iter().map(day_date).collect::<Vec<_>>(), ["2026-10-01", "2026-11-03", "2026-11-04"]);
+        assert_eq!(days[1]["slots"][0], "S", "stored history wins before the cutoff");
+        assert_eq!(days[2]["slots"][0], "W", "the page's edit wins from the cutoff on");
+    }
 }
