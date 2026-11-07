@@ -1,0 +1,236 @@
+'use strict';
+
+// Plain-English quick log (Beta, 1.0.3). In the Ctrl+Alt+L box, type things like
+//   "2-4pm study, 4:30 gym 1h, slept 11-7"   "yesterday 9 to noon work"   "last 2h reading"
+// and Chronus shows what it understood; Enter logs it all as one undoable edit.
+// Times in the future are logged as planned.
+(function (root) {
+  const DAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const FILLER = new Set(['from', 'to', 'at', 'for', 'i', 'was', 'were', 'did', 'do', 'spent', 'spend', 'the', 'a', 'an', 'of', 'on', 'in', 'my', 'some', 'and', 'then', 'log', 'logged', 'doing', 'last', 'past', 'until', 'till', 'til', 'about', 'around', 'had', 'went', 'go', 'with', 'this', 'morning', 'afternoon', 'evening', 'night', 'tonight', 'today', 'yesterday', 'h', 'hr', 'hrs', 'hour', 'hours', 'min', 'mins', 'minutes', 'm']);
+  const IRREGULAR = { slept: 'sleep', ate: 'eat', ran: 'run', swam: 'swim', read: 'read', wrote: 'write', drove: 'drive', went: 'go', met: 'meet', taught: 'teach', studied: 'study', napped: 'nap', played: 'play' };
+  const pad = n => String(n).padStart(2, '0');
+  const key = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const addDays = (k, n) => { const d = new Date(`${k}T12:00:00`); d.setDate(d.getDate() + n); return key(d); };
+
+  function stem(word) {
+    const w = word.toLowerCase();
+    if (IRREGULAR[w]) return IRREGULAR[w];
+    if (w.length > 5 && w.endsWith('ing')) return w.slice(0, -3).replace(/(.)\1$/, '$1');
+    if (w.length > 4 && w.endsWith('ed')) return w.slice(0, -2).replace(/(.)\1$/, '$1');
+    if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
+    return w;
+  }
+
+  /** The activity that `text` names best, or null. */
+  function matchActivity(text, categories) {
+    const raw = text.toLowerCase().replace(/[^\p{L}\p{N}\s/&+-]/gu, ' ').trim();
+    if (!raw) return null;
+    const words = raw.split(/\s+/).filter(w => !FILLER.has(w));
+    if (!words.length) return null;
+    const phrase = words.join(' '), stems = words.map(stem);
+    let best = null;
+    for (const c of categories) {
+      const name = String(c.name || '').toLowerCase(), code = String(c.code).toLowerCase();
+      const nameStems = name.split(/[\s/&+-]+/).filter(Boolean).map(stem);
+      let score = 0;
+      if (words.includes(code) && !/^\d+$/.test(code)) score = 100;
+      if (phrase === name) score = Math.max(score, 95);
+      else if (name.startsWith(phrase) && phrase.length >= 3) score = Math.max(score, 85);
+      else if (phrase.includes(name) && name.length >= 3) score = Math.max(score, 80);
+      const overlap = stems.filter(s => nameStems.includes(s)).length;
+      if (overlap) score = Math.max(score, 50 + 40 * overlap / Math.max(nameStems.length, stems.length));
+      if (!score && stems.some(s => s.length >= 3 && nameStems.some(n => n.startsWith(s) || s.startsWith(n)))) score = 45;
+      if (score && (!best || score > best.score)) best = { score, category: c };
+    }
+    return best && best.score >= 45 ? best.category : null;
+  }
+
+  const MERIDIEM = /^(a|am|a\.m\.|p|pm|p\.m\.)$/i;
+  const isPm = m => /^p/i.test(m || '');
+
+  /** 12-hour clock with or without am/pm (and 24-hour times) → minutes after midnight. */
+  function resolve(h, m, mer, other) {
+    if (h > 12 || (h === 0)) return h * 60 + m;
+    if (mer) return ((h % 12) + (isPm(mer) ? 12 : 0)) * 60 + m;
+    if (other) {
+      // "2-4pm": the start takes the end's half of the day unless that would put it after the end.
+      const pm = isPm(other.mer) && (other.h === 12 ? h === 12 : h <= other.h && h !== 12);
+      return ((h % 12) + (pm ? 12 : 0)) * 60 + m;
+    }
+    // No am/pm anywhere: waking hours. 7–11 is morning, 12 is noon, 1–6 is afternoon.
+    return ((h % 12) + (h >= 7 && h <= 11 ? 0 : 12)) * 60 + m;
+  }
+
+  function parseSegment(segment, ctx) {
+    let text = ` ${segment.toLowerCase()} `.replace(/\bnoon\b/g, ' 12pm ').replace(/\bmidnight\b/g, ' 12am ');
+    // Day
+    let date = null;
+    if (/\byesterday\b/.test(text)) date = addDays(ctx.today, -1);
+    else if (/\btoday\b|\btonight\b/.test(text)) date = ctx.today;
+    else {
+      const dn = DAY_NAMES.findIndex(n => new RegExp(`\\b(${n}|${n.slice(0, 3)})\\b`).test(text));
+      if (dn >= 0) {
+        const todayIdx = new Date(`${ctx.today}T12:00:00`).getDay();
+        date = addDays(ctx.today, -((todayIdx - dn + 7) % 7));
+      }
+    }
+    // Duration
+    let duration = null;
+    const dur = /(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hour|hours)\b(?:\s*(\d+)\s*(?:m|min|mins|minutes)\b)?|(\d+)\s*(?:m|min|mins|minutes)\b/.exec(text);
+    if (dur) {
+      duration = dur[3] ? Number(dur[3]) : Math.round(Number(dur[1]) * 60 + Number(dur[2] || 0));
+      text = text.replace(dur[0], ' ');
+    }
+    // Time range, then a single start time
+    const T = '(\\d{1,2})(?::(\\d{2}))?\\s*(a\\.m\\.|p\\.m\\.|am|pm|a|p)?';
+    const range = new RegExp(`(?:\\bfrom\\s+)?\\b${T}\\s*(?:-|–|—|\\bto\\b|\\buntil\\b|\\btill\\b|\\btil\\b)\\s*${T}(?![\\d:])`).exec(text);
+    let start = null, end = null;
+    if (range) {
+      const a = { h: Number(range[1]), m: Number(range[2] || 0), mer: range[3] }, b = { h: Number(range[4]), m: Number(range[5] || 0), mer: range[6] };
+      if (a.h > 24 || b.h > 24 || a.m > 59 || b.m > 59) return { error: `“${segment.trim()}” has a time that doesn’t exist.` };
+      const ah = a.h % 12, bh = b.h % 12, bare = !a.mer && !b.mer && a.h >= 1 && a.h <= 12 && b.h >= 1 && b.h <= 12;
+      if (bare && b.h === 12 && a.h >= 7 && a.h < 12) {
+        // "11-12": morning to noon.
+        start = a.h * 60 + a.m; end = 12 * 60 + b.m;
+      } else if (bare && bh < ah && ah >= 7 && bh >= 1 && bh <= 6) {
+        // "9-5", "11-1": morning to afternoon.
+        start = ah * 60 + a.m; end = (bh + 12) * 60 + b.m;
+      } else if (bare && (bh < ah || (bh === ah && b.m <= a.m))) {
+        // "11-7": overnight, evening to morning.
+        start = (ah + 12) * 60 + a.m; end = bh * 60 + b.m + 24 * 60;
+      } else {
+        end = resolve(b.h, b.m, b.mer, a.mer ? { h: a.h, mer: a.mer } : null);
+        start = resolve(a.h, a.m, a.mer, b.mer ? { h: b.h, mer: b.mer } : null);
+        if (!b.mer && a.mer && end <= start) end += 12 * 60; // "11am-1" means 1 PM
+        if (end <= start) end += 24 * 60;
+      }
+      text = text.replace(range[0], ' ');
+    } else {
+      const single = new RegExp(`\\b(?:at|from)?\\s*(\\d{1,2}):(\\d{2})\\s*(am|pm|a|p)?\\b|\\b(?:at|from)?\\s*(\\d{1,2})\\s*(am|pm)\\b|\\bat\\s+(\\d{1,2})\\b`).exec(text);
+      if (single) {
+        const h = Number(single[1] ?? single[4] ?? single[6]), m = Number(single[2] || 0), mer = single[3] || single[5];
+        if (h > 24 || m > 59) return { error: `“${segment.trim()}” has a time that doesn’t exist.` };
+        start = resolve(h, m, mer, null);
+        if (!duration) return { error: `How long was “${segment.trim()}”? Add a length (1h, 45m) or an end time.` };
+        end = start + duration;
+        text = text.replace(single[0], ' ');
+      } else if (duration) {
+        // "last 2h reading", "1h gym": ending now.
+        end = ctx.nowMinutes; start = end - duration;
+        if (!date) date = ctx.today;
+      }
+    }
+    if (start == null) return null; // no time: not something to log
+    if (end - start < 15) return { error: `“${segment.trim()}” is shorter than a quarter of an hour.` };
+    if (end - start > 24 * 60) return { error: `“${segment.trim()}” is longer than a day.` };
+    const category = matchActivity(text, ctx.categories);
+    if (!category) {
+      const what = text.replace(/\s+/g, ' ').trim();
+      return { error: what ? `Which activity is “${what}”?` : `“${segment.trim()}” needs an activity.` };
+    }
+    // No day said: overnight ranges and times later than now (by more than an hour)
+    // that would end tomorrow belong to the night that just ended.
+    if (!date) {
+      date = ctx.today;
+      if (end > 24 * 60 && end - 24 * 60 <= ctx.nowMinutes + 60) date = addDays(ctx.today, -1);
+    }
+    while (start < 0) { start += 24 * 60; end += 24 * 60; date = addDays(date, -1); }
+    // Split into cells, per date. A cell counts when the range covers at least half of it.
+    const cells = [];
+    for (let slot = Math.floor(start / 30); slot * 30 < end; slot++) {
+      const from = Math.max(start, slot * 30), to = Math.min(end, slot * 30 + 30);
+      if (to - from < 15) continue;
+      const dayOffset = Math.floor(slot / 48);
+      cells.push({ date: addDays(date, dayOffset), index: slot % 48 });
+    }
+    if (!cells.length) return { error: `“${segment.trim()}” doesn’t cover a half-hour.` };
+    return { entry: { code: category.code, name: category.name, startDate: date, start, end, cells, text: segment.trim() } };
+  }
+
+  /** { entries, errors } for a whole line. */
+  function parse(input, ctx) {
+    const now = ctx.now || new Date();
+    const full = { categories: (ctx.categories || []).filter(c => c.code !== 'X' && c.active !== false), today: ctx.today || key(now), nowMinutes: now.getHours() * 60 + now.getMinutes() };
+    const entries = [], errors = [];
+    for (const segment of String(input || '').split(/[,;\n]+|\s+(?:and then|then)\s+/i)) {
+      if (!segment.trim()) continue;
+      const r = parseSegment(segment, full);
+      if (!r) continue;
+      if (r.error) errors.push(r.error);
+      else entries.push(r.entry);
+    }
+    return { entries, errors, looksLikeTimes: entries.length > 0 || errors.length > 0 };
+  }
+
+  const api = { parse, matchActivity, stem };
+  root.ChronoNL = api;
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (typeof document === 'undefined') return;
+
+  /* ---------- the quick-log box ---------- */
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+  const on = () => typeof state !== 'undefined' && state?.preferences?.beta?.nlQuickLog === true;
+  const clock = m => { const mm = ((m % 1440) + 1440) % 1440, h = Math.floor(mm / 60); return `${h % 12 || 12}:${pad(mm % 60)} ${h < 12 ? 'AM' : 'PM'}`; };
+  let current = null;
+
+  function preview(box, search) {
+    box.querySelector('.ql-nl')?.remove();
+    current = null;
+    if (!on() || !box.querySelector('.ql-title')?.textContent.startsWith('Quick log')) return;
+    const result = parse(search.value, { categories: state.categories, today: localDateKey() });
+    if (!result.looksLikeTimes) return;
+    current = result;
+    const nowKey = localDateKey(), nowSlot = new Date().getHours() * 2 + Math.floor(new Date().getMinutes() / 30);
+    const rows = result.entries.map(e => {
+      const replaced = e.cells.filter(c => { const d = dayByDate(c.date); return d?.slots[c.index] && d.slots[c.index] !== e.code; }).length;
+      const future = e.cells.some(c => c.date > nowKey || (c.date === nowKey && c.index > nowSlot));
+      const day = e.startDate === nowKey ? '' : e.startDate === addDays(nowKey, -1) ? 'Yesterday ' : `${new Date(`${e.startDate}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} `;
+      return `<div class="ql-nl-row"><i style="background:${typeof uiColor === 'function' ? uiColor(cat(e.code)?.color) : '#888'}"></i><span>${esc(day)}${clock(e.start)} – ${clock(e.end)}</span><b>${esc(e.name)}</b>${future ? '<small>planned</small>' : ''}${replaced ? `<small>replaces ${replaced / 2} h</small>` : ''}</div>`;
+    }).join('');
+    const errors = result.errors.map(t => `<div class="ql-nl-error">${esc(t)}</div>`).join('');
+    const hint = result.entries.length ? `<div class="ql-nl-hint">Enter logs ${result.entries.length === 1 ? 'it' : `all ${result.entries.length}`}</div>` : '';
+    search.insertAdjacentHTML('afterend', `<div class="ql-nl" role="status">${rows}${errors}${hint}</div>`);
+  }
+
+  function apply() {
+    if (!current?.entries.length) return false;
+    const nowKey = localDateKey(), nowSlot = new Date().getHours() * 2 + Math.floor(new Date().getMinutes() / 30);
+    for (const e of current.entries) for (const c of e.cells) if (typeof ensureDaysThrough === 'function' && c.date > nowKey) ensureDaysThrough(c.date);
+    const plan = new Map();
+    for (const e of current.entries) for (const c of e.cells) plan.set(`${c.date}|${c.index}`, { code: e.code, planned: c.date > nowKey || (c.date === nowKey && c.index > nowSlot) });
+    const keys = [...plan.keys()].filter(k => dayByDate(k.split('|')[0]));
+    if (!keys.length) { toast('Those days aren’t in your tracker'); return true; }
+    const changes = performEdit({ label: 'Quick log', affectedKeys: keys, apply: items => {
+      for (const { key: k, day, index } of items) { const p = plan.get(k); day.slots[index] = p.code; Core.ensureSecondarySlots(day)[index] = null; day.planned[index] = p.planned; }
+    } });
+    for (const e of current.entries) Core.updateRecent?.(state, e.code);
+    toast(`Logged ${current.entries.map(e => e.name).join(', ')} (${changes.length / 2} h)`);
+    if (typeof render === 'function') render();
+    return true;
+  }
+
+  document.addEventListener('input', e => {
+    const search = e.target.closest?.('.ql-modal .ql-search');
+    if (search) preview(search.closest('.ql-modal'), search);
+  });
+  // Before the box's own Enter (which would pick the first activity in the list).
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || !e.target.closest?.('.ql-modal .ql-search') || !current?.entries.length) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const box = e.target.closest('.ql-modal');
+    if (apply()) box.remove();
+  }, true);
+  // Tell people the box understands more than an activity name.
+  const observer = new MutationObserver(() => {
+    const search = document.querySelector('.ql-modal .ql-search');
+    if (search && on() && !search.dataset.nl && search.closest('.ql-modal').querySelector('.ql-title')?.textContent.startsWith('Quick log')) {
+      search.dataset.nl = '1';
+      search.placeholder = 'Activity, or “2–4pm study, 4:30 gym 1h”…';
+    }
+  });
+  observer.observe(document.body, { childList: true });
+
+  /* ---------- Settings › Beta row ---------- */
+  root.ChronoNL.paneRow = () => (typeof settingsRow === 'function' ? settingsRow('Plain-English quick log', 'In the quick-log box (Ctrl+Alt+L), type “2–4pm study, 4:30 gym 1h, slept 11–7”. Chronus shows what it understood; Enter logs it all as one edit. Future times are planned.', `<input class="switch" type="checkbox" id="beta-nl" ${state.preferences.beta?.nlQuickLog ? 'checked' : ''}>`) : '');
+  document.addEventListener('change', e => { if (e.target.id === 'beta-nl') { state.preferences.beta = { ...(state.preferences.beta || {}), nlQuickLog: e.target.checked }; save(); } });
+})(typeof window === 'undefined' ? globalThis : window);

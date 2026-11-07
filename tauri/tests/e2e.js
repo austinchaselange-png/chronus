@@ -110,7 +110,7 @@ async function integration() {
   const check = async (name, code) => { const result = await run(code); assert.equal(result, true, name + ': ' + JSON.stringify(result)); results.push(name); };
   const choose = async value => { await check('dialog offers ' + value, `Boolean([...document.querySelectorAll('#chrono-dialog button')].find(b=>b.textContent===${JSON.stringify(value)}))`); await run(`[...document.querySelectorAll('#chrono-dialog button')].find(b=>b.textContent===${JSON.stringify(value)}).click()`); await wait(200); };
   const awaitDialog = async () => { for (let i = 0; i < 50; i++) { if (await run(`Boolean(document.querySelector('#chrono-dialog'))`)) return; await wait(50); } throw Error('Dialog timed out'); };
-  const closeWindow = () => run(`window.desktop.windowControl('close')`);
+  const closeWindow = () => run(`window.desktop.windowControl('quit')`);
   const output = () => {};
   const source = fs.readFileSync(path.join(root, '..', 'build', 'integration-runner.js'), 'utf8');
   const body = source.slice(source.indexOf('async function exercise(){') + 'async function exercise(){'.length, source.lastIndexOf('output();app.exit(errors.length?1:0);'));
@@ -239,8 +239,8 @@ async function mouse() {
   out.selectedColor = await style(k(d1, 3));
   out.tabColor = await style(k(d1, 4));
   out.hoveredColor = await style(k(d1, 0));
-  // Close through the save handshake, as a person would.
-  await run(`window.desktop.windowControl('close')`);
+  // Quit through the save handshake, as a person would (the close button only hides to the tray).
+  await run(`window.desktop.windowControl('quit')`);
   const code = await Promise.race([app.exited, wait(10000).then(() => 'timeout')]);
   out.closedThroughHandshake = code !== 'timeout';
   const errors = [...app.consoleErrors.filter(Boolean)];

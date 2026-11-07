@@ -5,12 +5,16 @@
   // The store generation the page last loaded. Saves carry it, so a save based on
   // data that Google Drive sync has since replaced is refused instead of undoing it.
   let generation = null;
+  // The page opens with recent days only (from this date on) and adds the older
+  // ones a moment later; null once it holds the whole history.
+  let historyFrom = null;
 
   root.TimeTrackerStorage = {
     async load() {
       if (desktop()?.loadState) {
         const loaded = await desktop().loadState();
         generation = loaded.generation;
+        historyFrom = loaded.historyFrom || null;
         return loaded.payload;
       }
       if (desktop()?.load) return desktop().load();
@@ -23,7 +27,7 @@
     async loadDeferred() {
       if (desktop()?.loadState) {
         const loaded = await desktop().loadState();
-        return { payload: loaded.payload, adopt: () => { generation = loaded.generation; } };
+        return { payload: loaded.payload, adopt: () => { generation = loaded.generation; historyFrom = loaded.historyFrom || null; } };
       }
       return { payload: await this.load(), adopt: () => {} };
     },
@@ -31,6 +35,23 @@
       if (desktop()?.loadInitial) return desktop().loadInitial();
       const response = await fetch('data/initial-data.json');
       return response.json();
+    },
+    // The date the page's days start from while its older history isn't loaded yet.
+    historyFrom() {
+      return historyFrom;
+    },
+    // The stored days before historyFrom(), or null when there is nothing to load
+    // or the stored tracker has changed since the page loaded (a reload follows).
+    async loadHistory() {
+      if (!historyFrom || !desktop()?.loadHistory) return null;
+      const before = historyFrom, own = generation;
+      const loaded = await desktop().loadHistory(before);
+      if (loaded.generation !== own || historyFrom !== before) return null;
+      return { before, days: Array.isArray(loaded.days) ? loaded.days : [] };
+    },
+    // The page now holds every day (history merged, a backup imported, a version restored).
+    markFullHistory() {
+      historyFrom = null;
     },
     // The generation a snapshot was taken from. Callers capture it when they
     // copy the state, so a save that waits in a queue still carries its own.
@@ -94,6 +115,7 @@
       // A restore replaces the stored tracker and moves its generation on; the page
       // shows restored.payload, so later saves must carry the new generation.
       if (Number.isInteger(restored?.generation)) generation = restored.generation;
+      historyFrom = null;
       return restored;
     },
     async protectRevision(revisionId, isProtected) {

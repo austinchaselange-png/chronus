@@ -1,0 +1,370 @@
+//! Folder sync (Settings › Beta): mirrors the tracker to one file in a folder that
+//! another program syncs, normally Google Drive for desktop
+//! (`G:\My Drive\Chronus\chronus-tracker.json`). No Google sign-in or Cloud project.
+//!
+//! Same rules as Drive sync: content hashes against the version both sides last
+//! agreed on decide who changed. One side changed: copy it over. Both changed:
+//! merge cell by cell when that's on and nothing conflicts, otherwise ask which to
+//! keep. The losing copy always goes to `folder-conflicts`, and a pulled version is
+//! saved with a protected recovery point of what it replaced.
+
+use crate::drive::Host;
+use crate::integrity::{self, validate_payload};
+use crate::jsjson::content_hash;
+use crate::repository::SaveOptions;
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+pub const FILE_NAME: &str = "chronus-tracker.json";
+
+pub struct FolderSync {
+    state_path: PathBuf,
+    base_path: PathBuf,
+    pub conflicts_path: PathBuf,
+    state: Mutex<Map<String, Value>>,
+    turn: Mutex<()>,
+    host: Arc<dyn Host>,
+}
+
+fn err(message: impl Into<String>) -> String {
+    message.into()
+}
+
+/// `G:\My Drive\Chronus` (or wherever Drive for desktop put "My Drive"), if found.
+pub fn suggest() -> Option<String> {
+    let mut candidates: Vec<PathBuf> = ('D'..='Z').map(|l| PathBuf::from(format!("{l}:\\My Drive"))).collect();
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        candidates.push(PathBuf::from(&home).join("My Drive"));
+        candidates.push(PathBuf::from(&home).join("Google Drive").join("My Drive"));
+    }
+    candidates.into_iter().find(|p| p.is_dir()).map(|p| p.join("Chronus").to_string_lossy().into_owned())
+}
+
+impl FolderSync {
+    pub fn new(data_dir: &Path, host: Arc<dyn Host>) -> Self {
+        let state_path = data_dir.join("folder-sync.json");
+        let state = std::fs::read(&state_path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        FolderSync { base_path: data_dir.join("folder-base.json"), conflicts_path: data_dir.join("folder-conflicts"), state_path, state: Mutex::new(state), turn: Mutex::new(()), host }
+    }
+
+    fn get(&self, key: &str) -> Value {
+        self.state.lock().unwrap().get(key).cloned().unwrap_or(Value::Null)
+    }
+
+    fn write_state(&self, patch: Value) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        let mut next = state.clone();
+        if let Value::Object(patch) = patch {
+            for (k, v) in patch {
+                next.insert(k, v);
+            }
+        }
+        integrity::write_file_atomic(&self.state_path, &integrity::pretty_bytes(&Value::Object(next.clone())))?;
+        *state = next;
+        Ok(())
+    }
+
+    pub fn status(&self) -> Value {
+        let state = self.state.lock().unwrap().clone();
+        let folder = state.get("folder").and_then(Value::as_str).map(str::to_string);
+        let available = folder.as_deref().is_some_and(|f| Path::new(f).is_dir() || Path::new(f).parent().is_some_and(Path::is_dir));
+        json!({
+            "folder": folder,
+            "available": available,
+            "suggested": suggest(),
+            "lastSyncAt": state.get("lastSyncAt").cloned().unwrap_or(Value::Null),
+            "lastAction": state.get("lastAction").cloned().unwrap_or(Value::Null),
+            "lastError": state.get("lastError").cloned().unwrap_or(Value::Null),
+            "conflict": state.get("conflict").and_then(Value::as_bool).unwrap_or(false),
+        })
+    }
+
+    /// A different folder starts from scratch: its file is unrelated to the last one.
+    pub fn set_folder(&self, folder: Option<String>) -> Result<Value, String> {
+        let _turn = self.turn.lock().unwrap();
+        let folder = folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
+        if let Some(f) = &folder {
+            if !Path::new(f).is_absolute() {
+                return Err(err("Choose a full folder path, such as G:\\My Drive\\Chronus."));
+            }
+        }
+        let _ = std::fs::remove_file(&self.base_path);
+        self.write_state(json!({ "folder": folder, "lastSyncedHash": null, "conflict": false, "lastError": null, "lastAction": null }))?;
+        Ok(self.status())
+    }
+
+    fn remember_base(&self, payload: &Value) {
+        let _ = integrity::write_file_atomic(&self.base_path, &integrity::pretty_bytes(payload));
+    }
+
+    fn load_base(&self, expected: &str) -> Option<Value> {
+        let value: Value = serde_json::from_slice(&std::fs::read(&self.base_path).ok()?).ok()?;
+        (content_hash(&value) == expected).then_some(value)
+    }
+
+    fn keep_copy(&self, payload: &Value, label: &str) -> Result<PathBuf, String> {
+        std::fs::create_dir_all(&self.conflicts_path).map_err(|e| e.to_string())?;
+        let file = self.conflicts_path.join(format!("{label}-{}.json", integrity::now_iso().replace([':', '.'], "-")));
+        integrity::atomic_write_verified(&file, payload)?;
+        Ok(file)
+    }
+
+    /// Writes the tracker into the folder, unless the file there changed since `read`.
+    fn push(&self, file: &Path, payload: &Value, read: Option<&[u8]>) -> Result<(), String> {
+        let now = std::fs::read(file).ok();
+        if now.as_deref() != read {
+            return Err("moved".into());
+        }
+        integrity::write_file_atomic(file, &integrity::pretty_bytes(payload)).map_err(|e| format!("Couldn't write to the sync folder ({e}). Chronus will try again."))
+    }
+
+    /// Saves a version from the folder (or a merge) as this computer's tracker.
+    fn apply(&self, payload: &Value, expected_local_hash: Option<&str>) -> Result<(), String> {
+        let repository = self.host.repository();
+        let mut repo = repository.lock().unwrap();
+        let current = repo.current_hash()?;
+        if current.as_deref() != expected_local_hash {
+            return Err("local_moved".into());
+        }
+        let mut content = payload.as_object().cloned().unwrap_or_default();
+        content.remove("_chrono");
+        repo.save(&Value::Object(content), SaveOptions { reason: "drive-sync", protected_snapshot: current.is_some() })?;
+        let generation = self.host.advance_generation();
+        drop(repo);
+        self.host.on_applied(generation);
+        Ok(())
+    }
+
+    fn run(&self, interactive: bool, push_only: bool, merge: bool) -> Result<&'static str, String> {
+        let Some(folder) = self.get("folder").as_str().map(PathBuf::from) else { return Ok("off") };
+        if self.get("conflict").as_bool() == Some(true) && !interactive {
+            return Ok("conflict");
+        }
+        if !folder.is_dir() {
+            // Create "Chronus" inside an existing synced folder; a missing drive means Drive isn't running.
+            match folder.parent() {
+                Some(parent) if parent.is_dir() => std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?,
+                _ => return Err(err(format!("The sync folder {} isn't available. Is Google Drive for desktop running?", folder.display()))),
+            }
+        }
+        let file = folder.join(FILE_NAME);
+        let (local, local_hash) = {
+            let repository = self.host.repository();
+            let mut repo = repository.lock().unwrap();
+            let local = repo.load()?;
+            let hash = local.as_ref().map(content_hash);
+            (local, hash)
+        };
+        let base = self.get("lastSyncedHash").as_str().map(str::to_string);
+        let read = std::fs::read(&file).ok();
+        let Some(bytes) = read.clone() else {
+            let Some(local) = local else { return Ok("none") };
+            self.push(&file, &local, None)?;
+            self.write_state(json!({ "lastSyncedHash": local_hash }))?;
+            self.remember_base(&local);
+            return Ok("pushed");
+        };
+        let text = std::str::from_utf8(&bytes).map_err(|e| format!("The tracker in the sync folder couldn't be read: {e}"))?;
+        let remote: Value = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).map_err(|e| format!("The tracker in the sync folder couldn't be read (it may still be downloading): {e}"))?;
+        let validation = validate_payload(&remote);
+        if !validation.valid {
+            return Err(format!("The tracker in the sync folder failed validation and was not used: {}", validation.errors.join(" ")));
+        }
+        let remote_hash = content_hash(&remote);
+        if Some(&remote_hash) == local_hash.as_ref() {
+            if base.as_ref() != Some(&remote_hash) {
+                self.write_state(json!({ "lastSyncedHash": remote_hash }))?;
+                self.remember_base(&remote);
+            }
+            return Ok("in-sync");
+        }
+        let local_changed = local_hash != base;
+        let remote_changed = Some(&remote_hash) != base.as_ref();
+        if !remote_changed {
+            let Some(local) = local.filter(|_| local_changed) else { return Ok("in-sync") };
+            self.push(&file, &local, Some(&bytes))?;
+            self.write_state(json!({ "lastSyncedHash": local_hash }))?;
+            self.remember_base(&local);
+            return Ok("pushed");
+        }
+        if push_only {
+            return Ok("deferred");
+        }
+        let Some(local) = local.filter(|_| local_changed) else {
+            self.apply(&remote, local_hash.as_deref())?;
+            self.write_state(json!({ "lastSyncedHash": remote_hash, "conflict": false }))?;
+            self.remember_base(&remote);
+            return Ok("pulled");
+        };
+        let local_hash = local_hash.unwrap_or_default();
+        // Both changed. Merge first when allowed and nothing conflicts.
+        if let (true, Some(base_hash)) = (merge, base.as_deref()) {
+            if let Some(base_payload) = self.load_base(base_hash) {
+                let merged = crate::merge::three_way(&base_payload, &local, &remote);
+                if merged.conflicts.is_empty() {
+                    let merged_hash = content_hash(&merged.payload);
+                    self.apply(&merged.payload, Some(&local_hash))?;
+                    self.push(&file, &merged.payload, Some(&bytes))?;
+                    self.write_state(json!({ "lastSyncedHash": merged_hash, "conflict": false }))?;
+                    self.remember_base(&merged.payload);
+                    return Ok("merged");
+                }
+                self.host.log(&format!("folder sync: {} cell(s) changed on both sides (first: {}); asking", merged.conflicts.len(), merged.conflicts[0]));
+            }
+        }
+        let detail = format!(
+            "Sync folder: {}\nThis computer: {}\n\nChoose which tracker to keep. The other one is saved in the folder-conflicts folder, so nothing is lost.",
+            crate::drive::describe_tracker(&remote),
+            crate::drive::describe_tracker(&local)
+        );
+        let host = self.host.clone();
+        match host.ask_conflict("Your tracker changed on this computer and in the sync folder.".into(), detail) {
+            0 => {
+                let copy = self.keep_copy(&local, "this-computer")?;
+                self.host.log(&format!("folder conflict: used the folder version; this computer's kept at {}", copy.display()));
+                self.apply(&remote, Some(&local_hash))?;
+                self.write_state(json!({ "lastSyncedHash": remote_hash, "conflict": false }))?;
+                self.remember_base(&remote);
+                Ok("pulled")
+            }
+            1 => {
+                let copy = self.keep_copy(&remote, "sync-folder")?;
+                self.host.log(&format!("folder conflict: kept this computer's; the folder version kept at {}", copy.display()));
+                self.push(&file, &local, Some(&bytes))?;
+                self.write_state(json!({ "lastSyncedHash": local_hash, "conflict": false }))?;
+                self.remember_base(&local);
+                Ok("pushed")
+            }
+            _ => {
+                self.write_state(json!({ "conflict": true }))?;
+                Ok("conflict")
+            }
+        }
+    }
+
+    pub fn sync(&self, interactive: bool, push_only: bool, merge: bool) -> Value {
+        let _turn = self.turn.lock().unwrap();
+        let outcome = self.run(interactive, push_only, merge);
+        let (action, error) = match outcome {
+            Ok(action) => {
+                if !["off", "conflict", "deferred"].contains(&action) {
+                    let _ = self.write_state(json!({ "lastSyncAt": integrity::now_iso(), "lastAction": action, "lastError": null }));
+                }
+                (action, None)
+            }
+            // Someone (this computer or the folder) changed mid-sync: the next run sorts it out.
+            Err(e) if e == "moved" || e == "local_moved" => ("retry", None),
+            Err(e) => {
+                self.host.log(&format!("folder sync failed: {e}"));
+                let _ = self.write_state(json!({ "lastError": e }));
+                ("error", Some(e))
+            }
+        };
+        let mut out = json!({ "action": action, "status": self.status() });
+        if let Some(e) = error {
+            out["error"] = json!(e);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repository::Repository;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    struct TestHost {
+        repo: Arc<Mutex<Repository>>,
+        answer: AtomicUsize,
+        generation: AtomicU64,
+    }
+    impl Host for TestHost {
+        fn repository(&self) -> Arc<Mutex<Repository>> { self.repo.clone() }
+        fn ask_conflict(&self, _: String, _: String) -> usize { self.answer.load(Ordering::SeqCst) }
+        fn focus_window(&self) {}
+        fn advance_generation(&self) -> u64 { self.generation.fetch_add(1, Ordering::SeqCst) + 1 }
+        fn on_applied(&self, _: u64) {}
+        fn on_status(&self, _: Value) {}
+        fn log(&self, _: &str) {}
+    }
+
+    fn tracker(code: &str, slot: usize) -> Value {
+        let mut slots = vec![Value::Null; 48];
+        slots[slot] = json!(code);
+        json!({ "schemaVersion": 7, "year": 2026, "categories": [{ "code": "S", "name": "Sleep", "group": "Life", "color": "#1155cc" }, { "code": "W", "name": "Work", "group": "Work", "color": "#c71634" }],
+            "days": [{ "date": "2026-11-01", "slots": slots, "secondarySlots": vec![Value::Null; 48], "notes": vec![Value::Null; 48], "planned": vec![false; 48] }], "preferences": {}, "goals": {} })
+    }
+
+    fn setup(dir: &Path) -> (FolderSync, Arc<TestHost>) {
+        let repo = Arc::new(Mutex::new(Repository::new(dir.join("time-tracker.json"), dir.join("backups"), "test".into())));
+        repo.lock().unwrap().save(&tracker("S", 0), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        let host = Arc::new(TestHost { repo, answer: AtomicUsize::new(2), generation: AtomicU64::new(0) });
+        let sync = FolderSync::new(dir, host.clone());
+        sync.set_folder(Some(dir.join("drive").join("Chronus").to_string_lossy().into_owned())).unwrap();
+        (sync, host)
+    }
+
+    #[test]
+    fn pushes_then_pulls_then_merges() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("drive")).unwrap();
+        let (sync, host) = setup(dir.path());
+        assert_eq!(sync.sync(false, false, true)["action"], "pushed");
+        let file = dir.path().join("drive").join("Chronus").join(FILE_NAME);
+        assert!(file.exists());
+        assert_eq!(sync.sync(false, false, true)["action"], "in-sync");
+
+        // Another device adds Work at 10:00.
+        let mut other = tracker("S", 0);
+        other["days"][0]["slots"][20] = json!("W");
+        std::fs::write(&file, integrity::pretty_bytes(&other)).unwrap();
+        assert_eq!(sync.sync(false, false, true)["action"], "pulled");
+        assert_eq!(host.repo.lock().unwrap().load().unwrap().unwrap()["days"][0]["slots"][20], "W");
+
+        // Both change different cells: merged, both edits kept, no question asked.
+        let mut mine = host.repo.lock().unwrap().load().unwrap().unwrap();
+        mine["days"][0]["slots"][30] = json!("W");
+        host.repo.lock().unwrap().save(&mine, SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        let mut theirs = other.clone();
+        theirs["days"][0]["slots"][2] = json!("S");
+        std::fs::write(&file, integrity::pretty_bytes(&theirs)).unwrap();
+        assert_eq!(sync.sync(false, false, true)["action"], "merged");
+        let now = host.repo.lock().unwrap().load().unwrap().unwrap();
+        assert_eq!(now["days"][0]["slots"][30], "W");
+        assert_eq!(now["days"][0]["slots"][2], "S");
+        let on_disk: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(content_hash(&on_disk), content_hash(&now));
+    }
+
+    #[test]
+    fn a_real_conflict_asks_and_decide_later_pauses() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("drive")).unwrap();
+        let (sync, host) = setup(dir.path());
+        sync.sync(false, false, true);
+        let file = dir.path().join("drive").join("Chronus").join(FILE_NAME);
+        let mut mine = tracker("S", 0);
+        mine["days"][0]["slots"][5] = json!("W");
+        host.repo.lock().unwrap().save(&mine, SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        let mut theirs = tracker("S", 0);
+        theirs["days"][0]["slots"][5] = json!("S");
+        std::fs::write(&file, integrity::pretty_bytes(&theirs)).unwrap();
+        assert_eq!(sync.sync(true, false, true)["action"], "conflict");
+        assert_eq!(sync.sync(false, false, true)["action"], "conflict", "paused until decided");
+        host.answer.store(1, Ordering::SeqCst);
+        assert_eq!(sync.sync(true, false, true)["action"], "pushed");
+        assert!(std::fs::read_dir(&sync.conflicts_path).unwrap().count() == 1, "the folder's version was kept");
+    }
+
+    #[test]
+    fn a_missing_drive_is_reported_not_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sync, _) = setup(dir.path());
+        sync.set_folder(Some("Q:\\No Drive Here\\Chronus".into())).unwrap();
+        let out = sync.sync(false, false, false);
+        assert_eq!(out["action"], "error");
+        assert!(out["error"].as_str().unwrap().contains("isn't available"));
+    }
+}

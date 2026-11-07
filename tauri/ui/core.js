@@ -12,6 +12,7 @@
   const normalizeCode=v=>typeof v==='string'||(typeof v==='number'&&Number.isFinite(v))?(String(v).trim()?String(v).replace(/\.0$/,''):null):null;
   const finiteNumber=v=>v!==''&&v!==null&&v!==undefined&&Number.isFinite(Number(v))?Number(v):null;
   const clampSignal=v=>{const n=finiteNumber(v);return n===null?null:Math.max(-2,Math.min(2,Math.round(n)))};
+  const DAY_FIELDS=new Set(['date','slots','secondarySlots','notes','planned','mood','energy','legacyMood','plan','projects']);
   const arr=v=>Array.isArray(v)?v:[],obj=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
   // Local calendar date (YYYY-MM-DD); reports and the grid must agree on 'today'.
   const localDateKey=(date=new Date())=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
@@ -29,7 +30,9 @@
       const rawMood=finiteNumber(d.mood),mood=incomingSchema<5?rawMood:clampSignal(d.mood),legacyMood=d.legacyMood??(rawMood===null&&d.mood!==''&&d.mood!==null&&d.mood!==undefined?String(d.mood):null);
       const slots=Array.from({length:SLOT_COUNT},(_,i)=>normalizeCode(d.slots?.[i]));
       const secondarySlots=Array.from({length:SLOT_COUNT},(_,i)=>{const secondary=normalizeCode(d.secondarySlots?.[i]),primary=slots[i];return primary&&primary!=='X'&&validCodes.has(secondary)&&secondary!==primary?secondary:null});
-      return{date:d.date,slots,secondarySlots,notes:Array.from({length:SLOT_COUNT},(_,i)=>typeof d.notes?.[i]==='string'&&d.notes[i].trim()?d.notes[i]:null),planned:Array.from({length:SLOT_COUNT},(_,i)=>Boolean(d.planned?.[i])),mood,energy:clampSignal(d.energy),legacyMood,...(Array.isArray(d.plan)?{plan:Array.from({length:SLOT_COUNT},(_,i)=>typeof d.plan[i]==='string'&&d.plan[i].length<=8?d.plan[i]:null)}:{}),...(Array.isArray(d.projects)?{projects:Array.from({length:SLOT_COUNT},(_,i)=>typeof d.projects[i]==='string'&&d.projects[i].length<=64?d.projects[i]:null)}:{})};
+      /* Fields this version doesn't know stay on the day (a newer version or a tool may have added them). */
+      const extra=Object.fromEntries(Object.entries(d).filter(([k])=>!DAY_FIELDS.has(k)));
+      return{...extra,date:d.date,slots,secondarySlots,notes:Array.from({length:SLOT_COUNT},(_,i)=>typeof d.notes?.[i]==='string'&&d.notes[i].trim()?d.notes[i]:null),planned:Array.from({length:SLOT_COUNT},(_,i)=>Boolean(d.planned?.[i])),mood,energy:clampSignal(d.energy),legacyMood,...(Array.isArray(d.plan)?{plan:Array.from({length:SLOT_COUNT},(_,i)=>typeof d.plan[i]==='string'&&d.plan[i].length<=8?d.plan[i]:null)}:{}),...(Array.isArray(d.projects)?{projects:Array.from({length:SLOT_COUNT},(_,i)=>typeof d.projects[i]==='string'&&d.projects[i].length<=64?d.projects[i]:null)}:{})};
     });
     s.days.sort((a,b)=>a.date.localeCompare(b.date));
     s.goals={academic:15,sleep:56,exerciseDays:3,completeDays:7,...obj(s.goals)};
@@ -46,6 +49,7 @@ s.goals.groupTargets=Array.isArray(s.goals.groupTargets)?s.goals.groupTargets.fi
     const seenEvents=new Set();s.events=arr(s.events).filter(e=>e&&typeof e==='object'&&validEventDate(e.date)&&typeof e.title==='string'&&e.title.trim()).map(e=>({id:typeof e.id==='string'&&e.id?e.id:`ev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2,8)}`,date:e.date,title:e.title.trim().slice(0,120),kind:['exam','deadline','trip','event'].includes(e.kind)?e.kind:'event',time:validEventTime(e.time)?e.time:null,note:typeof e.note==='string'?e.note.slice(0,500):'',pinned:e.pinned===true,...(Number.isInteger(e.hideDays)&&e.hideDays>=0&&e.hideDays<=3650?{hideDays:e.hideDays}:{})})).filter(e=>!seenEvents.has(e.id)&&seenEvents.add(e.id)).sort((a,b)=>(a.date+(a.time||'99')).localeCompare(b.date+(b.time||'99')));
     s.preferences.timelineZoom=Math.max(20,Math.min(150,Number(s.preferences.timelineZoom)||62));
     s.preferences.textScale=Math.max(80,Math.min(140,Number(s.preferences.textScale)||100));
+    /* Optional colour per activity group ("category"); unset groups borrow their first activity's colour. */s.preferences.groupColors=Object.fromEntries(Object.entries(obj(s.preferences.groupColors)).filter(([g,c])=>g&&HEX_COLOR.test(String(c))));
     s.preferences.activityRailMode=s.preferences.activityRailMode==='separate'?'separate':'panel';s.preferences.activityRailWidth=Math.max(180,Math.min(520,Number(s.preferences.activityRailWidth)||240));
     s.preferences.layoutProfile=['compact','balanced','glance'].includes(s.preferences.layoutProfile)?s.preferences.layoutProfile:'balanced';
     s.preferences.overviewPeriod=['This Week','Last 7 Days','Last 30 Days','This Month','All Time','Custom Range'].includes(s.preferences.overviewPeriod)?s.preferences.overviewPeriod:'Last 7 Days';
@@ -109,9 +113,7 @@ s.goals.groupTargets=Array.isArray(s.goals.groupTargets)?s.goals.groupTargets.fi
   const sessionKeySet=sessionKeys;
   function longestCompleteStreak(days){let best=0,run=0,prev=null;const next=key=>{const d=new Date(`${key}T12:00:00`);d.setDate(d.getDate()+1);return localDateKey(d)};for(const day of [...days].sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:0)){if(completion(day).ratio===1){run=prev&&next(prev)===day.date?run+1:1;prev=day.date;best=Math.max(best,run)}else{run=0;prev=null}}return best}
   // Chronus 1.0.2+ only loads days from this date on (the desktop app keeps earlier days on disk).
-  const LOAD_FROM='2026-11-04';
-  function trimDaysBeforeLoadWindow(s){if(s&&Array.isArray(s.days))s.days=s.days.filter(d=>d&&typeof d.date==='string'&&d.date>=LOAD_FROM);return s}
-  const api={SLOT_COUNT,LOAD_FROM,trimDaysBeforeLoadWindow,localDateKey,TRACKER_COLORS,defaultPreferences,normalize,normalizeCode,finiteNumber,clampSignal,latestDate,referenceDate,periodDays,rangeDays,isFuturePlanned,realizedDays,realizedHours,counts,hours,completion,updateRecent,updateRecentCombination,ensureSecondarySlots,validSecondary,rectangleKeys,selectionBounds,getSelectionBounds,selectionBoundsFromKeys,createEditHistory,recordEdit,undoEdit,redoEdit,moveCursor,copyRectangle,pasteRectangle,fillRectangle,sessionKeys,sessionKeySet,longestCompleteStreak};
+  const api={SLOT_COUNT,localDateKey,TRACKER_COLORS,defaultPreferences,normalize,normalizeCode,finiteNumber,clampSignal,latestDate,referenceDate,periodDays,rangeDays,isFuturePlanned,realizedDays,realizedHours,counts,hours,completion,updateRecent,updateRecentCombination,ensureSecondarySlots,validSecondary,rectangleKeys,selectionBounds,getSelectionBounds,selectionBoundsFromKeys,createEditHistory,recordEdit,undoEdit,redoEdit,moveCursor,copyRectangle,pasteRectangle,fillRectangle,sessionKeys,sessionKeySet,longestCompleteStreak};
   root.TimeTrackerCore=api;
   if(typeof module==='object'&&module.exports)module.exports=api;
 })(typeof window==='undefined'?globalThis:window);

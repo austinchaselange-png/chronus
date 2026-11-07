@@ -3,8 +3,8 @@
 # Optional: -Exe <path to a built Chrono.exe>   -FullBackup (also copy every recovery point)
 #
 # What it does, stopping at the first problem:
-#  1. Asks the running Chrono to close normally (it saves first). Never kills it.
-#  2. Backs up the installed exe, the tracker and the Calendar/Things sign-ins,
+#  1. Asks the running Chrono to quit normally (it saves first). Never kills it.
+#  2. Backs up the installed exe, the tracker and the Calendar/Things/Drive sign-ins,
 #     and checks the tracker copy byte for byte.
 #  3. Copies the new exe into %LOCALAPPDATA%\Programs\Chrono2 (the previous one is
 #     kept as Chrono.previous.exe), and points Start menu, desktop and taskbar
@@ -28,8 +28,14 @@ if (-not (Test-Path $Exe)) { throw "No build found at $Exe. Build first: cargo b
 # 1. close politely
 $remaining = @(Get-Process Chrono -ErrorAction SilentlyContinue)
 if ($remaining.Count -gt 0) {
-    Step 'Asking Chronus to close (it saves first)...'
+    Step 'Asking Chronus to quit (it saves first)...'
     for ($try = 1; $try -le 2; $try++) {
+        foreach ($proc in @(Get-Process Chrono -ErrorAction SilentlyContinue)) {
+            # 1.0.3 and later hide to the tray when their window is closed: "--quit" asks the
+            # running copy to save and quit. Older copies just show their window, and close below.
+            try { if ($proc.Path) { Start-Process -FilePath $proc.Path -ArgumentList '--quit' -WindowStyle Hidden } } catch { }
+        }
+        Start-Sleep -Seconds 2
         foreach ($proc in @(Get-Process Chrono -ErrorAction SilentlyContinue)) {
             try { [void]$proc.CloseMainWindow() } catch { }
         }
@@ -53,14 +59,25 @@ if (@(Get-Process Chrono -ErrorAction SilentlyContinue).Count -gt 0) {
 # 2. back up
 Step "Backing up to $backup"
 New-Item -ItemType Directory -Force "$backup\data", "$backup\app" | Out-Null
-foreach ($f in 'time-tracker.json', 'calendar-account.dat', 'calendar-cache.json', 'things-account.dat', 'startup.log') {
+foreach ($f in 'time-tracker.json', 'calendar-account.dat', 'calendar-cache.json', 'things-account.dat', 'drive-sync.json', 'startup.log') {
     if (Test-Path "$data\$f") { Copy-Item "$data\$f" "$backup\data\$f" }
 }
 if ($FullBackup -and (Test-Path "$data\backups")) { Copy-Item "$data\backups" "$backup\data" -Recurse }
 foreach ($old in @($installed, $oldBuildExe)) { if (Test-Path $old) { Copy-Item $old "$backup\app\$(Split-Path (Split-Path $old -Parent) -Leaf)-Chrono.exe" } }
-$hash = (Get-FileHash "$data\time-tracker.json").Hash
-if ($hash -ne (Get-FileHash "$backup\data\time-tracker.json").Hash) { throw 'The tracker backup does not match. Nothing was installed.' }
-$null = Get-Content "$data\time-tracker.json" -Raw | ConvertFrom-Json
+# A first install has no tracker yet: nothing to check.
+$hasTracker = Test-Path "$data\time-tracker.json"
+$hash = $null
+if ($hasTracker) {
+    $hash = (Get-FileHash "$data\time-tracker.json").Hash
+    if ($hash -ne (Get-FileHash "$backup\data\time-tracker.json").Hash) { throw 'The tracker backup does not match. Nothing was installed.' }
+    $null = Get-Content "$data\time-tracker.json" -Raw | ConvertFrom-Json
+} else {
+    Step 'No tracker yet (first install): nothing to back up there.'
+}
+# Keep the five newest install backups (each holds the tracker and both exes); older ones go.
+$backupRoot = Split-Path $backup -Parent
+$older = @(Get-ChildItem $backupRoot -Directory | Where-Object { $_.Name -match '^\d{4}-\d{2}-\d{2}-\d{6}$' } | Sort-Object Name -Descending | Select-Object -Skip 5)
+foreach ($dir in $older) { Step "Removing an old install backup: $($dir.Name)"; Remove-Item $dir.FullName -Recurse -Force }
 
 # 3. install and repoint shortcuts
 Step "Installing to $installed"
@@ -130,7 +147,8 @@ do {
     Start-Sleep -Milliseconds 500
 } while ([DateTime]::UtcNow -lt $launchDeadline)
 
-$same = (Get-FileHash "$data\time-tracker.json").Hash -eq $hash
+# On a first install Chronus may create the tracker at startup; that counts as unchanged.
+$same = if ($hasTracker) { (Test-Path "$data\time-tracker.json") -and (Get-FileHash "$data\time-tracker.json").Hash -eq $hash } else { $true }
 Write-Host ''
 Write-Host "Exactly one new process is running from the install folder: $($running.Count -eq 1)"
 Write-Host "Startup reached the ready page: $startupReady"

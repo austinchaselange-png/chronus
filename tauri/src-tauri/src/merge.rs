@@ -1,0 +1,321 @@
+//! Three-way merge of two trackers that both changed since they last agreed
+//! (`base`). Used by Google Drive sync and folder sync when "Merge changes from
+//! both sides" is on (Settings › Beta).
+//!
+//! Every half-hour cell (activity, secondary, note, planned, plan, project) and
+//! every day's mood and energy merges on its own: a value changed on one side only
+//! takes that side's value; the same change on both sides is no conflict. Only a
+//! cell changed differently on both sides is a conflict, and then nothing is
+//! merged (the caller falls back to asking which tracker to keep).
+//!
+//! Activities, goals and upcoming events merge per item the same way; preferences
+//! merge per key and a preference changed on both sides keeps this computer's.
+
+use crate::integrity::{validate_payload, SLOT_COUNT};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+const CELL_FIELDS: [&str; 6] = ["slots", "secondarySlots", "notes", "planned", "plan", "projects"];
+const DAY_SCALARS: [&str; 3] = ["mood", "energy", "legacyMood"];
+
+#[derive(Debug, Default)]
+pub struct Merged {
+    pub payload: Value,
+    /// Cells and items that changed differently on both sides ("2026-11-03 14:00", "activity 4b").
+    pub conflicts: Vec<String>,
+    /// How many values came from the other side.
+    pub from_remote: usize,
+    pub from_local: usize,
+}
+
+fn null() -> &'static Value {
+    static NULL: Value = Value::Null;
+    &NULL
+}
+
+/// Values the tracker treats as "nothing here": null, "", false (planned), missing.
+fn empty(v: &Value) -> bool {
+    matches!(v, Value::Null) || v.as_str() == Some("") || v.as_bool() == Some(false)
+}
+
+fn same(a: &Value, b: &Value) -> bool {
+    a == b || (empty(a) && empty(b))
+}
+
+enum Pick {
+    Local,
+    Remote,
+    Conflict,
+}
+
+fn pick(base: &Value, local: &Value, remote: &Value) -> Pick {
+    if same(local, remote) || same(remote, base) {
+        Pick::Local
+    } else if same(local, base) {
+        Pick::Remote
+    } else {
+        Pick::Conflict
+    }
+}
+
+fn slot_label(date: &str, slot: usize) -> String {
+    format!("{date} {:02}:{:02}", slot / 2, (slot % 2) * 30)
+}
+
+fn days_by_date(payload: &Value) -> BTreeMap<String, &Value> {
+    let mut out = BTreeMap::new();
+    for day in payload.get("days").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(date) = day.get("date").and_then(Value::as_str) {
+            out.insert(date.to_string(), day);
+        }
+    }
+    out
+}
+
+fn cell<'a>(day: Option<&'a Value>, field: &str, i: usize) -> &'a Value {
+    day.and_then(|d| d.get(field)).and_then(|l| l.get(i)).unwrap_or(null())
+}
+
+fn merge_day(date: &str, base: Option<&Value>, local: Option<&Value>, remote: Option<&Value>, out: &mut Merged) -> Value {
+    // Start from whichever side has the day (local first), then decide every value.
+    let mut day: Map<String, Value> = local.or(remote).and_then(Value::as_object).cloned().unwrap_or_default();
+    day.insert("date".into(), Value::String(date.to_string()));
+    for field in CELL_FIELDS {
+        let any = [base, local, remote].iter().any(|d| d.and_then(|d| d.get(field)).is_some());
+        if !any {
+            continue;
+        }
+        let mut list = Vec::with_capacity(SLOT_COUNT);
+        let mut has_value = false;
+        for i in 0..SLOT_COUNT {
+            let (b, l, r) = (cell(base, field, i), cell(local, field, i), cell(remote, field, i));
+            let v = match pick(b, l, r) {
+                Pick::Local => l.clone(),
+                Pick::Remote => {
+                    out.from_remote += 1;
+                    r.clone()
+                }
+                Pick::Conflict => {
+                    out.conflicts.push(slot_label(date, i));
+                    l.clone()
+                }
+            };
+            if matches!(pick(b, l, r), Pick::Local) && !same(l, b) {
+                out.from_local += 1;
+            }
+            has_value |= !empty(&v);
+            list.push(if field == "planned" { Value::Bool(v.as_bool().unwrap_or(false) || v.as_f64() == Some(1.0)) } else { v });
+        }
+        // Optional per-cell lists (plan, projects) are left out when nothing is in them.
+        if matches!(field, "plan" | "projects") && !has_value && local.and_then(|d| d.get(field)).is_none() {
+            day.remove(field);
+        } else {
+            day.insert(field.into(), Value::Array(list));
+        }
+    }
+    for key in DAY_SCALARS {
+        let (b, l, r) = (base.and_then(|d| d.get(key)).unwrap_or(null()), local.and_then(|d| d.get(key)).unwrap_or(null()), remote.and_then(|d| d.get(key)).unwrap_or(null()));
+        match pick(b, l, r) {
+            Pick::Local => {}
+            Pick::Remote => {
+                out.from_remote += 1;
+                day.insert(key.into(), r.clone());
+            }
+            Pick::Conflict => out.conflicts.push(format!("{date} {key}")),
+        }
+    }
+    // A secondary activity needs a primary one, different from it.
+    let slots: Vec<Value> = day.get("slots").and_then(Value::as_array).cloned().unwrap_or_default();
+    if let Some(Value::Array(secondary)) = day.get_mut("secondarySlots") {
+        for (i, s) in secondary.iter_mut().enumerate() {
+            let p = slots.get(i).unwrap_or(null());
+            if !empty(s) && (empty(p) || p.as_str() == Some("X") || p == s) {
+                *s = Value::Null;
+            }
+        }
+    }
+    Value::Object(day)
+}
+
+/// Merges a list of objects keyed by `key` (activities by code, events by id).
+fn merge_keyed(name: &str, key: &str, base: Option<&Value>, local: Option<&Value>, remote: Option<&Value>, out: &mut Merged) -> Option<Value> {
+    let index = |v: Option<&Value>| -> Vec<(String, Value)> {
+        v.and_then(Value::as_array).into_iter().flatten().filter_map(|item| item.get(key).map(|k| (crate::jsjson::js_string(k), item.clone()))).collect()
+    };
+    let (b, l, r) = (index(base), index(local), index(remote));
+    let find = |list: &[(String, Value)], k: &str| list.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
+    // Local order first, then what only the other side added.
+    let mut order: Vec<String> = l.iter().map(|(k, _)| k.clone()).collect();
+    for (k, _) in &r {
+        if !order.contains(k) {
+            order.push(k.clone());
+        }
+    }
+    let mut merged = Vec::new();
+    for k in order {
+        let (bv, lv, rv) = (find(&b, &k), find(&l, &k), find(&r, &k));
+        let (bv, lv, rv) = (bv.unwrap_or(Value::Null), lv.unwrap_or(Value::Null), rv.unwrap_or(Value::Null));
+        let chosen = match pick(&bv, &lv, &rv) {
+            Pick::Local => lv,
+            Pick::Remote => {
+                out.from_remote += 1;
+                rv
+            }
+            Pick::Conflict => {
+                out.conflicts.push(format!("{name} {k}"));
+                lv
+            }
+        };
+        if !chosen.is_null() {
+            merged.push(chosen);
+        }
+    }
+    if local.is_none() && remote.is_none() {
+        return None;
+    }
+    Some(Value::Array(merged))
+}
+
+pub fn three_way(base: &Value, local: &Value, remote: &Value) -> Merged {
+    let mut out = Merged::default();
+    let strip = |v: &Value| {
+        let mut m = v.as_object().cloned().unwrap_or_default();
+        m.remove("_chrono");
+        m
+    };
+    let (b, l, r) = (strip(base), strip(local), strip(remote));
+    let mut root = l.clone();
+
+    // Days, by date.
+    let (bd, ld, rd) = (days_by_date(base), days_by_date(local), days_by_date(remote));
+    let dates: BTreeSet<&String> = ld.keys().chain(rd.keys()).collect();
+    let days: Vec<Value> = dates.into_iter().map(|date| merge_day(date, bd.get(date).copied(), ld.get(date).copied(), rd.get(date).copied(), &mut out)).collect();
+    root.insert("days".into(), Value::Array(days));
+
+    // Activities and events, per item.
+    for (field, key) in [("categories", "code"), ("events", "id")] {
+        if let Some(v) = merge_keyed(if field == "categories" { "activity" } else { "event" }, key, b.get(field), l.get(field), r.get(field), &mut out) {
+            root.insert(field.into(), v);
+        }
+    }
+
+    // Preferences: per key; both changed keeps this computer's (they are about this screen).
+    let empty_map = Map::new();
+    let prefs = |m: &Map<String, Value>| m.get("preferences").and_then(Value::as_object).cloned().unwrap_or_else(|| empty_map.clone());
+    let (bp, lp, rp) = (prefs(&b), prefs(&l), prefs(&r));
+    let mut merged_prefs = lp.clone();
+    for (k, rv) in &rp {
+        let bv = bp.get(k).unwrap_or(null());
+        let lv = lp.get(k).unwrap_or(null());
+        if same(lv, bv) && !same(rv, bv) {
+            merged_prefs.insert(k.clone(), rv.clone());
+            out.from_remote += 1;
+        }
+    }
+    root.insert("preferences".into(), Value::Object(merged_prefs));
+
+    // Everything else at the top (goals, calendar rules, projects, …): as a whole.
+    let keys: BTreeSet<String> = l.keys().chain(r.keys()).cloned().collect();
+    for k in keys {
+        if matches!(k.as_str(), "days" | "categories" | "events" | "preferences" | "updatedAt" | "_chrono") {
+            continue;
+        }
+        let (bv, lv, rv) = (b.get(&k).unwrap_or(null()), l.get(&k).unwrap_or(null()), r.get(&k).unwrap_or(null()));
+        match pick(bv, lv, rv) {
+            Pick::Local => {}
+            Pick::Remote => {
+                out.from_remote += 1;
+                if rv.is_null() {
+                    root.remove(&k);
+                } else {
+                    root.insert(k.clone(), rv.clone());
+                }
+            }
+            Pick::Conflict => out.conflicts.push(k.clone()),
+        }
+    }
+    // The newer of the two edit times.
+    let newer = [l.get("updatedAt"), r.get("updatedAt")].into_iter().flatten().filter_map(Value::as_str).max().map(str::to_string);
+    if let Some(at) = newer {
+        root.insert("updatedAt".into(), Value::String(at));
+    }
+    out.payload = Value::Object(root);
+    // A merge that isn't a valid tracker is not used (the caller asks instead).
+    let validation = validate_payload(&out.payload);
+    if !validation.valid {
+        out.conflicts.push(format!("the merged tracker failed validation: {}", validation.errors.first().cloned().unwrap_or_default()));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tracker(days: Value) -> Value {
+        json!({
+            "schemaVersion": 7, "year": 2026,
+            "categories": [{ "code": "S", "name": "Sleep", "group": "Life", "color": "#1155cc" }, { "code": "W", "name": "Work", "group": "Work", "color": "#c71634" }],
+            "days": days, "preferences": { "accent": "#8e8e93" }, "goals": {}
+        })
+    }
+    fn day(date: &str, cells: &[(usize, &str)]) -> Value {
+        let mut slots = vec![Value::Null; 48];
+        for (i, c) in cells {
+            slots[*i] = json!(c);
+        }
+        json!({ "date": date, "slots": slots, "secondarySlots": vec![Value::Null; 48], "notes": vec![Value::Null; 48], "planned": vec![false; 48] })
+    }
+
+    #[test]
+    fn edits_to_different_days_and_cells_merge() {
+        let base = tracker(json!([day("2026-11-01", &[(0, "S")]), day("2026-11-02", &[])]));
+        let local = tracker(json!([day("2026-11-01", &[(0, "S"), (20, "W")]), day("2026-11-02", &[])]));
+        let remote = tracker(json!([day("2026-11-01", &[(0, "S")]), day("2026-11-02", &[(1, "S")]), day("2026-11-03", &[(5, "W")])]));
+        let m = three_way(&base, &local, &remote);
+        assert!(m.conflicts.is_empty(), "{:?}", m.conflicts);
+        let days = m.payload["days"].as_array().unwrap();
+        assert_eq!(days.len(), 3);
+        assert_eq!(days[0]["slots"][20], "W", "this computer's edit kept");
+        assert_eq!(days[1]["slots"][1], "S", "the other device's edit taken");
+        assert_eq!(days[2]["slots"][5], "W", "a day only the other device has is added");
+    }
+
+    #[test]
+    fn the_same_cell_changed_differently_is_a_conflict() {
+        let base = tracker(json!([day("2026-11-01", &[])]));
+        let local = tracker(json!([day("2026-11-01", &[(28, "W")])]));
+        let remote = tracker(json!([day("2026-11-01", &[(28, "S")])]));
+        let m = three_way(&base, &local, &remote);
+        assert_eq!(m.conflicts, vec!["2026-11-01 14:00".to_string()]);
+    }
+
+    #[test]
+    fn the_same_change_on_both_sides_is_not_a_conflict() {
+        let base = tracker(json!([day("2026-11-01", &[])]));
+        let both = tracker(json!([day("2026-11-01", &[(3, "S")])]));
+        let m = three_way(&base, &both, &both);
+        assert!(m.conflicts.is_empty());
+        assert_eq!(m.payload["days"][0]["slots"][3], "S");
+    }
+
+    #[test]
+    fn activities_merge_per_code_and_a_bad_secondary_is_cleared() {
+        let base = tracker(json!([day("2026-11-01", &[(4, "W")])]));
+        let mut local = base.clone();
+        local["categories"][1]["name"] = json!("Job");
+        let mut remote = base.clone();
+        remote["categories"].as_array_mut().unwrap().push(json!({ "code": "G", "name": "Golf", "group": "Fun", "color": "#6aa84f" }));
+        // The other device cleared the primary under a secondary this computer added.
+        local["days"][0]["secondarySlots"][4] = json!("S");
+        remote["days"][0]["slots"][4] = Value::Null;
+        let m = three_way(&base, &local, &remote);
+        assert!(m.conflicts.is_empty(), "{:?}", m.conflicts);
+        let codes: Vec<&str> = m.payload["categories"].as_array().unwrap().iter().map(|c| c["code"].as_str().unwrap()).collect();
+        assert_eq!(codes, ["S", "W", "G"]);
+        assert_eq!(m.payload["categories"][1]["name"], "Job");
+        assert!(m.payload["days"][0]["secondarySlots"][4].is_null());
+        assert!(validate_payload(&m.payload).valid);
+    }
+}

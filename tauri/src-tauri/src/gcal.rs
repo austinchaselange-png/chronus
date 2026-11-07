@@ -520,7 +520,8 @@ impl GCal {
     fn with_cache<T>(&self, f: impl FnOnce(&mut Cache) -> T) -> T {
         let mut slot = self.cache.lock().unwrap();
         if slot.is_none() {
-            let mut cache: Cache = std::fs::read(&self.cache_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            // 1.0.3 encrypts the cache (event titles, notes and places are personal); older plain files still read.
+            let mut cache: Cache = std::fs::read(&self.cache_path).ok().and_then(|b| platform::decrypt_bytes(&b).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
             // Caches written before colours were translated hold classic colours.
             for c in &mut cache.calendars {
                 c.color = modern(&c.color);
@@ -539,7 +540,9 @@ impl GCal {
         // The cache only speeds up opening and offline viewing; a failed write loses nothing.
         match body {
             Some(body) => {
-                let _ = write_atomic(&self.cache_path, &body);
+                if let Ok(sealed) = platform::encrypt_bytes(&body) {
+                    let _ = write_atomic(&self.cache_path, &sealed);
+                }
             }
             // Nothing cached (signed out): no file, rather than an empty one.
             None => {
@@ -681,12 +684,17 @@ impl GCal {
         let gen = self.account_gen.load(Ordering::Acquire);
         let refresh = self.load().refresh_token.ok_or_else(|| err("noAccount", "Connect Google Calendar first."))?;
         let (client_id, client_secret) = self.client().ok_or_else(|| err("noAccount", "Google Calendar isn't set up."))?;
-        let resp: Value = http()
+        let reply = http()
             .post("https://oauth2.googleapis.com/token")
             .form(&[("client_id", client_id.as_str()), ("client_secret", client_secret.as_str()), ("refresh_token", refresh.as_str()), ("grant_type", "refresh_token")])
             .send()
-            .and_then(|r| r.json())
             .map_err(|e| err("offline", format!("Couldn't reach Google: {e}")))?;
+        // Google answered but had a problem (5xx, an HTML error page): that is not "offline".
+        let status = reply.status();
+        if status.is_server_error() {
+            return Err(err("sync", format!("Google Calendar sign-in is having trouble ({status}). Chronus will try again.")));
+        }
+        let resp: Value = reply.json().map_err(|e| err("sync", format!("Google sent an unreadable sign-in reply ({status}): {e}")))?;
         if gen != self.account_gen.load(Ordering::Acquire) {
             return Err(err("noAccount", "The Google account changed. Try again."));
         }
@@ -705,8 +713,25 @@ impl GCal {
 
     fn get_json(&self, url: &str) -> Res<Value> {
         let token = self.token()?;
-        let _pass = self.gate.enter();
-        get_google_json(&token, url)
+        let first = {
+            let _pass = self.gate.enter();
+            get_google_json(&token, url)
+        };
+        match first {
+            // The cached access token was revoked or rotated: get a fresh one and ask once more.
+            Err(e) if rejected_token(&e) => {
+                self.drop_access();
+                let token = self.token()?;
+                let _pass = self.gate.enter();
+                get_google_json(&token, url)
+            }
+            other => other,
+        }
+    }
+
+    /// Forgets the cached access token, so the next request refreshes it.
+    fn drop_access(&self) {
+        *self.access.lock().unwrap() = None;
     }
 
     fn remember_error<T>(&self, r: &Res<T>) {
@@ -831,6 +856,18 @@ impl GCal {
     /// Fresh events, plus the first error if some (not all) calendars failed.
     /// Failed calendars keep their cached events, so nothing vanishes because of one bad request.
     fn fetch_events(&self, min: chrono::DateTime<chrono::Utc>, max: chrono::DateTime<chrono::Utc>) -> Res<(Vec<CalEvent>, Option<Value>)> {
+        match self.fetch_events_once(min, max) {
+            // A 401 means the cached access token no longer works, not that the account is gone:
+            // refresh it and try once more before asking to connect again.
+            Err(e) if rejected_token(&e) => {
+                self.drop_access();
+                self.fetch_events_once(min, max)
+            }
+            other => other,
+        }
+    }
+
+    fn fetch_events_once(&self, min: chrono::DateTime<chrono::Utc>, max: chrono::DateTime<chrono::Utc>) -> Res<(Vec<CalEvent>, Option<Value>)> {
         let gen = self.account_gen.load(Ordering::Acquire);
         let token = self.token()?;
         let calendars = {
@@ -903,6 +940,11 @@ impl GCal {
     }
 }
 
+/// True for Google's 401 reply: the access token was refused.
+fn rejected_token(e: &Value) -> bool {
+    e["rejectedToken"] == true
+}
+
 /// GET a Google API URL; errors are mapped to the panel's codes. A success
 /// response that isn't valid JSON is an error, never an empty result.
 fn get_google_json(token: &str, url: &str) -> Res<Value> {
@@ -913,8 +955,11 @@ fn get_google_json(token: &str, url: &str) -> Res<Value> {
     }
     let v: Value = r.json().unwrap_or(Value::Null);
     let msg = v["error"]["message"].as_str().unwrap_or("Google Calendar returned an error").to_string();
+    if status.as_u16() == 401 {
+        // Marked, so the caller can refresh the access token and retry once.
+        return Err(json!({ "code": "noAccount", "message": msg, "rejectedToken": true }));
+    }
     let code = match status.as_u16() {
-        401 => "noAccount",
         403 if msg.contains("has not been used") || msg.contains("disabled") => "invalid",
         404 => "notFound",
         _ => "sync",

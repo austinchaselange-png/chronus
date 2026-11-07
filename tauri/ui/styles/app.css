@@ -1135,6 +1135,15 @@ body[data-layout-profile="compact"] .time-grid .slot.split span {
   display: none;
 }
 
+/* Cells too narrow for a readable code (half-screen windows): colour only. */
+body[data-zoom-tiny="true"] .time-grid .slot {
+  color: transparent !important;
+  text-shadow: none !important;
+}
+body[data-zoom-tiny="true"] .time-grid .slot > span {
+  display: none;
+}
+
 /* Selection: rounded shapes over each row's run of selected cells (.sel-shape,
    drawn by paintSelectionShapes in app.js), inset and rounded like the blocks.
    The cells keep their classes for keyboard focus and the fill handle. */
@@ -4115,12 +4124,21 @@ slots 3–50; slot children 3–14 are 12–6 AM, 47–50 are 10 PM–midnight. 
     min-width: 0;
   }
 
+  /* The hours always show in full; the name gives way, and the secondary
+     figure stays in the row's tooltip. */
   body[data-page="analysis"] .page.heat-compact .heat-activity small {
-    flex: 0 1000 auto;
-    min-width: 0;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  body[data-page="analysis"] .page.heat-compact .heat-activity > span {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+
+  body[data-page="analysis"] .page.heat-compact .heat-sec {
+    display: none;
   }
 
   body[data-page="analysis"] .heat-scroll::-webkit-scrollbar,
@@ -10716,6 +10734,20 @@ body[data-page="dashboard"] .app-shell {
   max-width: 92px;
 }
 
+/* At the default panel width the window controls share this header: the
+   calendar chooser keeps its label and the "Calendar" title gives way first. */
+.cal-top .cal-set-wrap {
+  flex: none;
+}
+
+.cal-top .cal-top-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .cal-top .cal-menu {
   left: auto;
   right: 0;
@@ -11676,3 +11708,85 @@ body[data-rail-mode="panel"]:not([data-rail-squeezed="true"]) #toggle-activities
 .tile-menu { min-width: 200px; }
 .tile-menu .menu-item:focus-visible { outline: none; background: var(--accent); color: var(--accent-text, #fff); }
 .menu-heading { padding: 4px 8px 2px 32px; color: var(--label-3); font: 600 var(--t11, 11px) var(--font); }
+
+/* ---------- 1.0.3: audit fixes ---------- */
+/* Too narrow for the grid and a side panel together: the panel floats over the grid (M1). */
+.shell-body { position: relative; }
+.cal-panel.is-overlay, .th-panel.is-overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  box-shadow: -10px 0 30px rgba(0, 0, 0, .28), -1px 0 0 var(--sep);
+}
+/* A keyboard-focused Timeline cell shows a ring, even at the smallest cell size (L11). */
+.time-grid .slot:focus-visible {
+  outline: 2px solid var(--sel-edge, var(--accent));
+  outline-offset: 0;
+}
+/* Time axis labels that would overlap their neighbour (app.js fitTimeAxis, M2). */
+.grid-head .time-head.axis-hide span { visibility: hidden; }
+/* The date pill never grows taller than its row, at any text size (M2). */
+.grid-row > .date span { box-sizing: border-box; max-height: var(--slot); line-height: 1; }
+/* The + (new event) sits in the Calendar header now, not over the agenda times (UI audit A5).
+   In a narrow panel the Google Calendar icon names it, so the word "Calendar" makes room. */
+#cal-panel { container-type: inline-size; container-name: calpanel; }
+@container calpanel (max-width: 420px) { .cal-top .cal-top-title { display: none; } }
+
+/* ---------- 1.0.3 ---------- */
+/* Settings › Activities: rows slide out of the way while one is dragged. */
+#category-editors.is-reordering .category-editor:not(.is-dragging) { transition: transform .16s var(--ease, ease); }
+#category-editors .category-editor.is-dragging { transition: none; cursor: grabbing; }
+/* Fix past cells */
+#activity-tools .at-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#activity-tools .at-controls select { max-width: 190px; }
+#activity-tools .at-arrow { color: var(--label-2); font-weight: 600; }
+#activity-tools input[type="date"] { max-width: 150px; }
+/* Beta rule rows (apps, limits) */
+.as-controls, .lm-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
+.as-controls .as-match { flex: 1; min-width: 160px; }
+.lm-controls .number-field input { width: 64px; }
+.lm-controls > span { color: var(--label-2); }
+/* Plain-English quick log preview */
+.ql-nl { margin: 6px 0 2px; padding: 6px 8px; border-radius: var(--radius-s, 6px); background: var(--fill); display: grid; gap: 4px; font-size: var(--text-12, 12px); }
+.ql-nl-row { display: flex; align-items: center; gap: 8px; }
+.ql-nl-row i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.ql-nl-row span { color: var(--label-2); font-variant-numeric: tabular-nums; }
+.ql-nl-row small { margin-left: auto; color: var(--label-3); }
+.ql-nl-row small + small { margin-left: 6px; }
+.ql-nl-error { color: var(--orange, #ff9f0a); }
+.ql-nl-hint { color: var(--label-3); font-size: var(--text-11, 11px); }
+/* Time-blocking */
+.tb-draggable { cursor: grab; }
+.time-grid .slot.tb-drop { outline: 2px dashed var(--accent); outline-offset: -2px; background-image: linear-gradient(var(--accent-soft), var(--accent-soft)); }
+.tb-kept .tb-kept-figure { padding: 4px 16px 14px; color: var(--label-2); }
+.tb-kept .tb-kept-figure strong { font-size: 22px; color: var(--label); margin-right: 6px; }
+/* Limits tile (sidebar) */
+.side-limits { margin: 6px 10px 0; padding: 8px 10px; border-radius: var(--radius, 10px); background: var(--box); display: grid; gap: 6px; font-size: var(--text-11, 11px); }
+.side-limits .sl-head { color: var(--label-2); font-weight: 600; }
+.side-limits .sl-top { display: flex; justify-content: space-between; gap: 6px; }
+.side-limits .sl-top span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-limits .sl-top b { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.side-limits .sl-bar { height: 4px; border-radius: 2px; background: var(--fill); overflow: hidden; margin-top: 3px; }
+.side-limits .sl-bar i { display: block; height: 100%; border-radius: 2px; background: var(--green, #30d158); }
+.side-limits .is-near .sl-bar i { background: var(--orange, #ff9f0a); }
+.side-limits .is-over .sl-bar i { background: var(--red, #ff453a); }
+.side-limits .is-over b { color: var(--red, #ff453a); }
+body[data-compact-nav="true"] .side-limits { display: none; }
+/* Insights › Mood and energy */
+.mood-insights .mi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; padding: 4px 16px 16px; }
+.mood-insights h3 { margin: 0 0 8px; font-size: var(--text-13, 13px); font-weight: 600; }
+.mood-insights h3 small { color: var(--label-3); font-weight: 400; margin-left: 6px; }
+.mood-insights .mi-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mood-insights .mi-list li { display: grid; gap: 1px; }
+.mood-insights .mi-list small { color: var(--label-3); font-size: var(--text-11, 11px); }
+.mood-insights .mi-none span { color: var(--label-2); }
+.mood-insights .mi-week { display: flex; gap: 6px; align-items: flex-end; height: 54px; margin-top: 12px; }
+.mood-insights .mi-wd { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 3px; }
+.mood-insights .mi-wd i { width: 100%; max-width: 22px; height: var(--h); min-height: 2px; border-radius: 3px; background: var(--accent); }
+.mood-insights .mi-wd i.neg { background: var(--orange, #ff9f0a); }
+.mood-insights .mi-wd span { font-size: 10px; color: var(--label-3); }
+.mood-insights .mi-trend { margin: 10px 0 0; color: var(--label-2); font-size: var(--text-12, 12px); }
+/* Timeline › From apps… */
+.app-sense-review { margin-left: 6px; }

@@ -72,7 +72,9 @@
     const groups = [...new Set(categories.map(category => category.group))]
       .map(group => {
         const members = categories.filter(category => category.group === group);
-        return { label: group, value: hoursForCodes(members.map(category => category.code)), color: members[0]?.color || accent };
+        // Same rule as groupColor() in the page: the first shown activity, else the first one.
+        const first = members.find(category => category.active !== false && category.code !== 'X') || members[0];
+        return { label: group, value: hoursForCodes(members.map(category => category.code)), color: first?.color || accent };
       })
       .filter(group => group.value > 0)
       .sort((a, b) => b.value - a.value);

@@ -175,7 +175,11 @@
   const queue = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paintBands(); refreshAway(); }); } };
   const app = document.getElementById('app');
   if (app) new MutationObserver(queue).observe(app, { childList: true, subtree: false });
-  setInterval(() => { if (!document.hidden && onGrid()) queue(); }, 3000);
+  // Repaint when the data changes; the 30-second timer only keeps the plan-vs-actual marks in step with the clock.
+  window.addEventListener('chrono:edited', queue);
+  window.addEventListener('chrono:history', queue);
+  window.addEventListener('chrono:rows', queue); // more Range/Timeline rows loaded while scrolling
+  setInterval(() => { if (!document.hidden && onGrid()) queue(); }, 30000);
   window.addEventListener('chrono:ready', queue);
 
   // Overview and Weekly Review: add the Projects and Plan vs actual panels.
@@ -191,7 +195,8 @@
   });
 
   // Things panel: an open to-do shows the time logged to its project this week.
-  new MutationObserver(() => {
+  // Watches only the Things panel (it used to watch every change in the whole page).
+  const thingsObserver = new MutationObserver(() => {
     if (!beta('projects')) return;
     const open = document.querySelector('.th-item.open .th-detail');
     if (!open || open.dataset.time) return;
@@ -202,7 +207,11 @@
     const week = typeof reviewWeek === 'function' ? reviewWeek(0).days : [];
     const h = projectHours(week).find(x => x.p.id === p.id)?.h || 0;
     open.insertAdjacentHTML('afterbegin', `<div class="th-logged"><i style="background:${esc(p.color)}"></i>${h.toFixed(1)} h logged to ${esc(p.name)} this week</div>`);
-  }).observe(document.body, { childList: true, subtree: true });
+  });
+  {
+    const attach = () => { const panel = document.getElementById('things-panel'); if (panel && !panel.dataset.betaObserved) { panel.dataset.betaObserved = '1'; thingsObserver.observe(panel, { childList: true, subtree: true }); } return !!panel; };
+    if (!attach()) { const waitPanel = setInterval(() => { if (attach()) clearInterval(waitPanel); }, 2000); }
+  }
 
   /* ================= Smart fill ================= */
   // For an empty, past selection: the activity you most often log at those
@@ -222,7 +231,13 @@
     const best = [...votes.entries()].sort((a, b) => b[1] - a[1])[0];
     return best && samples >= 3 && best[1] / samples >= 0.5 ? { code: best[0], share: best[1] / samples } : null;
   }
-  setInterval(() => {
+  // Checked when the selection can have changed (a click, a key, a redraw), not on a timer.
+  let smartQueued = false;
+  const smartCheck = () => { if (!smartQueued) { smartQueued = true; requestAnimationFrame(() => { smartQueued = false; smartFill(); }); } };
+  for (const type of ['pointerup', 'keyup']) document.addEventListener(type, smartCheck, true);
+  window.addEventListener('chrono:rendered', smartCheck);
+  window.addEventListener('chrono:edited', smartCheck);
+  function smartFill() {
     if (!beta('smartFill') || !onGrid() || typeof selection === 'undefined') { chip?.remove(); chip = null; lastSig = ''; return; }
     const sig = [...selection].sort().join(',');
     if (sig === lastSig) return;
@@ -241,7 +256,7 @@
     chip.title = 'What you most often log at this time on this weekday. Click to log it.';
     chip.addEventListener('click', () => { assignSelection(s.code); chip?.remove(); chip = null; });
     bar.after(chip);
-  }, 350);
+  }
 
   /* ================= Idle detection ================= */
   // Polls how long Windows has seen no input. Coming back after the chosen

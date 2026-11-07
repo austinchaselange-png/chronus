@@ -54,6 +54,10 @@ impl From<reqwest::Error> for DriveError {
         if error.is_timeout() {
             return DriveError::code("Google Drive did not respond. Chronus will try again.", "timeout");
         }
+        // No network, DNS or a dropped connection: say so plainly, not reqwest's "error sending request for url …".
+        if error.is_connect() || error.is_request() {
+            return DriveError::code("Can't reach Google Drive. Check the internet connection; Chronus will try again.", "offline");
+        }
         DriveError::new(error.to_string())
     }
 }
@@ -90,6 +94,9 @@ struct Inner {
 pub struct DriveSync {
     pub state_path: PathBuf,
     pub conflicts_path: PathBuf,
+    /// The tracker both sides last agreed on (content hash = lastSyncedHash), kept so
+    /// edits on both sides can be merged cell by cell (Beta › Merge changes).
+    base_path: PathBuf,
     bundled_credentials_path: Option<PathBuf>,
     app_version: String,
     hostname: String,
@@ -153,6 +160,11 @@ fn describe(payload: &Value, when: Option<&str>) -> String {
     format!("{hours} logged hours, {range}{saved}")
 }
 
+/// "849 logged hours, 2025-11-01 to 2026-11-07, last saved …", for conflict dialogs.
+pub fn describe_tracker(payload: &Value) -> String {
+    describe(payload, payload.get("_chrono").and_then(|c| c.get("savedAt")).and_then(Value::as_str))
+}
+
 fn page(title: &str, text: &str) -> String {
     format!("<!doctype html><meta charset=\"utf-8\"><title>{title}</title><body style=\"font:15px -apple-system,'Segoe UI',system-ui,sans-serif;background:#ffffff;color:#1f2124;display:grid;place-items:center;height:100vh;margin:0\"><div style=\"text-align:center\"><h1 style=\"font-size:22px;margin:0 0 8px\">{title}</h1><p style=\"color:#8a8f98;margin:0\">{text}</p></div>")
 }
@@ -163,6 +175,7 @@ impl DriveSync {
         let state = std::fs::read_to_string(&state_path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
         DriveSync {
             conflicts_path: user_data.join("drive-conflicts"),
+            base_path: user_data.join("drive-base.json"),
             state_path,
             bundled_credentials_path,
             app_version,
@@ -444,7 +457,7 @@ impl DriveSync {
             self.emit_status();
             result?;
         }
-        Ok(self.sync(true, false).await)
+        Ok(self.sync(true, false, false).await)
     }
 
     pub async fn disconnect(&self) -> Result<Value, DriveError> {
@@ -617,6 +630,41 @@ impl DriveSync {
     }
 
     // ---------- Sync ----------
+    /// Keeps the version both sides now agree on, for the next merge. Best effort:
+    /// without it a later conflict is simply asked about, as before.
+    fn remember_base(&self, payload: &Value) {
+        let _ = integrity::write_file_atomic(&self.base_path, &integrity::pretty_bytes(payload));
+    }
+
+    /// The agreed version, only if it really is the one `lastSyncedHash` names.
+    fn load_base(&self, expected_hash: &str) -> Option<Value> {
+        let bytes = std::fs::read(&self.base_path).ok()?;
+        let value: Value = serde_json::from_slice(&bytes).ok()?;
+        (content_hash(&value) == expected_hash).then_some(value)
+    }
+
+    /// Both sides changed: merge them cell by cell if they never changed the same cell.
+    /// Returns None (ask as before) when there is no base or a cell conflicts.
+    async fn try_merge(&self, base_hash: &str, local: &Value, local_hash: &str, remote: &Value, remote_payload: &Value) -> Result<Option<&'static str>, DriveError> {
+        let Some(base) = self.load_base(base_hash) else {
+            self.host.log("drive merge: no saved sync point to merge from; asking instead");
+            return Ok(None);
+        };
+        let merged = crate::merge::three_way(&base, local, remote_payload);
+        if !merged.conflicts.is_empty() {
+            self.host.log(&format!("drive merge: {} cell(s) changed on both sides (first: {}); asking instead", merged.conflicts.len(), merged.conflicts[0]));
+            return Ok(None);
+        }
+        let merged_hash = content_hash(&merged.payload);
+        // This computer's version before the merge is kept as a protected recovery point (apply_remote).
+        self.apply_remote(&merged.payload, Some(local_hash))?;
+        let uploaded = self.push_over(&merged.payload, &merged_hash, remote).await?;
+        self.write_state(json!({ "lastSyncedHash": merged_hash, "fileId": uploaded.get("id").cloned().unwrap_or(Value::Null), "conflict": false, "remoteModifiedTime": Self::remote_time(&uploaded) }))?;
+        self.remember_base(&merged.payload);
+        self.host.log(&format!("drive merge: {} change(s) from Google Drive merged with this computer's", merged.from_remote));
+        Ok(Some("merged"))
+    }
+
     fn load_local(&self) -> Result<(Option<Value>, Option<String>), DriveError> {
         let repository = self.host.repository();
         let mut repo = repository.lock().unwrap();
@@ -668,6 +716,7 @@ impl DriveSync {
             0 => {
                 self.apply_remote(remote_payload, Some(local_hash))?;
                 self.write_state(json!({ "lastSyncedHash": remote_hash, "fileId": remote_id, "conflict": false, "remoteModifiedTime": Self::remote_time(remote) }))?;
+                self.remember_base(remote_payload);
                 Ok("pulled")
             }
             1 => {
@@ -682,6 +731,7 @@ impl DriveSync {
                     other => other?,
                 };
                 self.write_state(json!({ "lastSyncedHash": local_hash, "fileId": uploaded.get("id").cloned().unwrap_or(Value::Null), "conflict": false, "remoteModifiedTime": Self::remote_time(&uploaded) }))?;
+                self.remember_base(local);
                 Ok("pushed")
             }
             _ => {
@@ -691,7 +741,7 @@ impl DriveSync {
         }
     }
 
-    async fn run_sync(&self, interactive: bool, push_only: bool) -> Result<&'static str, DriveError> {
+    async fn run_sync(&self, interactive: bool, push_only: bool, merge: bool) -> Result<&'static str, DriveError> {
         let state = self.state();
         if !jsjson::truthy(state.get("refreshTokenEnc")) {
             return Ok("off");
@@ -711,11 +761,17 @@ impl DriveSync {
                 return Ok("relinked");
             }
             self.write_state(json!({ "lastSyncedHash": hash, "fileId": uploaded.get("id").cloned().unwrap_or(Value::Null), "remoteModifiedTime": Self::remote_time(&uploaded) }))?;
+            self.remember_base(&local);
             return Ok("pushed");
         };
         let remote_id = remote.get("id").map(jsjson::js_string).unwrap_or_default();
         let claimed = remote.get("appProperties").and_then(|p| p.get("contentHash")).filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string);
         if claimed.is_some() && claimed == local_hash {
+            if let Some(local) = &local {
+                if base.as_deref() != local_hash.as_deref() || !self.base_path.exists() {
+                    self.remember_base(local);
+                }
+            }
             self.write_state(json!({ "lastSyncedHash": local_hash, "fileId": remote_id, "conflict": false, "remoteModifiedTime": Self::remote_time(&remote) }))?;
             return Ok("in-sync");
         }
@@ -726,6 +782,7 @@ impl DriveSync {
             let hash = local_hash.unwrap();
             let uploaded = self.push_over(&local, &hash, &remote).await?;
             self.write_state(json!({ "lastSyncedHash": hash, "fileId": uploaded.get("id").cloned().unwrap_or(Value::Null), "remoteModifiedTime": Self::remote_time(&uploaded) }))?;
+            self.remember_base(&local);
             return Ok("pushed");
         }
         if push_only {
@@ -735,26 +792,35 @@ impl DriveSync {
         let remote_hash = content_hash(&remote_payload);
         if Some(&remote_hash) == local_hash.as_ref() {
             self.write_state(json!({ "lastSyncedHash": local_hash, "fileId": remote_id, "conflict": false, "remoteModifiedTime": Self::remote_time(&remote) }))?;
+            self.remember_base(&remote_payload);
             return Ok("in-sync");
         }
         match local {
-            Some(local) if local_changed => self.resolve_conflict(&local, local_hash.as_deref().unwrap(), &remote, &remote_payload, &remote_hash, base.is_none()).await,
+            Some(local) if local_changed => {
+                if let (true, Some(base_hash)) = (merge, base.as_deref()) {
+                    if let Some(action) = self.try_merge(base_hash, &local, local_hash.as_deref().unwrap(), &remote, &remote_payload).await? {
+                        return Ok(action);
+                    }
+                }
+                self.resolve_conflict(&local, local_hash.as_deref().unwrap(), &remote, &remote_payload, &remote_hash, base.is_none()).await
+            }
             _ => {
                 self.apply_remote(&remote_payload, local_hash.as_deref())?;
                 self.write_state(json!({ "lastSyncedHash": remote_hash, "fileId": remote_id, "conflict": false, "remoteModifiedTime": Self::remote_time(&remote) }))?;
+                self.remember_base(&remote_payload);
                 Ok("pulled")
             }
         }
     }
 
-    pub async fn sync(&self, interactive: bool, push_only: bool) -> Value {
+    pub async fn sync(&self, interactive: bool, push_only: bool, merge: bool) -> Value {
         let _turn = self.queue.lock().await;
         self.inner.lock().unwrap().busy = true;
         self.emit_status();
-        let mut outcome = self.run_sync(interactive, push_only).await;
+        let mut outcome = self.run_sync(interactive, push_only, merge).await;
         // Switched to another device's file: compare with it straight away.
         if matches!(outcome, Ok("relinked")) {
-            outcome = self.run_sync(interactive, push_only).await;
+            outcome = self.run_sync(interactive, push_only, merge).await;
         }
         let result = match outcome {
             Ok(action) => {

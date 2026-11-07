@@ -1,0 +1,30 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri/src-tauri
+      - name: UI scripts parse
+        shell: bash
+        run: for f in tauri/ui/*.js; do node --check "$f"; done
+      - name: JavaScript tests
+        shell: bash
+        run: node --test tauri/tests/*.test.cjs
+      - name: Rust tests
+        run: cargo test --manifest-path tauri/src-tauri/Cargo.toml --lib
+      - name: Clippy
+        run: cargo clippy --manifest-path tauri/src-tauri/Cargo.toml --all-targets -- -D warnings

@@ -31,6 +31,7 @@
   window.desktop = {
     load: () => call('store_load'),
     loadState: () => call('store_load_state'),
+    loadHistory: before => call('store_load_history', { before: String(before) }),
     loadInitial: () => call('store_load_initial'),
     save: (payload, metadata) => call('store_save', { payload, metadata: metadata || {} }),
     // The everyday save: the tracker already as JSON text, sent as bytes (no second
@@ -68,7 +69,8 @@
       setAutoSync: enabled => call('drive_set_auto', { enabled: Boolean(enabled) }),
       connect: () => call('drive_connect'),
       disconnect: () => call('drive_disconnect'),
-      sync: options => call('drive_sync', { options: { interactive: Boolean(options?.interactive), pushOnly: Boolean(options?.pushOnly) } }),
+      // merge: Settings › Beta › Merge changes from both sides (read when each sync starts).
+      sync: options => call('drive_sync', { options: { interactive: Boolean(options?.interactive), pushOnly: Boolean(options?.pushOnly), merge: Boolean(options?.merge ?? (typeof state !== 'undefined' && state?.preferences?.beta?.smartMerge === true)) } }),
       openConflicts: () => call('drive_open_conflicts'),
       onStatus: callback => { listen('drive:status', event => callback(event.payload)); },
       onApplied: callback => { listen('drive:applied', event => callback(event.payload)); },

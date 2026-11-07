@@ -186,7 +186,7 @@
     if (t && t[k] !== v) { t[k] = v; clearTimeout(prefSaveTimer); prefSaveTimer = setTimeout(() => { if (typeof save === 'function') save(); }, 1500); }
   };
   let prefSaveTimer = 0;
-  const MIN_W = 280, MAX_W = 560, MIN_SHEET = 440, FRESH_MS = 5 * 60000, REOPEN_REFRESH_MS = 60000;
+  const MIN_W = 280, MAX_W = 560, MIN_SHEET = 480, FRESH_MS = 5 * 60000, REOPEN_REFRESH_MS = 60000;
   // Months asked to reload while already loading: reloaded when that load finishes.
   const reloadAfter = new Set();
   let refreshing = null, refreshAgain = false, lastRefreshAt = 0, visibilitySeq = 0;
@@ -508,14 +508,14 @@
         <button class="cal-set" data-act="menu" aria-haspopup="menu" aria-expanded="${S.menu}"><span class="cal-set-dots" aria-hidden="true">${shown.slice(0, 3).map(c => `<i style="background:${esc(c.color)}"></i>`).join('')}</span><span class="cal-set-label">${esc(label)}</span>${IC.chev('down')}</button>
         ${menu}
       </div>
+      <button class="cal-icon-btn" data-act="new-event" aria-label="New event in Google Calendar" title="New event (opens Google Calendar)">${IC.plus()}</button>
       <button class="cal-icon-btn${S.searching ? ' on' : ''}" data-act="search" aria-label="Search events" title="Search">${IC.search()}</button>
       <button class="cal-icon-btn" data-act="refresh" aria-label="Refresh" title="Refresh · updated ${esc(ago(S.status.lastSyncAt))}">${IC.refresh(loading)}</button>`;
     return `${top(head)}
       ${S.searching ? `<div class="cal-search">${IC.search()}<input id="cal-q" value="${esc(S.query)}" placeholder="Search loaded events" aria-label="Search events"></div>` : ''}
       ${S.query ? '' : gridHTML(days)}
       ${stale || partial || (S.error && S.error.code !== 'noAccount') ? `<div class="cal-banner${stale || partial ? '' : ' error'}" role="status">${esc(stale ? `Offline — showing events saved ${ago(S.status.lastSyncAt)}.` : partial ? partialText : S.error.message)}</div>` : ''}
-      ${agendaHTML(days, events)}
-      <button class="cal-fab" data-act="new-event" aria-label="New event in Google Calendar" title="New event (opens Google Calendar)">${IC.plus()}</button>`;
+      ${agendaHTML(days, events)}`;
   }
 
   let renderQueued = false, tailPad = 0;
@@ -650,8 +650,10 @@
   // In a narrow window the panel gives way so the sheet keeps MIN_SHEET px;
   // the saved width comes back when the window grows again.
   function shownWidth() {
-    const side = document.querySelector('.sidebar')?.getBoundingClientRect().width || 0;
-    return Math.max(MIN_W, Math.min(S.width, Math.floor(innerWidth - side - MIN_SHEET)));
+    const side = document.querySelector('.sidebar')?.getBoundingClientRect().width || 0, room = Math.floor(innerWidth - side - MIN_SHEET);
+    // Too narrow for the grid and the panel side by side: the panel floats over the grid instead.
+    panel.classList.toggle('is-overlay', room < MIN_W);
+    return room < MIN_W ? Math.max(240, Math.min(S.width, Math.floor(innerWidth - side - 24))) : Math.min(S.width, room);
   }
   window.addEventListener('resize', () => { if (S.open) { const w = `${shownWidth()}px`; if (panel.style.width !== w) panel.style.width = w; } });
   panel.addEventListener('pointerdown', e => {
@@ -689,6 +691,8 @@
     slotRanges,
     connected: () => !!S.status?.connected,
     events: () => loadedEvents(),
+    // Months loaded completely (not offline or partly failed): safe to judge an event as gone.
+    freshMonths: () => Object.entries(S.months).filter(([, m]) => !m.stale && !m.partial).map(([k]) => k),
     show: e => { if (!S.open) setOpen(true); const day = e.allDay ? e.start.slice(0, 10) : dayKey(new Date(e.start)); pickDay(day); },
     ensure: key => { if (S.status?.connected) loadMonth(key); },
   };

@@ -328,7 +328,7 @@
         const actGoals = (s.goals?.activityTargets || []).filter(g => g.hours > 0 && categories.get(g.code));
         const byGroup = new Map();
         for (const d of weekDays) for (const code of loggedSlots(d)) { const g = catOf(code)?.group; if (g) byGroup.set(g, (byGroup.get(g) || 0) + 0.5); }
-        const colorOfGroup = g => (s.categories || []).find(c => c.group === g && c.active && c.code !== 'X')?.color || 'var(--t-blue)';
+        const colorOfGroup = g => (typeof groupColor === 'function' ? groupColor(g) : null) || (s.categories || []).find(c => c.group === g && c.active && c.code !== 'X')?.color || 'var(--t-blue)';
         const rows = targets.slice(0, 4).map(g => { const got = byGroup.get(g.group) || 0, f = Math.min(1, got / g.weeklyHours); return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(g.group)}</span><b>${hours(got)} / ${hours(g.weeklyHours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOfGroup(g.group))}"></i></div></div>`; }).join('');
         const todayCodes = loggedSlots(byDate.get(today)), weekCodes = weekDays.flatMap(d => loggedSlots(d));
         const actRows = actGoals.slice(0, 4).map(g => { const got = (g.period === 'day' ? todayCodes : weekCodes).filter(c => c === g.code).length / 2, f = Math.min(1, got / g.hours); return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(nameOf(g.code))}${g.period === 'day' ? ' today' : ''}</span><b>${hours(got)} / ${hours(g.hours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOf(g.code))}"></i></div></div>`; }).join('');
@@ -584,6 +584,8 @@
   const nav = $('.side-nav');
   const tokenOf = el => el.matches('.nav-button') ? el.dataset.view : `label:${el.textContent.trim()}`;
   const movable = () => [...nav.children].filter(el => el.matches('.nav-button, .side-label'));
+  // Hidden pages and labels have no box, so drag geometry uses only what is on screen.
+  const visibleMovable = () => movable().filter(el => !el.hidden && el.offsetHeight > 0);
   function applyOrder() {
     const order = appState()?.preferences?.sidebarOrder;
     if (!Array.isArray(order) || !order.length) return;
@@ -596,6 +598,7 @@
   }
   function saveOrder() {
     if (typeof setPreference === 'function') setPreference('sidebarOrder', movable().map(tokenOf));
+    if (typeof applyHiddenPages === 'function') applyHiddenPages();
     moveSelection();
   }
 
@@ -607,7 +610,7 @@
     reorder = { button, startY: event.clientY, pointerId: event.pointerId, started: false };
   });
   function beginReorder() {
-    const items = movable();
+    const items = visibleMovable();
     reorder.items = items.map(el => ({ el, top: el.offsetTop, height: el.offsetHeight }));
     reorder.from = items.indexOf(reorder.button);
     reorder.to = reorder.from;
@@ -629,7 +632,9 @@
     let to = 0;
     items.forEach((item, i) => { if (i !== reorder.from && center > item.top + item.height / 2) to = i < reorder.from ? i + 1 : i; });
     if (center < items[0].top + items[0].height / 2) to = 0;
-    reorder.to = Math.max(0, Math.min(items.length - 1, to));
+    // Pages always sit under a section label, never above the first one.
+    const floor = items[0].el.matches('.side-label') && reorder.from !== 0 ? 1 : 0;
+    reorder.to = Math.max(floor, Math.min(items.length - 1, to));
     items.forEach((item, i) => {
       if (i === reorder.from) return;
       let shift = 0;
@@ -655,11 +660,9 @@
     setTimeout(() => {
       for (const { el } of items) { el.style.transition = 'none'; el.style.transform = ''; }
       state.button.classList.remove('lifted');
-      if (to !== state.from) {
-        const others = items.map(i => i.el).filter(el => el !== state.button);
-        others.splice(to, 0, state.button);
-        others.forEach(el => nav.appendChild(el));
-      }
+      // Move only the dragged page, next to its new visible neighbour, so hidden pages keep their places.
+      if (to > state.from) items[to].el.after(state.button);
+      else if (to < state.from) items[to].el.before(state.button);
       nav.classList.remove('reordering');
       requestAnimationFrame(() => { for (const { el } of items) el.style.transition = ''; });
       if (to !== state.from) saveOrder(); else moveSelection();

@@ -14,7 +14,13 @@ function betaPaneHTML() {
     return card('Beta features', settingsRow('Project tags', 'Tag time with a project (right-click › Tag with project…, or Alt+P). Things projects show up too, with hours per project on the Overview and in Things.', sw('beta-projects', b.projects))
         + settingsRow('Plan vs actual', 'Remembers what you planned, marks planned time you logged differently, and adds a Plan vs actual card.', sw('beta-plan', b.planActual))
         + settingsRow('Smart fill', 'When you select empty past time, suggests what you usually log then.', sw('beta-smart', b.smartFill))
-        + settingsRow('Idle detection', 'After time away from the PC, offers to log it.', sw('beta-idle', b.idle) + ` <select id="beta-idle-min">${[30, 60, 120, 180].map(m => `<option value="${m}" ${(b.idleMinutes || 120) === m ? 'selected' : ''}>${m < 60 ? m + ' min' : m / 60 + ' h'}</option>`).join('')}</select>`), 'These may change. Each one only changes your data when you choose something.')
+        + settingsRow('Idle detection', 'After time away from the PC, offers to log it.', sw('beta-idle', b.idle) + ` <select id="beta-idle-min">${[30, 60, 120, 180].map(m => `<option value="${m}" ${(b.idleMinutes || 120) === m ? 'selected' : ''}>${m < 60 ? m + ' min' : m / 60 + ' h'}</option>`).join('')}</select>`)
+        // 1.0.3 additions (off until switched on).
+        + (window.ChronoNL?.paneRow?.() || '')
+        + (window.ChronoTimeBlocking?.paneRow?.() || ''), 'These may change. Each one only changes your data when you choose something.')
+        + (window.ChronoSyncExtras?.paneHTML?.() || '')
+        + (window.ChronoAppSense?.paneHTML?.() || '')
+        + (window.ChronoLimits?.paneHTML?.() || '')
         + card('Reminders', settingsRow('Unlogged-time nudge', 'The note above the sidebar tiles when today has unlogged time.', sw('beta-nudge', state.preferences.gapNudge)));
 }
 const SETTINGS_TABS = [
@@ -84,9 +90,10 @@ function applyHiddenPages() {
     const hidden = new Set(state?.preferences?.hiddenPages || []);
     document.querySelectorAll('.side-nav [data-view]').forEach(b => { b.hidden = hidden.has(b.dataset.view); });
     document.querySelectorAll('.side-nav .side-label').forEach(label => {
-        let el = label.nextElementSibling, any = false;
-        while (el && !el.classList.contains('side-label')) { if (el.matches('[data-view]') && !el.hidden) any = true; el = el.nextElementSibling; }
-        label.hidden = !any;
+        // A section emptied by dragging keeps its label, so pages can be dragged back into it.
+        let el = label.nextElementSibling, pages = 0, shown = 0;
+        while (el && !el.classList.contains('side-label')) { if (el.matches('[data-view]')) { pages++; if (!el.hidden) shown++; } el = el.nextElementSibling; }
+        label.hidden = pages > 0 && shown === 0;
     });
     window.dispatchEvent(new Event('resize')); // re-place the selection highlight
 }
@@ -287,7 +294,7 @@ function renderSettingsV3() {
         pane('general', card('Appearance', appearance) + card('Window', windowRows) + card('Shortcuts', settingsRow('Quick log from anywhere', 'Ctrl+Alt+L opens Chronus with the quick-log box, even from other apps. Turn off if another program uses it.', `<input class="switch" type="checkbox" id="quick-log-hotkey" ${state.preferences.quickLogHotkey !== false ? 'checked' : ''}>`)) + card('Reminders', settingsRow('Unlogged-time nudge', 'A small note above the sidebar tiles when 1.5 hours or more of today aren’t logged, with a Fill button.', `<input class="switch" type="checkbox" id="gap-nudge" ${p.gapNudge !== false ? 'checked' : ''}>`) + settingsRow('Windows notification', 'Between 8 AM and 11 PM, when the last few hours are unlogged.', `<select id="reminder-hours">${[[0, 'Off'], [1, 'After 1 hour'], [2, 'After 2 hours'], [3, 'After 3 hours']].map(([v, l]) => `<option value="${v}" ${Number(p.reminderHours) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`))),
         pane('timeline', card('Grid', timeline) + card('Cells', cellRows)),
         pane('goals', card('Group goals', goals || settingsRow('No activity groups', '', ''), 'Weekly hours across every activity in a group. Use 0 to hide a goal. Save these with the bar at the bottom.') + activityGoalsEditorHTML()),
-        pane('activities', `<div class="settings-group"><div class="section-title-row"><h2>Activities</h2><button class="button small" id="add-category">${icon('plus', 14)} Add Activity</button></div><div class="form-group category-list"><div class="category-columns" aria-hidden="true"><span></span><span></span><span>Code</span><span>Name</span><span>Group</span><span>Shown</span><span></span></div><div id="category-editors">${activities}</div></div><p class="section-foot">Drag the handle to reorder activities; the order is used everywhere activities are listed. Turning “Shown” off takes effect at once: hidden activities keep their history but leave the pickers. Renaming a code updates every cell that uses it.</p><datalist id="group-list">${allGroups.map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>`),
+        pane('activities', card('Group colors', groups.map(group => { const own = hexColor(p.groupColors?.[group]), def = groupDefaultColor(group), value = own || def; return settingsRow(esc(group), own ? 'Custom colour' : 'Uses its first activity’s colour', `<div class="inline group-color-cell"><label class="color-well" style="--swatch:${uiColor(value) || value}" title="${esc(group)} colour"><input class="color-field" type="color" data-group-color="${esc(group)}" data-default="${def}" data-custom="${own ? '1' : ''}" value="${value}" aria-label="${esc(group)} colour"></label><button type="button" class="button small" data-group-color-reset="${esc(group)}" ${own ? '' : 'disabled'}>Reset</button></div>`); }).join('') || settingsRow('No activity groups', '', ''), 'The colour each group gets in Overview, goals and charts. Save with the bar at the bottom.') + `<div class="settings-group"><div class="section-title-row"><h2>Activities</h2><button class="button small" id="add-category">${icon('plus', 14)} Add Activity</button></div><div class="form-group category-list"><div class="category-columns" aria-hidden="true"><span></span><span></span><span>Code</span><span>Name</span><span>Group</span><span>Shown</span><span></span></div><div id="category-editors">${activities}</div></div><p class="section-foot">Drag the handle to reorder activities; the order is used everywhere activities are listed. Turning “Shown” off takes effect at once: hidden activities keep their history but leave the pickers. Renaming a code updates every cell that uses it.</p><datalist id="group-list">${allGroups.map(g => `<option value="${esc(g)}">`).join('')}</datalist></div>`),
         pane('sidebar', sidebarSettingsHTML()),
         pane('data', card('Backup file', settingsRow('Export a copy', 'Save your whole tracker as one file you can keep anywhere.', '<button class="button" id="settings-export">Export…</button>') + settingsRow('Restore from a file', 'Replace your tracker with an exported file. The current one is kept as a recovery point first.', '<button class="button" id="settings-import">Restore…</button>')) + `<div id="recovery-panel" class="recovery-panel"></div>`),
         Drive ? pane('sync', driveSectionMarkup()) : '',

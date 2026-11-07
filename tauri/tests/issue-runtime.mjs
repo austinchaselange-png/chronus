@@ -52,7 +52,7 @@ try {
   };
   if (nativeExe) closeNative = async () => {
     try { await run(`return await saveNow('Saving before test close…');`); } catch {}
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ id: ++id, method: 'Runtime.evaluate', params: { expression: `window.desktop.windowControl('close')` } }));
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ id: ++id, method: 'Runtime.evaluate', params: { expression: `window.desktop.windowControl('quit')` } }));
     for (let i = 0; i < 80 && browser.exitCode === null; i++) await pause(100);
     if (browser.exitCode === null) throw new Error('Isolated native app did not close normally');
   };

@@ -165,6 +165,11 @@ impl Repository {
         Ok(self.current()?.map(|c| c.payload.clone()))
     }
 
+    /// The stored tracker by reference: no copy of the whole history.
+    pub fn stored(&mut self) -> Result<Option<&Value>, String> {
+        Ok(self.current()?.map(|c| &c.payload))
+    }
+
     /// Content hash of the stored tracker (ignores save metadata).
     pub fn current_hash(&mut self) -> Result<Option<String>, String> {
         Ok(self.current()?.map(|c| c.hash.clone()))
@@ -514,7 +519,8 @@ impl Repository {
     /// Recovery points newest first; only the newest `verify_limit` are verified.
     pub fn list_revisions(&mut self, verify_limit: usize) -> Vec<Value> {
         let Ok(read) = fs::read_dir(&self.backups_path) else { return Vec::new() };
-        let mut entries: Vec<(Value, Option<(u64, Option<SystemTime>, Option<Map<String, Value>>)>)> = Vec::new();
+        type Listed = (Value, Option<(u64, Option<SystemTime>, Option<Map<String, Value>>)>);
+        let mut entries: Vec<Listed> = Vec::new();
         for item in read.flatten() {
             let name = item.file_name().to_string_lossy().into_owned();
             if !name.ends_with(".json") || name.ends_with(".manifest.json") {

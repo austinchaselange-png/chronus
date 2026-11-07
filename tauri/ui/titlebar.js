@@ -31,7 +31,8 @@
       SEP,
       { label: 'Settings…', shortcut: 'Mod+,', run: () => call('openSettings') },
       SEP,
-      { label: 'Close Chronus', shortcut: 'Alt+F4', run: () => desktop.windowControl && desktop.windowControl('close') },
+      { label: 'Close Window', shortcut: 'Alt+F4', run: () => desktop.windowControl && desktop.windowControl('close') },
+      { label: 'Quit Chronus', shortcut: 'Mod+Q', run: () => desktop.windowControl && desktop.windowControl('quit') },
     ],
     Edit: () => {
       const hist = typeof editHistory !== 'undefined' ? editHistory : null;
@@ -127,6 +128,13 @@
       const entry = entries[Number(item.dataset.i)]; close(); entry?.run?.();
     } else if (!event.target.closest('.menubar')) close();
   }, true);
+  // Ctrl+Q quits (saving first); closing the window only hides Chronus to the tray.
+  document.addEventListener('keydown', event => {
+    const mod = isMac ? event.metaKey : event.ctrlKey;
+    // Not while typing: a stray Ctrl+Q in a note or a name field shouldn't end the app.
+    const typing = event.target?.closest?.('input, textarea, select, [contenteditable="true"]');
+    if (mod && !typing && !event.repeat && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'q' && desktop.windowControl) { event.preventDefault(); desktop.windowControl('quit'); }
+  });
   document.addEventListener('keydown', event => {
     if (!pop) {
       // Alt+F / E / V / H open the menus, as in other Windows apps.

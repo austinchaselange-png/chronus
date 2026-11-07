@@ -1,8 +1,8 @@
 //! Tray icon: "Log this half-hour as" your recent activities, Quick Find,
 //! Show Chrono and Quit. Choosing an activity asks the page to log the current
 //! half-hour (the page does the edit, so undo, saving and recovery points work
-//! exactly as when you type a code). Quit goes through the normal close, which
-//! saves first.
+//! exactly as when you type a code). Closing the window hides it here; Quit
+//! goes through the normal close, which saves first.
 
 use serde::Deserialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -55,12 +55,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                     show_main(app);
                     let _ = app.emit_to("main", "tray:find", ());
                 }
-                "quit" => {
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.close();
-                    }
-                }
+                "quit" => crate::request_quit(app),
                 other => {
                     if let Some(code) = other.strip_prefix("log:") {
                         let _ = app.emit_to("main", "tray:log", code.to_string());

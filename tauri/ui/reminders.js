@@ -22,9 +22,11 @@
     const hours = Number(s?.preferences?.reminderHours) || 0;
     if (!s || !hours || typeof unloggedRunsToday !== 'function') return;
     const now = new Date(), h = now.getHours() + now.getMinutes() / 60;
-    if (h < 8 || h >= 23) return; // quiet overnight
+    // Quiet overnight: 8 AM – 11 PM, or the hours chosen in Settings › Beta › Limits and reminders.
+    const hours_ = window.ChronoLimits?.reminderWindow?.() || { start: 8, end: 23 };
+    if (h < hours_.start || h >= hours_.end) return;
     const upto = now.getHours() * 2 + Math.floor(now.getMinutes() / 30) - 1;
-    const run = unloggedRunsToday(16).find(r => r.to === upto); // from 8 AM, ending now
+    const run = unloggedRunsToday(hours_.start * 2).find(r => r.to === upto); // from the start hour, ending now
     if (!run || (run.to - run.from + 1) / 2 < hours) return;
     const key = `${localDateKey()}:${run.from}`;
     if (key === notifiedRun) return;

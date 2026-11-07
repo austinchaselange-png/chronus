@@ -12,3 +12,5 @@ backups/
 *.log
 .DS_Store
 tests/results/
+# install.ps1 copies the tracker and sign-ins here: personal data, never commit.
+install-backups/

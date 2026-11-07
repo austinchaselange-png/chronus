@@ -13,6 +13,26 @@
   const DONE = 'chrono.calrules.done';
   const done = (() => { try { return new Set(JSON.parse(localStorage.getItem(DONE) || '[]')); } catch { return new Set(); } })();
   const keepDone = () => { try { localStorage.setItem(DONE, JSON.stringify([...done].slice(-800))); } catch {} };
+  // Cells a rule planned, per event (calendar|event id): { start, end, code, keys }.
+  // When that event moves, is declined or disappears, the plan it left is cleared.
+  const PLANNED = 'chrono.calrules.planned';
+  const planned = (() => { try { return JSON.parse(localStorage.getItem(PLANNED) || '{}') || {}; } catch { return {}; } })();
+  const keepPlanned = () => { try { const entries = Object.entries(planned).slice(-400); localStorage.setItem(PLANNED, JSON.stringify(Object.fromEntries(entries))); } catch {} };
+  const monthOf = iso => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+  // Clears a stale plan: only cells that are still planned, still that activity and not yet past.
+  function clearStalePlan(rec) {
+    if (typeof performEdit !== 'function') return 0;
+    const now = new Date(), today = localDateKey(), slot = now.getHours() * 2 + Math.floor(now.getMinutes() / 30);
+    const keys = (rec.keys || []).filter(key => {
+      const [date, raw] = key.split('|'), i = Number(raw), day = typeof dayByDate === 'function' ? dayByDate(date) : null;
+      return day && (date > today || (date === today && i > slot)) && day.planned?.[i] && day.slots[i] === rec.code;
+    });
+    if (!keys.length) return 0;
+    performEdit({ label: 'Clear moved event plan', affectedKeys: keys, recordHistory: false, apply: items => {
+      for (const { day, index } of items) { day.slots[index] = null; Core.ensureSecondarySlots(day)[index] = null; day.planned[index] = false; if (Array.isArray(day.plan)) day.plan[index] = null; }
+    } });
+    return keys.length;
+  }
 
   const ruleFor = e => { const t = String(e.title || '').toLowerCase(); return rules().find(r => r.match.trim() && t.includes(r.match.trim().toLowerCase()) && cat(r.code)); };
 
@@ -30,7 +50,19 @@
     if (!S() || !rules().length || !window.ChronoCalendar?.connected?.() || typeof logSlots !== 'function') return;
     const now = Date.now(), weekAgo = now - 7 * 864e5, soon = now + 14 * 864e5;
     let changed = 0;
-    for (const e of window.ChronoCalendar.events() || []) {
+    const all = window.ChronoCalendar.events() || [];
+    // Plans whose event changed: only judged when that event's month was loaded fully.
+    {
+      const fresh = new Set(window.ChronoCalendar.freshMonths?.() || []), byKey = new Map(all.map(e => [`${e.calendarId}|${e.id}`, e]));
+      for (const [key, rec] of Object.entries(planned)) {
+        if (!fresh.has(monthOf(rec.start))) continue;
+        const e = byKey.get(key);
+        if (e && !e.declined && e.start === rec.start && e.end === rec.end && ruleFor(e)?.code === rec.code) continue;
+        changed += clearStalePlan(rec);
+        delete planned[key];
+      }
+    }
+    for (const e of all) {
       if (e.allDay || e.declined) continue;
       const r = ruleFor(e);
       if (!r) continue;
@@ -38,14 +70,23 @@
       if (end < weekAgo || start > soon) continue;
       const id = `${e.calendarId}|${e.id}|${e.start}`;
       if (end <= now && r.autoLog && !done.has('L' + id)) {
-        for (const g of ranges(e)) changed += logSlots(g.date, g.from, g.to, r.code, { label: `Log “${e.title}”`, history: false });
+        // Undoable (Ctrl+Z) like any other edit.
+        for (const g of ranges(e)) changed += logSlots(g.date, g.from, g.to, r.code, { label: `Log “${e.title}”`, history: true });
         done.add('L' + id);
+        delete planned[`${e.calendarId}|${e.id}`];
       } else if (start > now && r.plan !== false && !done.has('P' + id)) {
-        for (const g of ranges(e)) changed += logSlots(g.date, g.from, g.to, r.code, { planned: true, label: `Plan “${e.title}”`, history: false });
+        const keys = [];
+        for (const g of ranges(e)) {
+          changed += logSlots(g.date, g.from, g.to, r.code, { planned: true, label: `Plan “${e.title}”`, history: false });
+          const day = typeof dayByDate === 'function' ? dayByDate(g.date) : null;
+          for (let i = g.from; i <= g.to && day; i++) if (day.planned?.[i] && day.slots[i] === r.code) keys.push(`${g.date}|${i}`);
+        }
+        if (keys.length) planned[`${e.calendarId}|${e.id}`] = { start: e.start, end: e.end, code: r.code, keys };
         done.add('P' + id);
       }
     }
     keepDone();
+    keepPlanned();
     if (changed) toast(`Calendar rules filled ${changed / 2} h`);
   }
   setInterval(() => { if (!document.hidden) apply(); }, 2 * 60 * 1000);

@@ -154,7 +154,7 @@
 
   /* ---------- state ---------- */
   // Same width limits and saved width as the calendar, so switching panels doesn't jump.
-  const MIN_W = 280, MAX_W = 560, MIN_SHEET = 440;
+  const MIN_W = 280, MAX_W = 560, MIN_SHEET = 480;
   let WIDTH = Math.max(MIN_W, Math.min(MAX_W, Number(pref('chrono.calendar.width')) || 340));
   const S = {
     open: pref('chrono.things.open') === '1', view: null, status: null, loading: false, error: null, menu: false,
@@ -172,8 +172,10 @@
   panel.setAttribute('aria-label', 'Things');
 
   function shownWidth() {
-    const side = document.querySelector('.sidebar')?.getBoundingClientRect().width || 0;
-    return Math.max(MIN_W, Math.min(WIDTH, Math.floor(innerWidth - side - MIN_SHEET)));
+    const side = document.querySelector('.sidebar')?.getBoundingClientRect().width || 0, room = Math.floor(innerWidth - side - MIN_SHEET);
+    // Too narrow for the grid and the panel side by side: the panel floats over the grid instead.
+    panel.classList.toggle('is-overlay', room < MIN_W);
+    return room < MIN_W ? Math.max(240, Math.min(WIDTH, Math.floor(innerWidth - side - 24))) : Math.min(WIDTH, room);
   }
   window.addEventListener('resize', () => { if (S.open) panel.style.width = `${shownWidth()}px`; });
 

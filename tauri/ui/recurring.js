@@ -74,7 +74,10 @@
   let queued = false;
   const queue = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; paint(); }); } };
   onRendered(queue);
-  setInterval(() => { if (!document.hidden) queue(); }, 3000);
+  // Recurring blocks depend only on the data and the date: repaint on edits, not on a timer.
+  window.addEventListener('chrono:edited', queue);
+  window.addEventListener('chrono:history', queue);
+  window.addEventListener('chrono:rows', queue); // more Range/Timeline rows loaded while scrolling
   window.addEventListener('chrono:ready', queue);
 
   /* ---------- Editor ---------- */

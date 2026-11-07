@@ -1,5 +1,5 @@
 'use strict';
-// Chronus 1.0.2: the load window, hidden events and count-down units.
+// Chronus 1.0.2: loading older history, hidden events and count-down units.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -7,11 +7,39 @@ const path = require('node:path');
 const vm = require('node:vm');
 const Core = require('../ui/core.js');
 
-test('only days from Nov 4, 2026 on stay in the page', () => {
-  const s = { days: [{ date: '2026-10-31' }, { date: '2026-11-03' }, { date: '2026-11-04' }, { date: '2027-01-02' }] };
-  Core.trimDaysBeforeLoadWindow(s);
-  assert.equal(Core.LOAD_FROM, '2026-11-04');
-  assert.deepEqual(s.days.map(d => d.date), ['2026-11-04', '2027-01-02']);
+function loadStorage(desktop) {
+  const context = { window: { desktop }, localStorage: { getItem: () => null, setItem() {} } };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/storage.js'), 'utf8').replace('})(window);', '})(window); globalThis.Storage = window.TimeTrackerStorage;'), context);
+  return context.Storage;
+}
+
+test('the page opens with recent days and loads the older history afterwards', async () => {
+  let generation = 3;
+  const calls = [];
+  const Storage = loadStorage({
+    loadState: async () => ({ payload: { days: [{ date: '2026-10-01' }] }, generation, historyFrom: '2026-10-01' }),
+    loadHistory: async before => { calls.push(before); return { days: [{ date: '2026-09-30' }], generation }; },
+  });
+  await Storage.load();
+  assert.equal(Storage.historyFrom(), '2026-10-01');
+  const history = await Storage.loadHistory();
+  assert.deepEqual(calls, ['2026-10-01']);
+  assert.deepEqual(history.days.map(d => d.date), ['2026-09-30']);
+  Storage.markFullHistory();
+  assert.equal(Storage.historyFrom(), null);
+  assert.equal(await Storage.loadHistory(), null, 'nothing left to load');
+});
+
+test('older history from a tracker that changed since the page loaded is not used', async () => {
+  let generation = 1;
+  const Storage = loadStorage({
+    loadState: async () => ({ payload: { days: [] }, generation, historyFrom: '2026-10-01' }),
+    loadHistory: async () => ({ days: [{ date: '2026-09-30' }], generation: ++generation }),
+  });
+  await Storage.load();
+  assert.equal(await Storage.loadHistory(), null);
+  assert.equal(Storage.historyFrom(), '2026-10-01', 'still partial, so saves keep filling in the stored days');
 });
 
 test('normalize keeps hidden events and the new preferences, and drops bad values', () => {

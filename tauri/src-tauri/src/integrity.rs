@@ -11,9 +11,14 @@ use std::path::{Path, PathBuf};
 
 pub const CURRENT_SCHEMA: i64 = 7;
 pub const SLOT_COUNT: usize = 48;
-/// Chronus 1.0.2 and later only load days from this date on, so the page starts
-/// fast. Earlier days stay in the stored tracker: every save puts them back.
-pub const LOAD_FROM: &str = "2026-11-04";
+/// The page starts with recent days only, so it opens fast; the older days follow
+/// a moment later (`store_load_history`). Recent means from the first day of the
+/// previous month, which always covers the current week and month.
+pub fn load_from(today: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    let (year, month) = if today.month() == 1 { (today.year() - 1, 12) } else { (today.year(), today.month() - 1) };
+    format!("{year:04}-{month:02}-01")
+}
 
 fn day_date(day: &Value) -> &str {
     day.get("date").and_then(Value::as_str).unwrap_or("")
@@ -28,18 +33,28 @@ pub fn trim_days_before(payload: &Value, cutoff: &str) -> Value {
     out
 }
 
-/// Puts the stored days before `cutoff` back into a tracker the page sends,
-/// replacing whatever the page held for those dates. The page never loads them,
-/// so the stored copy is always the right one.
-pub fn restore_days_before(stored: &Value, payload: &mut Value, cutoff: &str) {
+/// The stored days before `cutoff`: the history the page loads after it opens.
+pub fn days_before(payload: &Value, cutoff: &str) -> Vec<Value> {
+    match payload.get("days") {
+        Some(Value::Array(days)) => days.iter().filter(|day| day_date(day) < cutoff).cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Adds the stored days the page doesn't hold (its history not loaded yet) to a
+/// tracker the page sends. Days the page holds are its own and are kept as sent,
+/// so once the page has the whole history its edits, renames and removals reach
+/// every day.
+pub fn fill_missing_days(stored: &Value, payload: &mut Value) {
     let Some(Value::Array(stored_days)) = stored.get("days") else { return };
     let Some(Value::Array(days)) = payload.get_mut("days") else { return };
-    let mut merged: Vec<Value> = stored_days.iter().filter(|day| day_date(day) < cutoff).cloned().collect();
-    if merged.is_empty() && days.iter().all(|day| day_date(day) >= cutoff) {
+    let held: HashSet<String> = days.iter().map(|day| day_date(day).to_string()).collect();
+    let missing: Vec<Value> = stored_days.iter().filter(|day| !held.contains(day_date(day))).cloned().collect();
+    if missing.is_empty() {
         return;
     }
-    merged.extend(days.drain(..).filter(|day| day_date(day) >= cutoff));
-    *days = merged;
+    days.extend(missing);
+    days.sort_by(|a, b| day_date(a).cmp(day_date(b)));
 }
 
 fn valid_color(value: &Value) -> bool {
@@ -67,7 +82,7 @@ fn valid_time(value: &Value) -> bool {
     hour_ok && b[3] <= b'5'
 }
 
-fn index<'a>(list: Option<&'a Value>, i: usize) -> Option<&'a Value> {
+fn index(list: Option<&Value>, i: usize) -> Option<&Value> {
     match list {
         Some(Value::Array(items)) => items.get(i),
         _ => None,
@@ -543,6 +558,107 @@ pub fn compare_payloads(before: &Value, after: &Value) -> Comparison {
     c
 }
 
+/// What changed from `before` to `after`, for "What changed" in Settings › Backups:
+/// the overall comparison, half-hours gained or lost per activity, the days touched,
+/// notes, moods and activity definitions.
+pub fn describe_changes(before: &Value, after: &Value) -> Value {
+    let comparison = compare_payloads(before, after);
+    let days = |p: &Value| -> HashMap<String, Value> {
+        p.get("days").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.get("date").and_then(Value::as_str).map(|k| (k.to_string(), d.clone()))).collect()
+    };
+    let (old, new) = (days(before), days(after));
+    let null = Value::Null;
+    let mut dates: Vec<&String> = old.keys().chain(new.keys()).collect();
+    dates.sort();
+    dates.dedup();
+    let mut per_day: Vec<Value> = Vec::new();
+    let (mut notes_added, mut notes_removed, mut notes_edited, mut moods) = (0u64, 0u64, 0u64, 0u64);
+    for date in dates {
+        let (a, b) = (old.get(date).unwrap_or(&null), new.get(date).unwrap_or(&null));
+        let at = |d: &Value, k: &str, i: usize| index(d.get(k), i).cloned().unwrap_or(Value::Null);
+        let mut changed = 0u64;
+        let mut moved: HashMap<String, i64> = HashMap::new();
+        for i in 0..SLOT_COUNT {
+            let (sa, sb) = (at(a, "slots", i), at(b, "slots", i));
+            if !strict_eq(&sa, &sb) || !strict_eq(&at(a, "secondarySlots", i), &at(b, "secondarySlots", i)) {
+                changed += 1;
+            }
+            if !strict_eq(&sa, &sb) {
+                if !sa.is_null() {
+                    *moved.entry(js_string(&sa)).or_insert(0) -= 1;
+                }
+                if !sb.is_null() {
+                    *moved.entry(js_string(&sb)).or_insert(0) += 1;
+                }
+            }
+            let (na, nb) = (at(a, "notes", i), at(b, "notes", i));
+            match (truthy(Some(&na)), truthy(Some(&nb))) {
+                (false, true) => notes_added += 1,
+                (true, false) => notes_removed += 1,
+                (true, true) if na != nb => notes_edited += 1,
+                _ => {}
+            }
+        }
+        if a.get("mood") != b.get("mood") && !(a.get("mood").is_none_or(Value::is_null) && b.get("mood").is_none_or(Value::is_null)) {
+            moods += 1;
+        }
+        if changed > 0 {
+            let mut moves: Vec<(String, i64)> = moved.into_iter().filter(|(_, n)| *n != 0).collect();
+            moves.sort_by(|x, y| y.1.abs().cmp(&x.1.abs()).then(x.0.cmp(&y.0)));
+            per_day.push(json!({ "date": date, "cells": changed, "moves": moves.into_iter().take(4).map(|(code, n)| json!({ "code": code, "delta": n })).collect::<Vec<_>>() }));
+        }
+    }
+    // Primary half-hours per activity, before and after.
+    let (sa, sb) = (summarize(Some(before)), summarize(Some(after)));
+    let names: HashMap<String, String> = [before, after]
+        .iter()
+        .flat_map(|p| p.get("categories").and_then(Value::as_array).into_iter().flatten())
+        .filter_map(|c| Some((c.get("code").map(js_string)?, c.get("name").map(js_string).unwrap_or_default())))
+        .collect();
+    let mut codes: Vec<&String> = sa.category_counts.keys().chain(sb.category_counts.keys()).collect();
+    codes.sort();
+    codes.dedup();
+    let mut activities: Vec<Value> = codes
+        .into_iter()
+        .filter_map(|code| {
+            let (x, y) = (sa.category_counts.get(code).and_then(Value::as_u64).unwrap_or(0), sb.category_counts.get(code).and_then(Value::as_u64).unwrap_or(0));
+            (x != y).then(|| json!({ "code": code, "name": names.get(code).cloned().unwrap_or_else(|| code.clone()), "before": x, "after": y, "delta": y as i64 - x as i64 }))
+        })
+        .collect();
+    activities.sort_by_key(|a| -a["delta"].as_i64().unwrap_or(0).abs());
+    // Activity definitions: added, removed, renamed or regrouped.
+    let defs = |p: &Value| -> Vec<(String, Value)> { p.get("categories").and_then(Value::as_array).into_iter().flatten().filter_map(|c| Some((c.get("code").map(js_string)?, c.clone()))).collect() };
+    let (da, db) = (defs(before), defs(after));
+    let find = |list: &[(String, Value)], k: &str| list.iter().find(|(c, _)| c == k).map(|(_, v)| v.clone());
+    let pick = |c: &Value| json!({ "name": c.get("name"), "group": c.get("group"), "color": c.get("color"), "active": c.get("active") });
+    let added: Vec<Value> = db.iter().filter(|(k, _)| find(&da, k).is_none()).map(|(k, c)| json!({ "code": k, "name": c.get("name") })).collect();
+    let removed: Vec<Value> = da.iter().filter(|(k, _)| find(&db, k).is_none()).map(|(k, c)| json!({ "code": k, "name": c.get("name") })).collect();
+    let changed: Vec<Value> = da
+        .iter()
+        .filter_map(|(k, c)| {
+            let other = find(&db, k)?;
+            (pick(c) != pick(&other)).then(|| json!({ "code": k, "from": pick(c), "to": pick(&other) }))
+        })
+        .collect();
+    let first = per_day.first().and_then(|d| d["date"].as_str()).map(str::to_string);
+    let last = per_day.last().and_then(|d| d["date"].as_str()).map(str::to_string);
+    let total_days = per_day.len();
+    // Newest days first, at most 60 listed.
+    per_day.reverse();
+    per_day.truncate(60);
+    json!({
+        "comparison": comparison,
+        "activities": activities,
+        "days": per_day,
+        "dayCount": total_days,
+        "firstDate": first,
+        "lastDate": last,
+        "notes": { "added": notes_added, "removed": notes_removed, "edited": notes_edited },
+        "moodDays": moods,
+        "categories": { "added": added, "removed": removed, "changed": changed },
+    })
+}
+
 pub struct RevisionTime<'a> {
     pub revision_id: &'a str,
     pub timestamp: &'a str,
@@ -624,6 +740,17 @@ pub fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Writes a file so a crash or power cut leaves either the old file or the new
+/// one, never a half-written file: a unique temp file, flushed to disk, then renamed.
+pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let temporary = temp_path(path);
+    let result = write_durable(&temporary, bytes).and_then(|_| fs::rename(&temporary, path).map_err(|e| e.to_string()));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
 pub fn temp_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".tmp-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
@@ -650,15 +777,13 @@ pub fn now_iso() -> String {
 /// Validates, writes to a temporary file, verifies the bytes on disk, renames
 /// over the target and verifies again.
 pub fn atomic_write_verified(path: &Path, payload: &Value) -> Result<WriteResult, String> {
-    let validation = validate_payload(payload);
-    if !validation.valid {
-        return Err(format!("Refusing to save invalid tracker data: {}", validation.errors.join(" ")));
-    }
+    // Validated once, on the bytes that will be written (a JSON round trip of a valid
+    // tracker is the same tracker, so checking the payload first as well only cost time).
     let bytes = pretty_bytes(payload);
     let reparsed: Value = serde_json::from_slice(&bytes).map_err(|e| format!("Serialized tracker data failed validation: {e}"))?;
     let serialized_validation = validate_payload(&reparsed);
     if !serialized_validation.valid {
-        return Err(format!("Serialized tracker data failed validation: {}", serialized_validation.errors.join(" ")));
+        return Err(format!("Refusing to save invalid tracker data: {}", serialized_validation.errors.join(" ")));
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -696,24 +821,47 @@ mod load_window_tests {
         json!({ "days": dates.iter().map(|d| json!({ "date": d, "slots": [code] })).collect::<Vec<_>>() })
     }
 
-    #[test]
-    fn trimming_keeps_only_days_from_the_cutoff() {
-        let full = tracker(&["2026-10-01", "2026-11-03", "2026-11-04", "2027-02-01"], "S");
-        let trimmed = trim_days_before(&full, LOAD_FROM);
-        let dates: Vec<&str> = trimmed["days"].as_array().unwrap().iter().map(day_date).collect();
-        assert_eq!(dates, ["2026-11-04", "2027-02-01"]);
-        assert_eq!(full["days"].as_array().unwrap().len(), 4, "the stored copy is untouched");
+    fn date(s: &str) -> chrono::NaiveDate {
+        chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
     }
 
     #[test]
-    fn saving_puts_the_earlier_stored_days_back() {
+    fn the_window_starts_on_the_first_of_last_month() {
+        assert_eq!(load_from(date("2026-11-06")), "2026-10-01");
+        assert_eq!(load_from(date("2027-01-01")), "2026-12-01");
+        assert_eq!(load_from(date("2026-03-31")), "2026-02-01");
+    }
+
+    #[test]
+    fn trimming_keeps_only_days_from_the_cutoff() {
+        let full = tracker(&["2026-10-01", "2026-11-03", "2026-11-04", "2027-02-01"], "S");
+        let trimmed = trim_days_before(&full, "2026-11-04");
+        let dates: Vec<&str> = trimmed["days"].as_array().unwrap().iter().map(day_date).collect();
+        assert_eq!(dates, ["2026-11-04", "2027-02-01"]);
+        assert_eq!(full["days"].as_array().unwrap().len(), 4, "the stored copy is untouched");
+        let older: Vec<String> = days_before(&full, "2026-11-04").iter().map(|d| day_date(d).to_string()).collect();
+        assert_eq!(older, ["2026-10-01", "2026-11-03"]);
+    }
+
+    #[test]
+    fn saving_a_partial_page_puts_the_missing_stored_days_back() {
         let stored = tracker(&["2026-10-01", "2026-11-03", "2026-11-04"], "S");
-        // The page edited Nov 4 and (wrongly) held an empty Nov 3.
-        let mut page = json!({ "days": [{ "date": "2026-11-03", "slots": [null] }, { "date": "2026-11-04", "slots": ["W"] }] });
-        restore_days_before(&stored, &mut page, LOAD_FROM);
+        let mut page = json!({ "days": [{ "date": "2026-11-04", "slots": ["W"] }] });
+        fill_missing_days(&stored, &mut page);
         let days = page["days"].as_array().unwrap();
         assert_eq!(days.iter().map(day_date).collect::<Vec<_>>(), ["2026-10-01", "2026-11-03", "2026-11-04"]);
-        assert_eq!(days[1]["slots"][0], "S", "stored history wins before the cutoff");
-        assert_eq!(days[2]["slots"][0], "W", "the page's edit wins from the cutoff on");
+        assert_eq!(days[0]["slots"][0], "S");
+        assert_eq!(days[2]["slots"][0], "W", "the page's edit wins");
+    }
+
+    #[test]
+    fn a_page_with_the_whole_history_keeps_its_edits_to_old_days() {
+        // A code rename reaches October once the history is loaded.
+        let stored = tracker(&["2026-10-01", "2026-11-04"], "4b");
+        let mut page = tracker(&["2026-10-01", "2026-11-04"], "4c");
+        fill_missing_days(&stored, &mut page);
+        let days = page["days"].as_array().unwrap();
+        assert_eq!(days.len(), 2);
+        assert!(days.iter().all(|d| d["slots"][0] == "4c"));
     }
 }

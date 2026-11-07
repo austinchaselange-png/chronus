@@ -67,28 +67,35 @@
   }
   async function exportCSV() {
     if (!tauri) { toast('CSV export needs the desktop app'); return; }
-    try { if (await tauri.core.invoke('save_text', { name: `chrono-${localDateKey()}.csv`, kind: 'csv', text: toCSV() })) toast('CSV saved'); } catch (e) { toast(String(e)); }
+    // The export covers every day, so the older history must be on the page first.
+    if (typeof requireFullHistory === 'function' && !await requireFullHistory('the CSV')) return;
+    try { if (await tauri.core.invoke('save_text', { name: `chronus-${localDateKey()}.csv`, kind: 'csv', text: toCSV() })) toast('CSV saved'); } catch (e) { toast(String(e)); }
   }
   async function importCSV() {
     if (!tauri) { toast('CSV import needs the desktop app'); return; }
+    if (typeof requireFullHistory === 'function' && !await requireFullHistory('importing a CSV')) return;
     let text; try { text = await tauri.core.invoke('open_text'); } catch (e) { toast(String(e)); return; }
     if (!text) return;
     const rows = parseCSV(text), head = rows.shift()?.map(h => h.trim().toLowerCase()) || [];
     const at = k => head.indexOf(k), iDate = at('date'), iTime = at('time'), iCode = at('code'), iName = at('activity');
     if (iDate < 0 || iTime < 0 || (iCode < 0 && iName < 0)) { toast('The CSV needs date, time and code (or activity) columns'); return; }
     const s = S(), byName = new Map(s.categories.map(c => [c.name.toLowerCase(), c.code]));
-    const items = [], skipped = [];
+    const items = [], skipped = [], outside = [];
     for (const r of rows) {
       const date = (r[iDate] || '').trim(), m = /^(\d{1,2}):(\d{2})/.exec((r[iTime] || '').trim());
       let code = iCode >= 0 ? (r[iCode] || '').trim() : '';
       if (!cat(code) && iName >= 0) code = byName.get((r[iName] || '').trim().toLowerCase()) || '';
       const idx = m ? Number(m[1]) * 2 + (Number(m[2]) >= 30 ? 1 : 0) : -1;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || idx < 0 || idx > 47 || !cat(code) || !dayByDate(date)) { skipped.push(r); continue; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || idx < 0 || idx > 47 || !cat(code)) { skipped.push(r); continue; }
+      // A date the tracker has no day for (before it starts, or too far ahead).
+      if (!dayByDate(date)) { outside.push(date); continue; }
       items.push({ key: `${date}|${idx}`, code });
     }
-    if (!items.length) { toast(`Nothing to import (${skipped.length} rows skipped)`); return; }
+    const range = outside.length ? (() => { const sorted = [...outside].sort(); return sorted[0] === sorted.at(-1) ? sorted[0] : `${sorted[0]} to ${sorted.at(-1)}`; })() : '';
+    const outsideNote = outside.length ? `\n${outside.length} rows are dated ${range}, outside your tracker (${state.days[0]?.date} to ${state.days.at(-1)?.date}), and will be skipped.` : '';
+    if (!items.length) { toast(`Nothing to import (${skipped.length + outside.length} rows skipped${outside.length ? `, ${outside.length} outside your tracker's dates` : ''})`); return; }
     const replaced = items.filter(x => { const [d, i] = x.key.split('|'); const v = dayByDate(d).slots[Number(i)]; return v && v !== x.code; }).length;
-    if (!confirm(`Import ${items.length / 2} hours from the CSV?${replaced ? `\n\n${replaced / 2} hours you already logged will be replaced.` : ''}${skipped.length ? `\n${skipped.length} rows can't be used and will be skipped.` : ''}\n\nYou can undo this with Ctrl+Z.`)) return;
+    if (!confirm(`Import ${items.length / 2} hours from the CSV?${replaced ? `\n\n${replaced / 2} hours you already logged will be replaced.` : ''}${skipped.length ? `\n${skipped.length} rows have no usable date, time or activity and will be skipped.` : ''}${outsideNote}\n\nYou can undo this with Ctrl+Z.`)) return;
     const codeFor = new Map(items.map(x => [x.key, x.code]));
     performEdit({ label: 'Import CSV', affectedKeys: [...codeFor.keys()], apply: list => { for (const { key, day, index } of list) { day.slots[index] = codeFor.get(key); Core.ensureSecondarySlots(day)[index] = null; day.planned[index] = false; } } });
     toast(`Imported ${items.length / 2} hours`);
@@ -119,7 +126,7 @@ ${runs.length ? `<section><h2>Today, in order</h2>${runs.map(r => `<div class="r
   }
   async function exportPhone() {
     if (!tauri) { toast('Needs the desktop app'); return; }
-    try { if (await tauri.core.invoke('save_text', { name: 'chrono-summary.html', kind: 'html', text: phoneHTML() })) toast('Summary saved. Put it in Google Drive to open it on your phone.'); } catch (e) { toast(String(e)); }
+    try { if (await tauri.core.invoke('save_text', { name: 'chronus-summary.html', kind: 'html', text: phoneHTML() })) toast('Summary saved. Put it in Google Drive to open it on your phone.'); } catch (e) { toast(String(e)); }
   }
 
   // Settings › Backups: CSV and phone rows.

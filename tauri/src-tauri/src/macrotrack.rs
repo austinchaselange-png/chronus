@@ -28,7 +28,19 @@ pub fn data_dir() -> PathBuf {
     }
     PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("MacroTrack")
 }
-fn data_file(dir: &PathBuf) -> PathBuf { dir.join("macrotrack-data.json") }
+fn data_file(dir: &Path) -> PathBuf { dir.join("macrotrack-data.json") }
+
+/// Copies a swap left behind because the check after it failed (see apply_in_with).
+/// Anything older than ten minutes is no longer needed to recover a lost save.
+fn remove_stale_displaced(dir: &Path) {
+    let Ok(read) = fs::read_dir(dir) else { return };
+    for item in read.flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(".macrotrack-data.json.replaced-") { continue; }
+        let old = item.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() > 600);
+        if old { let _ = fs::remove_file(item.path()); }
+    }
+}
 
 fn hash(bytes: &[u8]) -> String { format!("{:x}", Sha256::digest(bytes)) }
 fn now_ms() -> i64 { chrono::Local::now().timestamp_millis() }
@@ -131,7 +143,7 @@ pub fn apply_ops(data: &mut Value, ops: &[Value], now: i64) -> Res<()> {
     Ok(())
 }
 
-fn read_bytes(file: &PathBuf) -> Res<Option<Vec<u8>>> {
+fn read_bytes(file: &Path) -> Res<Option<Vec<u8>>> {
     match fs::read(file) {
         Ok(b) => Ok(Some(b)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -140,7 +152,7 @@ fn read_bytes(file: &PathBuf) -> Res<Option<Vec<u8>>> {
 }
 
 /// The current file, or `found: false` if MacroTrack hasn't been set up on this PC.
-pub fn load_from(dir: &PathBuf) -> Res<Value> {
+pub fn load_from(dir: &Path) -> Res<Value> {
     let file = data_file(dir);
     let Some(bytes) = read_bytes(&file)? else { return Ok(json!({ "found": false, "path": file })); };
     let data: Value = serde_json::from_slice(&bytes).map_err(|e| format!("MacroTrack’s data file couldn’t be read ({e}). Open MacroTrack to restore a backup."))?;
@@ -171,14 +183,15 @@ fn replace_keeping_old(file: &Path, replacement: &Path, displaced: &Path) -> std
 
 /// Read, change, swap in. If the swap displaced a save MacroTrack made meanwhile,
 /// the change is applied again on top of that save.
-pub fn apply_in(dir: &PathBuf, ops: &[Value]) -> Res<Value> {
+pub fn apply_in(dir: &Path, ops: &[Value]) -> Res<Value> {
     apply_in_with(dir, ops, &mut |_| {})
 }
 
 /// `before_swap` runs just before the new file is swapped in; tests use it to
 /// save "as MacroTrack" at the worst possible moment.
-fn apply_in_with(dir: &PathBuf, ops: &[Value], before_swap: &mut dyn FnMut(&Path)) -> Res<Value> {
+fn apply_in_with(dir: &Path, ops: &[Value], before_swap: &mut dyn FnMut(&Path)) -> Res<Value> {
     let _guard = WRITE_LOCK.lock().map_err(|_| "Busy")?;
+    remove_stale_displaced(dir);
     let file = data_file(dir);
     let Some(first) = read_bytes(&file)? else { return Err("MacroTrack isn’t set up on this computer yet. Open MacroTrack once first.".into()); };
     // `base` is what the change is applied to; `on_disk` is what should be in the file now.

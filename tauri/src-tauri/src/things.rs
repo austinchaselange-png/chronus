@@ -214,9 +214,7 @@ impl Things {
     fn save(&self, s: &Stored) -> Res<()> {
         let raw = serde_json::to_string(s).map_err(|e| err("storage", e.to_string()))?;
         let sealed = platform::encrypt(&raw).map_err(|e| err("storage", format!("Couldn't protect the Things sign-in: {e}")))?;
-        let tmp = self.account_path.with_extension("dat.tmp");
-        std::fs::write(&tmp, sealed.as_bytes()).map_err(|e| err("storage", format!("Couldn't save the Things sign-in: {e}")))?;
-        std::fs::rename(&tmp, &self.account_path).map_err(|e| err("storage", format!("Couldn't save the Things sign-in: {e}")))
+        crate::integrity::write_file_atomic(&self.account_path, sealed.as_bytes()).map_err(|e| err("storage", format!("Couldn't save the Things sign-in: {e}")))
     }
 
     fn cache_path(&self, email: &str) -> PathBuf {

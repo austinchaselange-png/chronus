@@ -5,8 +5,11 @@
 //! window, so typing in a cell could freeze for up to a second while a save or
 //! a recovery-folder scan ran.
 
+pub mod activity_sense;
 pub mod drive;
+pub mod folder_sync;
 pub mod gcal;
+pub mod merge;
 pub mod integrity;
 pub mod jsjson;
 pub mod macrotrack;
@@ -15,7 +18,7 @@ pub mod repository;
 pub mod things;
 pub mod tray;
 
-use integrity::{compare_payloads, restore_days_before, trim_days_before, validate_payload, CURRENT_SCHEMA, LOAD_FROM};
+use integrity::{compare_payloads, days_before, fill_missing_days, trim_days_before, validate_payload, CURRENT_SCHEMA};
 use platform::Kind;
 use repository::{Repository, SaveOptions};
 use serde_json::{json, Value};
@@ -38,6 +41,12 @@ pub struct App {
     drive: OnceLock<Arc<drive::DriveSync>>,
     close_approved: AtomicBool,
     close_pending: AtomicBool,
+    /// Set by Quit (tray, File menu, `--quit`): the next close quits instead of
+    /// hiding the window to the tray.
+    quit_requested: AtomicBool,
+    /// The tray icon exists. Without it, closing the window quits (a hidden window
+    /// with no tray icon could only be found again by launching Chronus).
+    tray_ok: AtomicBool,
     /// When the page was last asked to save before closing (ms since the epoch).
     close_asked_at: std::sync::atomic::AtomicU64,
     page_ready: AtomicBool,
@@ -103,7 +112,11 @@ fn initial_payload() -> Res<Value> {
 #[tauri::command]
 async fn store_load(app: Shared<'_>) -> Res<Option<Value>> {
     let repo = app.repo.clone();
-    blocking(move || Ok(repo.lock().unwrap().load()?.map(|payload| trim_days_before(&payload, LOAD_FROM)))).await
+    blocking(move || Ok(repo.lock().unwrap().load()?.map(|payload| trim_days_before(&payload, &load_from_today())))).await
+}
+
+fn load_from_today() -> String {
+    integrity::load_from(chrono::Local::now().date_naive())
 }
 
 #[tauri::command]
@@ -113,8 +126,23 @@ async fn store_load_state(app: Shared<'_>) -> Res<Value> {
     blocking(move || {
         let mut repo = app.repo.lock().unwrap();
         let generation = app.generation.load(Ordering::SeqCst);
-        let payload = repo.load()?.map(|payload| trim_days_before(&payload, LOAD_FROM));
-        Ok(json!({ "payload": payload, "generation": generation }))
+        let history_from = load_from_today();
+        let payload = repo.load()?.map(|payload| trim_days_before(&payload, &history_from));
+        Ok(json!({ "payload": payload, "generation": generation, "historyFrom": history_from }))
+    })
+    .await
+}
+
+/// The stored days before `before` (the `historyFrom` the page was loaded with),
+/// with the generation they belong to. The page adds them once it has opened.
+#[tauri::command]
+async fn store_load_history(app: Shared<'_>, before: String) -> Res<Value> {
+    let app = app.inner().clone();
+    blocking(move || {
+        let mut repo = app.repo.lock().unwrap();
+        let generation = app.generation.load(Ordering::SeqCst);
+        let days = repo.load()?.map(|payload| days_before(&payload, &before)).unwrap_or_default();
+        Ok(json!({ "days": days, "generation": generation }))
     })
     .await
 }
@@ -153,34 +181,61 @@ async fn store_save_raw(handle: AppHandle, app: Shared<'_>, request: tauri::ipc:
     .await
 }
 
-/// The page only holds days from LOAD_FROM on; this puts the stored earlier
-/// days back so a save, export or recovery point always has the whole history.
+/// Until the page has loaded the older days it holds only recent ones; this adds
+/// the stored days it doesn't hold, so a save, export or recovery point always has
+/// the whole history.
 fn with_stored_history(repo: &Mutex<Repository>, mut payload: Value) -> Res<Value> {
-    if let Some(stored) = repo.lock().unwrap().load()? {
-        restore_days_before(&stored, &mut payload, LOAD_FROM);
+    if let Some(stored) = repo.lock().unwrap().stored()? {
+        fill_missing_days(stored, &mut payload);
     }
     Ok(payload)
+}
+
+/// "\n\nSleep −12 h, Golf +12 h": the activities a large edit moves time between.
+fn activity_moves(before: &Value, after: &Value) -> String {
+    let diff = integrity::describe_changes(before, after);
+    let list: Vec<String> = diff["activities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(6)
+        .map(|a| {
+            let delta = a["delta"].as_i64().unwrap_or(0) as f64 / 2.0;
+            format!("{} {}{} h", a["name"].as_str().unwrap_or("?"), if delta > 0.0 { "+" } else { "−" }, jsjson::float_to_string(delta.abs()))
+        })
+        .collect();
+    if list.is_empty() { String::new() } else { format!("\n\n{}", list.join(", ")) }
 }
 
 fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Value) -> Res<Value> {
     {
         // An import is a whole tracker and replaces the history too.
-        let payload = if metadata.get("source").and_then(Value::as_str) == Some("import") { payload } else { with_stored_history(&app.repo, payload)? };
-        let validation = validate_payload(&payload);
-        if !validation.valid {
-            return Err(format!("Refusing to save invalid tracker data: {}", validation.errors.join(" ")));
-        }
+        let import = metadata.get("source").and_then(Value::as_str) == Some("import");
+        let mut payload = payload;
+        // One look at the stored tracker (by reference, no copy) fills in the days the
+        // page doesn't hold and measures the change.
         let changes = {
             let mut repo = app.repo.lock().unwrap();
-            repo.load()?.map(|current| {
+            let current = repo.stored()?;
+            if let (false, Some(stored)) = (import, current) {
+                fill_missing_days(stored, &mut payload);
+            }
+            current.map(|current| {
                 let schema_of = |p: &Value| match p.get("schemaVersion") {
                     Some(v) if jsjson::truthy(Some(v)) => jsjson::to_number(Some(v)),
                     _ => 1.0,
                 };
-                let upgrade = schema_of(&current) < CURRENT_SCHEMA as f64 && schema_of(&payload) >= CURRENT_SCHEMA as f64;
-                (compare_payloads(&current, &payload), upgrade)
+                let upgrade = schema_of(current) < CURRENT_SCHEMA as f64 && schema_of(&payload) >= CURRENT_SCHEMA as f64;
+                let comparison = compare_payloads(current, &payload);
+                // For the confirmation: which activities gain or lose time, in hours.
+                let moves = if comparison.requires_confirmation { activity_moves(current, &payload) } else { String::new() };
+                (comparison, upgrade, moves)
             })
         };
+        let validation = validate_payload(&payload);
+        if !validation.valid {
+            return Err(format!("Refusing to save invalid tracker data: {}", validation.errors.join(" ")));
+        }
         if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
             if generation != app.generation.load(Ordering::SeqCst) {
                 return Ok(json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }));
@@ -190,13 +245,13 @@ fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Va
             Some("import") => "import",
             _ => "save",
         };
-        let (comparison, schema_upgrade) = match &changes {
-            Some((c, upgrade)) => (Some(c), *upgrade),
-            None => (None, false),
+        let (comparison, schema_upgrade, moves) = match &changes {
+            Some((c, upgrade, moves)) => (Some(c), *upgrade, moves.as_str()),
+            None => (None, false, ""),
         };
         if source == "save" && comparison.is_some_and(|c| c.requires_confirmation) {
             let window = main_window(handle);
-            let detail = format!("{}\n\nChrono will create a protected recovery point before saving. Continue?", comparison.unwrap().warnings.join("\n"));
+            let detail = format!("{}{}\n\nChronus will create a protected recovery point before saving. Continue?", comparison.unwrap().warnings.join("\n"), moves);
             let response = platform::message_box(hwnd(window.as_ref()), Kind::Warning, "Confirm large tracker change", "This edit affects an unusually large amount of tracker data.", &detail, &["Save this edit", "Cancel edit"], 1, 1);
             if response != 0 {
                 return Ok(json!({ "cancelled": true, "message": "Large edit canceled. Your saved tracker was reloaded." }));
@@ -281,10 +336,8 @@ async fn recovery_restore(app: Shared<'_>, revision_id: String) -> Res<Value> {
     let app = app.inner().clone();
     blocking(move || {
         let mut repo = app.repo.lock().unwrap();
+        // The whole restored tracker goes to the page, older days included.
         let mut restored = repo.restore(&revision_id)?;
-        if let Some(payload) = restored.get("payload") {
-            restored["payload"] = trim_days_before(payload, LOAD_FROM);
-        }
         // A restore replaces the tracker too: saves queued against the old data are refused.
         // The page adopts the new generation with the restored payload, so its next edit saves.
         let generation = app.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -329,7 +382,7 @@ async fn recovery_protect(app: Shared<'_>, revision_id: String, is_protected: bo
 async fn recovery_export_revision(handle: AppHandle, app: Shared<'_>, revision_id: String) -> Res<Value> {
     let repo = app.repo.clone();
     blocking(move || {
-        let mut dialog = rfd::FileDialog::new().set_title("Export recovery point").set_file_name(format!("chrono-recovery-{}.json", today_local())).add_filter("Chronus tracker backup", &["json"]);
+        let mut dialog = rfd::FileDialog::new().set_title("Export recovery point").set_file_name(format!("chronus-recovery-{}.json", today_local())).add_filter("Chronus tracker backup", &["json"]);
         if let Some(window) = main_window(&handle) {
             dialog = dialog.set_parent(&window);
         }
@@ -441,10 +494,12 @@ fn send_window_state(window: &tauri::Window) {
 #[tauri::command]
 fn window_control(window: WebviewWindow, action: String) {
     match action.as_str() {
-        // Goes through the save-before-close handshake.
+        // The close button hides the window to the tray (see CloseRequested).
         "close" => {
             let _ = window.close();
         }
+        // File › Quit Chronus: saves, then quits.
+        "quit" => request_quit(window.app_handle()),
         "minimize" => {
             let _ = window.minimize();
         }
@@ -649,7 +704,7 @@ async fn save_png(handle: AppHandle, name: String, data: String) -> Res<bool> {
             dialog = dialog.set_parent(&window);
         }
         let Some(path) = dialog.save_file() else { return Ok(false) };
-        fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+        integrity::write_file_atomic(&path, &bytes)?;
         Ok(true)
     })
     .await
@@ -676,6 +731,7 @@ async fn app_close_ready(handle: AppHandle, app: Shared<'_>, result: Option<Valu
     let result = result.unwrap_or(Value::Null);
     if jsjson::truthy(result.get("cancelled")) {
         app.close_pending.store(false, Ordering::SeqCst);
+        app.quit_requested.store(false, Ordering::SeqCst);
         return Ok(false);
     }
     let Some(window) = main_window(&handle) else { return Ok(false) };
@@ -696,8 +752,21 @@ async fn app_close_ready(handle: AppHandle, app: Shared<'_>, result: Option<Valu
         let _ = window.close();
     } else {
         app.close_pending.store(false, Ordering::SeqCst);
+        app.quit_requested.store(false, Ordering::SeqCst);
     }
     Ok(true)
+}
+
+/// Quits Chronus through the normal save-before-close handshake. The close
+/// button only hides the window to the tray; this is how the app really ends.
+pub(crate) fn request_quit(handle: &AppHandle) {
+    if let Some(app) = handle.try_state::<Arc<App>>() {
+        app.quit_requested.store(true, Ordering::SeqCst);
+    }
+    if let Some(window) = main_window(handle) {
+        let _ = window.show();
+        let _ = window.close();
+    }
 }
 
 // ---------- Google Drive ----------
@@ -738,7 +807,98 @@ async fn drive_sync(app: Shared<'_>, options: Option<Value>) -> Res<Value> {
     let options = options.unwrap_or(Value::Null);
     let interactive = jsjson::truthy(options.get("interactive"));
     let push_only = jsjson::truthy(options.get("pushOnly"));
-    Ok(app.drive().sync(interactive, push_only).await)
+    // Settings › Beta › Merge changes from both sides.
+    let merge = jsjson::truthy(options.get("merge"));
+    Ok(app.drive().sync(interactive, push_only, merge).await)
+}
+
+// ---------- Folder sync (Beta: Google Drive for desktop, no sign-in) ----------
+
+type FolderState<'a> = tauri::State<'a, Arc<folder_sync::FolderSync>>;
+
+#[tauri::command]
+async fn folder_sync_status(folder: FolderState<'_>) -> Res<Value> {
+    Ok(folder.status())
+}
+
+#[tauri::command]
+async fn folder_sync_set(folder: FolderState<'_>, path: Option<String>) -> Res<Value> {
+    let folder = Arc::clone(folder.inner());
+    blocking(move || folder.set_folder(path)).await
+}
+
+/// Lets the person pick the folder (Drive for desktop's "My Drive", or any synced folder).
+#[tauri::command]
+async fn folder_sync_pick(handle: AppHandle, folder: FolderState<'_>) -> Res<Value> {
+    let folder = Arc::clone(folder.inner());
+    blocking(move || {
+        let mut dialog = rfd::FileDialog::new().set_title("Choose the folder to sync Chronus through");
+        if let Some(start) = folder_sync::suggest().and_then(|s| std::path::Path::new(&s).parent().map(|p| p.to_path_buf())) {
+            dialog = dialog.set_directory(start);
+        }
+        if let Some(window) = main_window(&handle) {
+            dialog = dialog.set_parent(&window);
+        }
+        match dialog.pick_folder() {
+            Some(path) => folder.set_folder(Some(path.to_string_lossy().into_owned())),
+            None => Ok(folder.status()),
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+async fn folder_sync_run(folder: FolderState<'_>, options: Option<Value>) -> Res<Value> {
+    let options = options.unwrap_or(Value::Null);
+    let (interactive, push_only, merge) = (jsjson::truthy(options.get("interactive")), jsjson::truthy(options.get("pushOnly")), jsjson::truthy(options.get("merge")));
+    let folder = Arc::clone(folder.inner());
+    blocking(move || Ok(folder.sync(interactive, push_only, merge))).await
+}
+
+#[tauri::command]
+async fn folder_sync_open_conflicts(folder: FolderState<'_>) -> Res<String> {
+    let path = folder.conflicts_path.clone();
+    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    Ok(platform::open_path(&path).err().unwrap_or_default())
+}
+
+// ---------- Active-app suggestions (Beta) ----------
+
+type SenseState<'a> = tauri::State<'a, Arc<activity_sense::Sense>>;
+
+#[tauri::command]
+fn app_sense_set(sense: SenseState<'_>, enabled: bool) {
+    sense.set_enabled(enabled);
+}
+
+#[tauri::command]
+async fn app_sense_get(sense: SenseState<'_>, from: String, to: String) -> Res<Value> {
+    let sense = Arc::clone(sense.inner());
+    blocking(move || Ok(sense.between(&from, &to))).await
+}
+
+#[tauri::command]
+async fn app_sense_clear(sense: SenseState<'_>) -> Res<()> {
+    let sense = Arc::clone(sense.inner());
+    blocking(move || sense.clear()).await
+}
+
+// ---------- Recovery: what changed ----------
+
+/// Compares a recovery point with the tracker now (or with another recovery point).
+#[tauri::command]
+async fn recovery_compare(app: Shared<'_>, revision_id: String, against: Option<String>) -> Res<Value> {
+    let repo = app.repo.clone();
+    blocking(move || {
+        let mut repo = repo.lock().unwrap();
+        let (_, revision) = repo.resolve_revision(&revision_id)?;
+        let other = match against.filter(|a| !a.is_empty()) {
+            Some(id) => repo.resolve_revision(&id)?.1.payload,
+            None => repo.load()?.ok_or("There is no saved tracker to compare with.")?,
+        };
+        Ok(integrity::describe_changes(&revision.payload, &other))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -863,8 +1023,8 @@ fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWin
     let test_size = |key: &str, fallback: f64, min: f64| if app.isolated { std::env::var(key).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(fallback).max(min) } else { fallback };
     let mut builder = WebviewWindowBuilder::new(handle, "main", WebviewUrl::App("index.html".into()))
         .title("Chronus")
-        .inner_size(test_size("CHRONO_TEST_WIDTH", 1680.0, 980.0), test_size("CHRONO_TEST_HEIGHT", 980.0, 680.0))
-        .min_inner_size(980.0, 680.0)
+        .inner_size(test_size("CHRONO_TEST_WIDTH", 1680.0, 720.0), test_size("CHRONO_TEST_HEIGHT", 980.0, 600.0))
+        .min_inner_size(720.0, 600.0)
         .decorations(false)
         .shadow(true)
         .visible(false)
@@ -910,6 +1070,8 @@ pub fn run() {
         drive: OnceLock::new(),
         close_approved: AtomicBool::new(false),
         close_pending: AtomicBool::new(false),
+        quit_requested: AtomicBool::new(false),
+        tray_ok: AtomicBool::new(false),
         close_asked_at: std::sync::atomic::AtomicU64::new(0),
         page_ready: AtomicBool::new(false),
         log_path,
@@ -920,7 +1082,7 @@ pub fn run() {
 
     if legacy_chrono_running(&dir) {
         app.log("Chrono 1.x is running; quitting");
-        platform::message_box(0, Kind::Warning, "Chrono", "The previous version of Chrono is still open.", "Close it first, then open Chrono again. Running both at once could undo your edits.", &["OK"], 0, 0);
+        platform::message_box(0, Kind::Warning, "Chronus", "The previous version (Chrono 1.x) is still open.", "Close it first, then open Chronus again. Running both at once could undo your edits.", &["OK"], 0, 0);
         return;
     }
 
@@ -930,7 +1092,12 @@ pub fn run() {
     let mut builder = tauri::Builder::default();
     if !app.isolated {
         builder = builder
-        .plugin(tauri_plugin_single_instance::init(|handle, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|handle, args, _cwd| {
+            // `Chrono.exe --quit` (install.ps1) asks the running copy to save and quit.
+            if args.iter().any(|arg| arg == "--quit") {
+                request_quit(handle);
+                return;
+            }
             if let Some(window) = main_window(handle) {
                 if window.is_minimized().unwrap_or(false) {
                     let _ = window.unminimize();
@@ -963,14 +1130,23 @@ pub fn run() {
         .manage(Arc::new(things::Things::new(app.data_dir.clone())))
         .setup(move |tauri_app| {
             let app = setup_app;
+            // `--quit` is only for a running copy (single-instance hands it over).
+            // With no copy running there is nothing to quit, so don't open one.
+            if std::env::args().any(|arg| arg == "--quit") {
+                std::process::exit(0);
+            }
             trim_log_to_launch(&app.log_path, std::process::id());
             app.log("instance lock acquired");
-            if let Err(e) = tray::create(tauri_app.handle()) {
-                app.log(&format!("tray icon unavailable: {e}"));
+            match tray::create(tauri_app.handle()) {
+                Ok(()) => app.tray_ok.store(true, Ordering::SeqCst),
+                Err(e) => app.log(&format!("tray icon unavailable, so closing the window quits: {e}")),
             }
             let host = Arc::new(DriveHost { handle: tauri_app.handle().clone(), app: app.clone() });
             let bundled = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("google-oauth.json")));
             let _ = app.drive.set(Arc::new(drive::DriveSync::new(app.data_dir.clone(), bundled, env!("CARGO_PKG_VERSION").to_string(), host)));
+            let folder_host = Arc::new(DriveHost { handle: tauri_app.handle().clone(), app: app.clone() });
+            tauri_app.manage(Arc::new(folder_sync::FolderSync::new(&app.data_dir, folder_host)));
+            tauri_app.manage(activity_sense::Sense::start(app.data_dir.clone(), app.isolated));
             let loaded = migrate_legacy_store(&app).and_then(|_| app.repo.lock().unwrap().load().map(|_| ()));
             if let Err(error) = loaded {
                 match prompt_for_recovery(&app, &error) {
@@ -1021,6 +1197,20 @@ pub fn run() {
                     return;
                 }
                 api.prevent_close();
+                // Closing the window keeps Chronus running in the tray (reminders, quick log,
+                // Drive sync); Quit in the tray or the File menu ends it.
+                if !event_app.quit_requested.load(Ordering::SeqCst) && event_app.tray_ok.load(Ordering::SeqCst) {
+                    // Hidden after this close event has finished: hiding from inside it
+                    // is ignored on Windows and the window stays on screen.
+                    let window = window.clone();
+                    let log = event_app.clone();
+                    let handle = window.app_handle().clone();
+                    let _ = handle.run_on_main_thread(move || {
+                        let hidden = window.hide();
+                        log.log(&format!("window closed: hidden to the tray ({hidden:?})"));
+                    });
+                    return;
+                }
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
                 // Already asked: wait for the page, unless it never answered (Windows can
                 // suspend a background page), then ask again rather than ignore every close.
@@ -1041,6 +1231,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             store_load,
             store_load_state,
+            store_load_history,
             store_load_initial,
             store_save,
             store_save_raw,
@@ -1079,6 +1270,15 @@ pub fn run() {
             drive_disconnect,
             drive_sync,
             drive_open_conflicts,
+            folder_sync_status,
+            folder_sync_set,
+            folder_sync_pick,
+            folder_sync_run,
+            folder_sync_open_conflicts,
+            app_sense_set,
+            app_sense_get,
+            app_sense_clear,
+            recovery_compare,
             gcal_status,
             gcal_set_client,
             gcal_connect,
@@ -1141,7 +1341,7 @@ async fn save_text(handle: AppHandle, name: String, kind: String, text: String) 
         let mut dialog = rfd::FileDialog::new().set_title("Save").set_file_name(&name).add_filter(label, &[ext]);
         if let Some(window) = main_window(&handle) { dialog = dialog.set_parent(&window); }
         let Some(path) = dialog.save_file() else { return Ok(false) };
-        fs::write(&path, text.as_bytes()).map_err(|e| e.to_string())?;
+        integrity::write_file_atomic(&path, text.as_bytes())?;
         Ok(true)
     })
     .await
