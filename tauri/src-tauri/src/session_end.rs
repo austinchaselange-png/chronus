@@ -1,0 +1,132 @@
+//! Windows sign-out, restart and shutdown (F-02).
+//!
+//! Chronus usually sits in the tray, so Windows ends it without the window-close path ever
+//! running. The main window is subclassed to see `WM_QUERYENDSESSION` / `WM_ENDSESSION`:
+//! the first asks the page to run its close handshake (drain pending saves, push to Drive or
+//! the sync folder) without any dialogs, the second waits briefly for the page to answer
+//! before Windows ends the process.
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::App;
+
+/// How long `WM_ENDSESSION` waits for the page. Windows shows its "apps are preventing
+/// shutdown" screen after about five seconds, so this stays under that.
+pub const SESSION_END_WAIT: Duration = Duration::from_millis(4500);
+
+static HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+/// Asks the page to save everything now, the way Quit does, but with no questions
+/// (nobody is there to answer them). Returns false when there is nothing to ask.
+pub fn begin(handle: &AppHandle, app: &Arc<App>, reason: &str) -> bool {
+    if !app.page_ready.load(Ordering::SeqCst) || app.close_approved.load(Ordering::SeqCst) {
+        return false;
+    }
+    if app.session_ending.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    app.session_done.store(false, Ordering::SeqCst);
+    app.log(&format!("{reason}: asking the page to save"));
+    match crate::main_window(handle) {
+        Some(window) => window.emit("app:prepare-close", serde_json::json!({ "sessionEnding": true })).is_ok(),
+        None => false,
+    }
+}
+
+/// Waits until the page reports back or `limit` passes, running `pump` in between so the
+/// page's messages keep being delivered while the caller holds the main thread.
+pub fn wait(app: &App, limit: Duration, mut pump: impl FnMut()) -> bool {
+    let deadline = Instant::now() + limit;
+    while !app.session_done.load(Ordering::SeqCst) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        pump();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+#[cfg(windows)]
+pub fn install(handle: &AppHandle, window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::UI::Shell::SetWindowSubclass;
+    let _ = HANDLE.set(handle.clone());
+    if let Ok(hwnd) = window.hwnd() {
+        // SAFETY: the window belongs to this thread and lives as long as the app.
+        unsafe { SetWindowSubclass(hwnd.0 as _, Some(subclass_proc), 0xC0FE, 0) };
+    }
+}
+
+#[cfg(not(windows))]
+pub fn install(handle: &AppHandle, _window: &tauri::WebviewWindow) {
+    let _ = HANDLE.set(handle.clone());
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn subclass_proc(hwnd: windows_sys::Win32::Foundation::HWND, msg: u32, wparam: usize, lparam: isize, _id: usize, _data: usize) -> isize {
+    use windows_sys::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
+    use windows_sys::Win32::UI::Shell::DefSubclassProc;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE, WM_ENDSESSION, WM_QUERYENDSESSION};
+
+    let state = HANDLE.get().and_then(|h| h.try_state::<Arc<App>>().map(|s| (h.clone(), s.inner().clone())));
+    match (msg, state) {
+        (WM_QUERYENDSESSION, Some((handle, app))) => {
+            if begin(&handle, &app, "windows session ending") {
+                let reason: Vec<u16> = "Saving your time log…".encode_utf16().chain(std::iter::once(0)).collect();
+                ShutdownBlockReasonCreate(hwnd, reason.as_ptr());
+            }
+            1 // never refuse a sign-out or shutdown
+        }
+        (WM_ENDSESSION, Some((_, app))) => {
+            if wparam != 0 && app.session_ending.load(Ordering::SeqCst) {
+                let started = Instant::now();
+                let saved = wait(&app, SESSION_END_WAIT, || {
+                    let mut message: MSG = std::mem::zeroed();
+                    while PeekMessageW(&mut message, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                        TranslateMessage(&message);
+                        DispatchMessageW(&message);
+                    }
+                });
+                app.log(&format!("windows session ending: page {} after {} ms", if saved { "answered" } else { "did not answer" }, started.elapsed().as_millis()));
+            } else if wparam == 0 {
+                // Sign-out was cancelled: Chronus carries on as before.
+                app.session_ending.store(false, Ordering::SeqCst);
+                app.session_done.store(false, Ordering::SeqCst);
+            }
+            ShutdownBlockReasonDestroy(hwnd);
+            0
+        }
+        _ => DefSubclassProc(hwnd, msg, wparam, lparam),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wait_returns_as_soon_as_the_page_answers() {
+        let app = App::for_tests();
+        let mut pumped = 0;
+        let answered = wait(&app, Duration::from_secs(5), || {
+            pumped += 1;
+            if pumped == 3 {
+                app.session_done.store(true, Ordering::SeqCst);
+            }
+        });
+        assert!(answered);
+        assert_eq!(pumped, 3);
+    }
+
+    #[test]
+    fn wait_gives_up_after_the_limit() {
+        let app = App::for_tests();
+        let started = Instant::now();
+        assert!(!wait(&app, Duration::from_millis(60), || {}));
+        assert!(started.elapsed() >= Duration::from_millis(60));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+}

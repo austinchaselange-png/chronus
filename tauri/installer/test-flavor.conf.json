@@ -1,0 +1,13 @@
+{
+  "productName": "Chronus Installer Test",
+  "mainBinaryName": "ChronusInstallerTest",
+  "identifier": "com.chasecoyne.chrono.installertest",
+  "bundle": {
+    "shortDescription": "Chronus installer test build",
+    "windows": {
+      "nsis": {
+        "installerHooks": "../installer/hooks-test.nsh"
+      }
+    }
+  }
+}

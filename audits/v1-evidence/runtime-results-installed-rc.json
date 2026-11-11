@@ -1,0 +1,197 @@
+{
+  "exe": "C:\\Users\\WIN11~1\\AppData\\Local\\Temp\\claude\\e2fc124ce614bfcc\\d422cf09-8d22-4a48-9b55-a5156a7caee0\\scratchpad\\ChronusRC\\Chrono.exe",
+  "exeBytes": 18421760,
+  "startedAt": "2026-11-11T15:18:40.108Z",
+  "checks": {
+    "firstrun": {
+      "readyMs": 1801,
+      "seen": {
+        "view": "tracker",
+        "days": 92,
+        "firstDay": "2026-10-01",
+        "lastDay": "2026-12-31",
+        "activities": 31,
+        "activityNames": [
+          "0 Sleep",
+          "1 Wasted Time",
+          "2 Friends / Socialization",
+          "2b Friends / Socialization (Gaming)",
+          "3 Family",
+          "4 Academics",
+          "4b Studying / School Administrative",
+          "5 Academic-adjacent Work",
+          "6 Productive Time",
+          "6b Productive Time (Self-improvement)",
+          "7 Constructive Hobbies",
+          "7a Reading",
+          "7b Chess / Cognitive Games",
+          "7c Music",
+          "8 Hygiene",
+          "8b Meals",
+          "9 Leisure",
+          "9b Gaming",
+          "9c Fast Food TV / YouTube",
+          "9d Film / TV",
+          "9e Sports / Election Watching",
+          "9p Politics / Election Coverage",
+          "10 Exercise / Health",
+          "⛳ Golf",
+          "🏌️ Range / Practice Green / Chipping",
+          "11 Unplanned Time",
+          "11c Commuting",
+          "12 Work",
+          "T/D Therapy / Doctors Appointments",
+          "C Court / Legal",
+          "X Not tracked"
+        ],
+        "logged": 0,
+        "dialog": null,
+        "toast": null,
+        "title": "Chronus",
+        "version": "1.0.4-rc.1",
+        "save": "Ready",
+        "helpText": [
+          "Drag to select, then type a code"
+        ]
+      },
+      "screenshot": "C:\\Users\\WIN11~1\\AppData\\Local\\Temp\\claude\\e2fc124ce614bfcc\\d422cf09-8d22-4a48-9b55-a5156a7caee0\\scratchpad\\rc-work\\firstrun.png",
+      "trackerFileBeforeFirstEdit": false,
+      "trackerFileAfterFirstEdit": true,
+      "saved": {
+        "text": "Saved 10:18 AM",
+        "status": "saved",
+        "pending": false
+      },
+      "pageErrors": [],
+      "log": [
+        "2026-11-11T15:18:40.768Z launch pid=372 chrono=1.0.4-rc.1 argv=[]",
+        "2026-11-11T15:18:40.782Z instance lock acquired",
+        "2026-11-11T15:18:40.804Z store loaded; creating window",
+        "2026-11-11T15:18:41.737Z window created (custom title bar)",
+        "2026-11-11T15:18:42.181Z showing window: page ready"
+      ],
+      "files": [
+        "startup.log",
+        "time-tracker.json",
+        "webview"
+      ]
+    },
+    "quit": {
+      "exitCode": 0,
+      "editOnDisk": true,
+      "noteOnDisk": true,
+      "log": []
+    },
+    "kill": {
+      "rounds": [
+        {
+          "round": 0,
+          "killedAfterMs": 0,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 1,
+          "killedAfterMs": 40,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": false,
+          "error": null
+        },
+        {
+          "round": 2,
+          "killedAfterMs": 90,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 3,
+          "killedAfterMs": 150,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 4,
+          "killedAfterMs": 200,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 5,
+          "killedAfterMs": 260,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 6,
+          "killedAfterMs": 400,
+          "acknowledged": true,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 7,
+          "killedAfterMs": 900,
+          "acknowledged": true,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        }
+      ],
+      "everyFileValid": true,
+      "everyAcknowledgedEditOnDisk": true,
+      "tempFilesLeftBehind": []
+    },
+    "lockedsave": {
+      "first": {
+        "text": "Saved 10:19 AM",
+        "status": "saved",
+        "pending": false
+      },
+      "whileLocked": {
+        "text": "Save failed",
+        "status": "error",
+        "pending": true
+      },
+      "visible": {
+        "toast": null,
+        "dialog": null
+      },
+      "unlockedAfterMs": 7026,
+      "afterUnlockIdle": {
+        "text": "Save failed",
+        "status": "error",
+        "pending": true
+      },
+      "blockedEditOnDiskWithoutAnotherEdit": false,
+      "afterNextEdit": {
+        "text": "Saved 10:19 AM",
+        "status": "saved",
+        "pending": false
+      },
+      "blockedEditOnDiskAfterNextEdit": true,
+      "nextEditOnDisk": true,
+      "leftoverFiles": [
+        "time-tracker.json.tmp-21420-bfcc534a-0162-440f-8591-15df021330dc.failed",
+        "time-tracker.json.tmp-21420-cf5541bb-c026-4fbf-ba36-45297aa5918d.failed"
+      ]
+    },
+    "hostile": {
+      "placesChecked": 18,
+      "leaks": [],
+      "hostileTextShownAsText": true,
+      "pageErrors": []
+    }
+  }
+}

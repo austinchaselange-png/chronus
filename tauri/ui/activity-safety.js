@@ -42,6 +42,34 @@
     return [...found.values()].sort((a, b) => b.cells - a.cells);
   }
 
+  /**
+   * Points every stored reference to an activity code (or group) at its new value, so a
+   * rename or swap in Settings reaches the rules and plans that name it, not only the cells:
+   * recurring blocks, calendar rules, app rules, limits, activity goals and, when `plans`
+   * is true, the time-blocking plan in each day. `codes` and `groups` are Maps old → new,
+   * applied all at once so a swap (4 ↔ 4b) swaps instead of merging.
+   */
+  function remapReferences(s, codes, { plans = true, groups = null } = {}) {
+    if (!s) return;
+    const code = v => (v != null && codes?.has(v) ? codes.get(v) : v);
+    const group = v => (v != null && groups?.has(v) ? groups.get(v) : v);
+    for (const r of s.recurring || []) if (r) r.code = code(r.code);
+    for (const r of s.calendarRules || []) if (r) r.code = code(r.code);
+    for (const g of s.goals?.activityTargets || []) if (g) g.code = code(g.code);
+    const beta = s.preferences?.beta;
+    if (beta) {
+      if (Array.isArray(beta.appRules)) beta.appRules = beta.appRules.map(r => (r ? { ...r, code: code(r.code) } : r));
+      if (Array.isArray(beta.limitRules)) beta.limitRules = beta.limitRules.map(r => {
+        if (!r || typeof r.target !== 'string') return r;
+        const [kind, value] = r.target.split(/:(.*)/s);
+        if (kind === 'code') return { ...r, target: `code:${code(value)}` };
+        if (kind === 'group') return { ...r, target: `group:${group(value)}` };
+        return r;
+      });
+    }
+    if (plans && codes?.size) for (const d of s.days || []) if (Array.isArray(d.plan)) d.plan = d.plan.map(code);
+  }
+
   function uniqueCode(base, taken) {
     const lower = new Set([...taken].map(c => String(c).toLowerCase()));
     const root = String(base || 'a').trim() || 'a';
@@ -229,5 +257,5 @@
     if (orphan) onOrphan(orphan.closest('[data-orphan]'));
   });
 
-  window.ChronoActivitySafety = { reviewChanges, usage, orphanCodes, uniqueCode, cellsToMove };
+  window.ChronoActivitySafety = { reviewChanges, usage, orphanCodes, uniqueCode, cellsToMove, remapReferences };
 })();

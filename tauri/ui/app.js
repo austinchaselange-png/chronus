@@ -395,6 +395,7 @@ let selectedYear = new Date().getFullYear();
 function toast(m) { const e = $('#toast'); clearTimeout(toastTimer); e.textContent = m; e.classList.remove('show'); void e.offsetWidth; e.classList.add('show'); toastTimer = setTimeout(() => e.classList.remove('show'), 2000); }
 function setSaveState(message) { const indicator = $('#save-state'); indicator.textContent = message; indicator.dataset.status = /failed/i.test(message) ? 'error' : /saving|restoring|syncing/i.test(message) ? 'pending' : 'saved'; indicator.title = message; refreshDriveIndicator(); }
 function applyPreferences() {
+    window.ChronoPanels?.apply(document);
     const zoom = TimelineLayout.clampZoom(state.preferences.timelineZoom);
     const profile = ['compact', 'balanced', 'glance'].includes(state.preferences.layoutProfile) ? state.preferences.layoutProfile : 'balanced';
     const size = TimelineLayout.cellSize(zoom, profile);
@@ -517,6 +518,13 @@ function scrollToToday(behavior = 'smooth') {
 }
 let closingInProgress = false;
 let preparingToClose = false;
+// A failed save is tried again by itself (F-01). A newer edit already queued, or the close
+// handshake, saves it instead, so the retry stands aside for those.
+const saveRetry = window.ChronoSaveRetry.create({
+    isPending: () => savePending,
+    retry: () => (closingInProgress || saveTimer) ? undefined : persistPendingSave(saveVersion),
+    onFirstFailure: () => toast('Could not save. Chronus will keep trying.'),
+});
 function save(m = 'Saving…', metadata = {}) { if (closingInProgress) {
     // Still recorded, so a flush that is running drains it; no timer during close.
     ++saveVersion;
@@ -556,8 +564,10 @@ const operation = saveQueue.catch(() => { }).then(() => Storage.save(text, metad
             setSaveState('Edit canceled — saved tracker restored');
             toast(kept ? `${result.message} It was kept as a recovery point (Settings → Recovery).` : result.message || 'Edit canceled');
         }
+        saveRetry.succeeded();
         return false;
     }
+    saveRetry.succeeded();
     if (version === saveVersion) {
         state.updatedAt = snapshot.updatedAt;
         if (result?.metadata)
@@ -572,7 +582,8 @@ const operation = saveQueue.catch(() => { }).then(() => Storage.save(text, metad
 }
 catch (error) {
     if (version === saveVersion)
-        setSaveState('Save failed');
+        setSaveState('Save failed — retrying');
+    saveRetry.failed();
     return false;
 } }
 async function saveNow(message = 'Saving…', metadata = {}) {
@@ -2435,6 +2446,8 @@ function bindSettingsControls() {
     $('#timeline-start')?.addEventListener('change', e => { const v = e.target.value; setTimelineStart(/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null); });
     $('#timeline-start-clear')?.addEventListener('click', () => { $('#timeline-start').value = ''; setTimelineStart(null); });
     $('#compact-nav')?.addEventListener('change', e => setPreference('compactNav', e.target.checked));
+    // Settings > General > Panels (F-14).
+    $$('[data-panel-switch]').forEach(input => input.addEventListener('change', () => setPreference('optionalPanels', { ...(state.preferences.optionalPanels || {}), [input.dataset.panelSwitch]: input.checked })));
     $('#quick-log-hotkey')?.addEventListener('change', e => { setPreference('quickLogHotkey', e.target.checked); window.ChronoQuickLog?.syncHotkey(); });
     $('#gap-nudge')?.addEventListener('change', e => { setPreference('gapNudge', e.target.checked); window.ChronoGlance?.refresh(); });
     const setBeta = (k, v) => { state.preferences.beta = { ...(state.preferences.beta || {}), [k]: v }; save(); window.ChronoBeta?.refresh(); };
@@ -2511,11 +2524,13 @@ async function saveSettingsV3() {
     state.preferences.startView = $('#start-view').value;
     state.preferences.showCodes = $('#show-codes').checked;
     state.preferences.compactNav = $('#compact-nav').checked;
+    // A group renamed in this save: every activity that was in it moved to one new name.
+    const newGroups = new Set(draft.map(c => c.group)), movedTo = new Map();
+    draft.forEach((d, i) => { const c = old[i] !== undefined ? state.categories.find(x => x.code === old[i]) : null; if (!c) return; if (!movedTo.has(c.group)) movedTo.set(c.group, new Set()); movedTo.get(c.group).add(d.group); });
+    const groupFor = g => { const to = movedTo.get(g); return !newGroups.has(g) && to?.size === 1 ? [...to][0] : g; };
+    const groupRenames = new Map([...movedTo.keys()].filter(g => groupFor(g) !== g).map(g => [g, groupFor(g)]));
     if ($$('[data-group-color]').length) {
-        // A group renamed in the same save keeps its colour: every activity that was in it moved to one new name.
-        const newGroups = new Set(draft.map(c => c.group)), movedTo = new Map();
-        draft.forEach((d, i) => { const c = old[i] !== undefined ? state.categories.find(x => x.code === old[i]) : null; if (!c) return; if (!movedTo.has(c.group)) movedTo.set(c.group, new Set()); movedTo.get(c.group).add(d.group); });
-        const groupFor = g => { const to = movedTo.get(g); return !newGroups.has(g) && to?.size === 1 ? [...to][0] : g; };
+        // A renamed group keeps its colour.
         state.preferences.groupColors = Object.fromEntries($$('[data-group-color]').filter(i => i.dataset.custom === '1' && /^#[\da-f]{6}$/i.test(i.value)).map(i => [groupFor(i.dataset.groupColor), i.value]).filter(([g]) => newGroups.has(g)));
     }
     state.goals.groupTargets = $$('[data-group-goal]').map(i => ({ group: i.dataset.groupGoal, weeklyHours: Math.max(0, Math.min(168, Number(i.value) || 0)) })).filter(g => g.weeklyHours > 0);
@@ -2537,6 +2552,10 @@ async function saveSettingsV3() {
         // Undo entries refer to the old codes; replaying them would reintroduce codes that no longer exist.
         editHistory = Core.createEditHistory(100);
     }
+    // Rules, goals, limits and plans that name a renamed code or group follow it (a swap
+    // used to leave them pointing at the other activity, and goals were dropped).
+    if (renames.size || groupRenames.size)
+        window.ChronoActivitySafety?.remapReferences(state, renames, { plans: true, groups: groupRenames });
     state.categories = draft;
     // "Keep past cells": the old activity stays (hidden) on its history and the pickers
     // move to the new one.
@@ -2546,7 +2565,11 @@ async function saveSettingsV3() {
         if (state.preferences.lastActivity) state.preferences.lastActivity = to(state.preferences.lastActivity);
         if (state.preferences.lastAssignment) state.preferences.lastAssignment = { primary: to(state.preferences.lastAssignment.primary), secondary: to(state.preferences.lastAssignment.secondary) };
         state.preferences.recentCombinations = (state.preferences.recentCombinations || []).map(pair => ({ primary: to(pair.primary), secondary: to(pair.secondary) }));
-        for (const goal of state.goals.activityTargets || []) goal.code = to(goal.code);
+        // Rules and goals move to the edited activity; past plans stay with the past cells.
+        if (window.ChronoActivitySafety?.remapReferences)
+            window.ChronoActivitySafety.remapReferences(state, retarget, { plans: false });
+        else
+            for (const goal of state.goals.activityTargets || []) goal.code = to(goal.code);
     }
     save();
     render();
@@ -3073,7 +3096,10 @@ document.addEventListener('click', e => { if (e.target.closest('.dialog-scrim'))
 // From the moment a close begins, the page takes no more input, so nothing can
 // change between the final save and the window closing. If the close is
 // abandoned (a failed save the user chose to keep open), input comes back.
-Storage.onPrepareClose(async () => {
+Storage.onPrepareClose(async (request) => {
+    // Windows is signing out or shutting down (F-02): nobody is there to answer a
+    // question, so save everything without dialogs and report back within seconds.
+    if (request?.sessionEnding) { await saveBeforeSessionEnd(); return; }
     if (preparingToClose) return;
     preparingToClose = true;
     let saved = false;
@@ -3229,11 +3255,28 @@ async function runDriveSync({ interactive = false } = {}) {
         return null;
     }
 }
-async function flushDriveBeforeClose() {
+async function flushDriveBeforeClose(limitMs = 8000) {
     if (!Drive || !driveStatus?.connected || driveStatus.autoSync === false || driveStatus.conflict)
         return;
     setSaveState('Syncing to Google Drive…');
-    await Promise.race([Drive.sync({ pushOnly: true }).catch(() => null), new Promise(resolve => setTimeout(resolve, 8000))]);
+    await Promise.race([Drive.sync({ pushOnly: true }).catch(() => null), new Promise(resolve => setTimeout(resolve, limitMs))]);
+}
+// The session-end half of the close handshake: an open note is kept (not discarded),
+// pending edits are drained, Drive gets a short push, and the page stays usable in case
+// Windows cancels the sign-out.
+async function saveBeforeSessionEnd() {
+    let saved = false;
+    try {
+        if ([...document.querySelectorAll('#note-sheet .note-input')].some(input => input.value !== input.dataset.initialValue))
+            commitActiveNote?.();
+        saved = await saveNow('Saving before Windows signs out…');
+        if (saved)
+            await flushDriveBeforeClose(2500);
+    }
+    catch {
+        saved = false;
+    }
+    await Storage.completeClose({ saved, sessionEnding: true }).catch(() => {});
 }
 async function reloadAfterDrivePull() {
     // No input while the pulled tracker replaces the page's: an edit made in
@@ -3373,6 +3416,13 @@ async function initDrive() {
     scheduleDriveSync(2500);
 }
 async function boot() { const version = await Storage.version(); if (version)
-    document.querySelector('.brand-version').textContent = version; let payload = await Storage.load(); if (!payload)
-    payload = await Storage.loadInitial(); state = Core.normalize(payload); ensureDaysThroughToday(); currentView = state.preferences.startView; selectedPeriod = state.preferences.overviewPeriod; { const anchor = state.days.some(d => d.date === localDateKey()) ? new Date() : dateObj(Core.latestDate(state)); selectedYear = anchor.getFullYear(); selectedMonth = anchor.getMonth(); } $$('.nav-button[data-view]').forEach(button => { const index = VIEW_ORDER.indexOf(button.dataset.view), name = button.dataset.view === 'settings' ? 'Settings' : button.textContent.trim(); button.title = `${name} (${shortcutLabel(index >= 0 ? `Mod+${index + 1}` : 'Mod+,')})`; }); render(); requestAnimationFrame(() => document.body.classList.add('ready')); window.dispatchEvent(new Event('chrono:ready')); setTimeout(loadOlderHistory, 0); setTimeout(oneTimeBackupCleanup, 8000); initDrive().catch(() => { }); }
+    document.querySelector('.brand-version').textContent = version; let payload = await Storage.load(); const storedTrackerFound = Boolean(payload); if (!payload)
+    payload = await Storage.loadInitial(); state = Core.normalize(payload); window.ChronoPanels?.resolveDefaults(state.preferences, storedTrackerFound); ensureDaysThroughToday(); currentView = state.preferences.startView; selectedPeriod = state.preferences.overviewPeriod; { const anchor = state.days.some(d => d.date === localDateKey()) ? new Date() : dateObj(Core.latestDate(state)); selectedYear = anchor.getFullYear(); selectedMonth = anchor.getMonth(); } $$('.nav-button[data-view]').forEach(button => { const index = VIEW_ORDER.indexOf(button.dataset.view), name = button.dataset.view === 'settings' ? 'Settings' : button.textContent.trim(); button.title = `${name} (${shortcutLabel(index >= 0 ? `Mod+${index + 1}` : 'Mod+,')})`; }); render(); requestAnimationFrame(() => document.body.classList.add('ready')); window.dispatchEvent(new Event('chrono:ready')); setTimeout(loadOlderHistory, 0); setTimeout(oneTimeBackupCleanup, 8000); initDrive().catch(() => { }); showFirstRunCard(storedTrackerFound); }
+// A brand-new tracker gets a one-time welcome card (F-12). Dismissing it is saved, so it
+// never comes back; an existing tracker never shows it.
+async function showFirstRunCard(storedTrackerFound) {
+    if (!window.ChronoFirstRun?.shouldShow({ storedTrackerFound, preferences: state.preferences })) return;
+    const dataPath = await Storage.dataPath?.().catch(() => '') || '';
+    window.ChronoFirstRun.show(document, { dataPath, onDismiss: () => { state.preferences.welcomeDismissed = true; save('Saving…'); } });
+}
 boot();

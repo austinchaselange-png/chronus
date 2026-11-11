@@ -1061,8 +1061,11 @@ then note dot, planned stripes and the split diagonal inside the block. */
   --block: color-mix(in srgb, var(--cell-color) 84%, #fff);
 }
 
+/* Browsers don't anti-alias hard gradient stops, so a shallow diagonal (a long run)
+   turns into stair-steps. Each edge of the line fades over 1px instead, which blends
+   the edge pixels; the line still reads about 1.2px thick. */
 .time-grid .slot.filled.split {
-  --split-layer: linear-gradient(to bottom right, var(--cell-color) 0 calc(50% - .6px), var(--split-line) calc(50% - .6px) calc(50% + .6px), var(--secondary-color) calc(50% + .6px) 100%);
+  --split-layer: linear-gradient(to bottom right, var(--cell-color) 0 calc(50% - 1px), var(--split-line) calc(50% - .25px) calc(50% + .25px), var(--secondary-color) calc(50% + 1px) 100%);
 }
 
 /* A run of cells with the same two activities shares one diagonal, drawn from the
@@ -1073,9 +1076,11 @@ then note dot, planned stripes and the split diagonal inside the block. */
   --split-inset: calc(var(--gx) + .75px);
   --split-origin: border-box;
   --split-x: calc(var(--split-inset) - var(--rp, 0) * var(--slot-w, var(--slot)));
-  --split-y: var(--gy);
+  /* Half a pixel of overhang top and bottom (clipped to the block) so rounding
+     never leaves a sliver of the block colour showing under the diagonal. */
+  --split-y: calc(var(--gy) - .5px);
   --split-w: calc(var(--rl, 1) * var(--slot-w, var(--slot)) - var(--split-inset) * 2);
-  --split-h: calc(100% - var(--gy) * 2);
+  --split-h: calc(100% - var(--gy) * 2 + 1px);
 }
 
 .time-grid .slot.filled.run-start {
@@ -9747,6 +9752,18 @@ body[data-nav-icons="mono"] .page-icon {
   white-space: nowrap;
 }
 
+/* The end labels line up with the chart's edges instead of hanging past them (F-07). */
+.ovd-bars:not(.wide) .ovd-col:first-child .ovd-x {
+  left: 0;
+  transform: none;
+}
+
+.ovd-bars:not(.wide) .ovd-col:last-child .ovd-x {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
 .ovd-v {
   position: absolute;
   left: 50%;
@@ -11790,3 +11807,74 @@ body[data-compact-nav="true"] .side-limits { display: none; }
 .mood-insights .mi-trend { margin: 10px 0 0; color: var(--label-2); font-size: var(--text-12, 12px); }
 /* Timeline › From apps… */
 .app-sense-review { margin-left: 6px; }
+
+/* ---------- First-run welcome card (F-12) ---------- */
+.first-run-card {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 80;
+  width: min(380px, calc(100vw - 48px));
+  padding: 18px 20px 16px;
+  border-radius: 14px;
+  background: var(--material);
+  color: var(--label);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--t13);
+  line-height: 1.45;
+}
+
+.first-run-card h2 {
+  margin: 0 0 10px;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.first-run-card ul {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+
+.first-run-card li + li {
+  margin-top: 5px;
+}
+
+.first-run-path {
+  display: block;
+  margin: 0 0 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--control);
+  color: var(--label-2);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.first-run-dismiss {
+  display: block;
+  margin-left: auto;
+  padding: 6px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.first-run-dismiss:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---------- Optional panels switched off in Settings (F-14) ---------- */
+body.things-off #toggle-things,
+body.things-off .sg-things,
+body.things-off [data-tile="things"],
+body.things-off [data-account="things"],
+body.macro-off #toggle-macro,
+body.macro-off .sg-macro,
+body.macro-off [data-tile="macro"] {
+  display: none !important;
+}

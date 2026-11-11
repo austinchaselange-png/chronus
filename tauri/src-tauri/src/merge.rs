@@ -176,8 +176,62 @@ fn merge_keyed(name: &str, key: &str, base: Option<&Value>, local: Option<&Value
     Some(Value::Array(merged))
 }
 
+fn category_names(payload: &Value) -> BTreeMap<String, String> {
+    payload
+        .get("categories")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let code = crate::jsjson::js_string(c.get("code")?);
+            let name = c.get("name").and_then(Value::as_str).unwrap_or("").trim().to_lowercase();
+            Some((code, name))
+        })
+        .collect()
+}
+
+/// Codes whose meaning `side` changed since `base`: the code is gone (renamed or
+/// removed), or it now carries the name another code had (two codes swapped).
+fn moved_codes(base: &Value, side: &Value) -> BTreeSet<String> {
+    let (before, after) = (category_names(base), category_names(side));
+    before
+        .iter()
+        .filter(|(code, _)| match after.get(*code) {
+            None => true,
+            Some(name) => !name.is_empty() && before.iter().any(|(other, old_name)| other != *code && old_name == name),
+        })
+        .map(|(code, _)| code.clone())
+        .collect()
+}
+
+/// Activity codes `side` wrote into cells it changed since `base`.
+fn codes_logged(base: &Value, side: &Value) -> BTreeSet<String> {
+    let base_days = days_by_date(base);
+    let mut out = BTreeSet::new();
+    for (date, day) in days_by_date(side) {
+        let before = base_days.get(&date).copied();
+        for field in ["slots", "secondarySlots"] {
+            for i in 0..SLOT_COUNT {
+                let (b, s) = (cell(before, field, i), cell(Some(day), field, i));
+                if !empty(s) && !same(b, s) {
+                    out.insert(crate::jsjson::js_string(s));
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn three_way(base: &Value, local: &Value, remote: &Value) -> Merged {
     let mut out = Merged::default();
+    // One side renamed, removed or swapped an activity code while the other logged time
+    // with it: merging cell by cell would put those cells on the wrong activity (or on a
+    // code that no longer exists). Ask instead.
+    for (moved_by, moved, logged) in [("this computer", moved_codes(base, local), codes_logged(base, remote)), ("the other copy", moved_codes(base, remote), codes_logged(base, local))] {
+        for code in moved.intersection(&logged) {
+            out.conflicts.push(format!("activity code {code} was changed on {moved_by} while the other side logged it"));
+        }
+    }
     let strip = |v: &Value| {
         let mut m = v.as_object().cloned().unwrap_or_default();
         m.remove("_chrono");
@@ -209,6 +263,13 @@ pub fn three_way(base: &Value, local: &Value, remote: &Value) -> Merged {
         let lv = lp.get(k).unwrap_or(null());
         if same(lv, bv) && !same(rv, bv) {
             merged_prefs.insert(k.clone(), rv.clone());
+            out.from_remote += 1;
+        }
+    }
+    // A preference the other side removed (and this side left alone) goes too.
+    for (k, bv) in &bp {
+        if !rp.contains_key(k) && lp.get(k).is_some_and(|lv| same(lv, bv)) {
+            merged_prefs.remove(k);
             out.from_remote += 1;
         }
     }
@@ -298,6 +359,44 @@ mod tests {
         let m = three_way(&base, &both, &both);
         assert!(m.conflicts.is_empty());
         assert_eq!(m.payload["days"][0]["slots"][3], "S");
+    }
+
+    #[test]
+    fn a_code_swap_on_one_side_and_new_cells_on_the_other_is_a_conflict() {
+        let base = tracker(json!([day("2026-11-01", &[(0, "S")])]));
+        // This computer swaps the codes of Sleep and Work (history swapped with them).
+        let mut local = base.clone();
+        local["categories"][0]["code"] = json!("W");
+        local["categories"][1]["code"] = json!("S");
+        local["days"][0]["slots"][0] = json!("W");
+        // The other copy logs Work at 10:00 with the old code.
+        let mut remote = base.clone();
+        remote["days"][0]["slots"][20] = json!("W");
+        let m = three_way(&base, &local, &remote);
+        assert!(m.conflicts.iter().any(|c| c.contains("activity code W")), "{:?}", m.conflicts);
+    }
+
+    #[test]
+    fn a_code_rename_on_one_side_and_new_cells_on_the_other_is_a_conflict() {
+        let base = tracker(json!([day("2026-11-01", &[(0, "S")])]));
+        let mut local = base.clone();
+        local["categories"][1]["code"] = json!("Wk");
+        let mut remote = base.clone();
+        remote["days"][0]["slots"][20] = json!("W");
+        let m = three_way(&base, &local, &remote);
+        assert!(m.conflicts.iter().any(|c| c.contains("activity code W")), "{:?}", m.conflicts);
+    }
+
+    #[test]
+    fn renaming_an_activity_but_keeping_its_code_still_merges() {
+        let base = tracker(json!([day("2026-11-01", &[(0, "S")])]));
+        let mut local = base.clone();
+        local["categories"][1]["name"] = json!("Job");
+        let mut remote = base.clone();
+        remote["days"][0]["slots"][20] = json!("W");
+        let m = three_way(&base, &local, &remote);
+        assert!(m.conflicts.is_empty(), "{:?}", m.conflicts);
+        assert_eq!(m.payload["days"][0]["slots"][20], "W");
     }
 
     #[test]

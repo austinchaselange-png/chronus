@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Chronus",
-  "version": "1.0.3",
+  "mainBinaryName": "Chrono",
+  "version": "1.1.0",
   "identifier": "com.chasecoyne.chrono",
   "build": {
     "frontendDist": "../ui"
@@ -15,7 +16,31 @@
     }
   },
   "bundle": {
-    "active": false,
-    "icon": ["icons/icon.ico"]
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "publisher": "Chase Coyne",
+    "copyright": "Copyright © 2026 Chase Coyne",
+    "category": "Productivity",
+    "shortDescription": "Chronus time tracker",
+    "longDescription": "Chronus is a private time tracker for Windows. It records your day in half-hour cells and shows where the time went.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "headerImage": "../installer/header.bmp",
+        "sidebarImage": "../installer/sidebar.bmp",
+        "installerHooks": "../installer/hooks.nsh",
+        "languages": ["English"],
+        "customLanguageFiles": {
+          "English": "../installer/English.nsh"
+        },
+        "displayLanguageSelector": false
+      }
+    }
   }
 }

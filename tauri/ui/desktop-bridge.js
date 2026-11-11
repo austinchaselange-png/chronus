@@ -56,7 +56,7 @@
     getVersion: () => call('app_version'),
     appInfo: () => call('app_info'),
     openDataFolder: () => call('app_open_data_folder'),
-    onPrepareClose: callback => { listen('app:prepare-close', () => callback()); },
+    onPrepareClose: callback => { listen('app:prepare-close', event => callback(event?.payload ?? null)); },
     completeClose: result => call('app_close_ready', { result: result ?? null }),
     isDesktop: true,
     platform: isMac ? 'darwin' : 'win32',

@@ -757,6 +757,35 @@ pub fn temp_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// A save that fails after writing its temporary file keeps that file as
+/// `<tracker>.tmp-<pid>-<uuid>.failed` for diagnosis. Each is a full copy of the tracker,
+/// so at startup the ones older than `max_age` are removed. Returns how many went.
+pub fn remove_stale_failed_temps(path: &Path, max_age: std::time::Duration) -> usize {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else { return 0 };
+    let prefix = format!("{name}.tmp-");
+    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(file_name) = file_name.to_str() else { continue };
+        if !file_name.starts_with(&prefix) || !file_name.ends_with(".failed") {
+            continue;
+        }
+        let old_enough = entry
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= max_age);
+        if old_enough && fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 pub fn pretty_bytes(value: &Value) -> Vec<u8> {
     let mut text = jsjson::stringify_pretty(value);
     text.push('\n');
@@ -810,6 +839,35 @@ pub fn atomic_write_verified(path: &Path, payload: &Value) -> Result<WriteResult
         return Err(error);
     }
     Ok(WriteResult { saved_at: now_iso(), checksum: expected, summary: serialized_validation.summary, bytes })
+}
+
+#[cfg(test)]
+mod failed_temp_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn only_old_failed_temps_of_this_tracker_are_removed() {
+        let dir = std::env::temp_dir().join(format!("chronus-failed-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let tracker = dir.join("time-tracker.json");
+        let write = |name: &str, age_hours: u64| {
+            let p = dir.join(name);
+            fs::write(&p, b"{}").unwrap();
+            let file = fs::File::options().write(true).open(&p).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age_hours * 3600)).unwrap();
+            p
+        };
+        let old = write("time-tracker.json.tmp-1-a.failed", 48);
+        let fresh = write("time-tracker.json.tmp-1-b.failed", 1);
+        let tracker_file = write("time-tracker.json", 48);
+        let other = write("other.json.tmp-1-c.failed", 48);
+        let live_temp = write("time-tracker.json.tmp-1-d", 48);
+        assert_eq!(remove_stale_failed_temps(&tracker, Duration::from_secs(24 * 3600)), 1);
+        assert!(!old.exists());
+        assert!(fresh.exists() && tracker_file.exists() && other.exists() && live_temp.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]

@@ -85,6 +85,10 @@
     const T = '(\\d{1,2})(?::(\\d{2}))?\\s*(a\\.m\\.|p\\.m\\.|am|pm|a|p)?';
     const range = new RegExp(`(?:\\bfrom\\s+)?\\b${T}\\s*(?:-|–|—|\\bto\\b|\\buntil\\b|\\btill\\b|\\btil\\b)\\s*${T}(?![\\d:])`).exec(text);
     let start = null, end = null;
+    // Sleep is the one thing logged evening-to-morning: "slept 10-6" means 10 PM to 6 AM,
+    // not 10 AM to 6 PM (audit F-04). Known from the verb or the matched activity's group.
+    const sleepActivity = range ? matchActivity(text.replace(range[0], ' '), ctx.categories) : null;
+    const sleepy = /\b(?:slept|sleep|sleeping|nap|naps|napped|napping)\b/.test(text) || /^sleep/i.test(String(sleepActivity?.group || ''));
     if (range) {
       const a = { h: Number(range[1]), m: Number(range[2] || 0), mer: range[3] }, b = { h: Number(range[4]), m: Number(range[5] || 0), mer: range[6] };
       if (a.h > 24 || b.h > 24 || a.m > 59 || b.m > 59) return { error: `“${segment.trim()}” has a time that doesn’t exist.` };
@@ -92,6 +96,9 @@
       if (bare && b.h === 12 && a.h >= 7 && a.h < 12) {
         // "11-12": morning to noon.
         start = a.h * 60 + a.m; end = 12 * 60 + b.m;
+      } else if (bare && sleepy && bh < ah && ah >= 7 && bh >= 1 && bh <= 6) {
+        // "slept 10-6", "sleep 9-5": overnight, evening to morning.
+        start = (ah + 12) * 60 + a.m; end = bh * 60 + b.m + 24 * 60;
       } else if (bare && bh < ah && ah >= 7 && bh >= 1 && bh <= 6) {
         // "9-5", "11-1": morning to afternoon.
         start = ah * 60 + a.m; end = (bh + 12) * 60 + b.m;
@@ -102,6 +109,9 @@
         end = resolve(b.h, b.m, b.mer, a.mer ? { h: a.h, mer: a.mer } : null);
         start = resolve(a.h, a.m, a.mer, b.mer ? { h: b.h, mer: b.mer } : null);
         if (!b.mer && a.mer && end <= start) end += 12 * 60; // "11am-1" means 1 PM
+        // "6-8", "5-7": the start reads as evening and the end as morning. The same
+        // evening (6–8 PM) is meant, not 14 hours overnight.
+        if (bare && end <= start && end + 12 * 60 > start) end += 12 * 60;
         if (end <= start) end += 24 * 60;
       }
       text = text.replace(range[0], ' ');

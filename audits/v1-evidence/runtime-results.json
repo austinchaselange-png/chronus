@@ -1,0 +1,350 @@
+{
+  "exe": "C:\\Users\\Win 11\\Downloads\\projects\\chronus\\tauri\\src-tauri\\target\\release\\Chrono.exe",
+  "exeBytes": 18505728,
+  "startedAt": "2026-11-11T16:15:55.624Z",
+  "checks": {
+    "firstrun": {
+      "readyMs": 1086,
+      "seen": {
+        "view": "tracker",
+        "days": 92,
+        "firstDay": "2026-10-01",
+        "lastDay": "2026-12-31",
+        "activities": 11,
+        "activityNames": [
+          "S Sleep",
+          "W Work",
+          "L Study",
+          "C Commute",
+          "E Exercise",
+          "M Meals",
+          "F Friends & family",
+          "R Reading",
+          "T TV & games",
+          "H Hobbies",
+          "X Not tracked"
+        ],
+        "logged": 0,
+        "dialog": null,
+        "toast": null,
+        "title": "Chronus",
+        "version": "1.1.0",
+        "save": "Ready",
+        "firstRunCard": "Welcome to Chronus\nEach row is a day and each cell is half an hour of it.\nTo log time, drag across cells, then type an activity’s code or click the activity in the list.\nYour data stays on this PC in the file below. Chronus keeps recovery points by itself.\nTo back up, use Settings → Data → Export.\n\\\\?\\C:\\Users\\Win 11\\AppData\\Local\\Temp\\chronus-audit-RpbK2d\\firstrun-1794413755626\\time-tracker.json\nGot it",
+        "panelButtons": [
+          "toggle-calendar"
+        ],
+        "helpText": [
+          "Drag to select, then type a code"
+        ]
+      },
+      "screenshot": "C:\\Users\\WIN11~1\\AppData\\Local\\Temp\\chronus-audit-RpbK2d\\firstrun.png",
+      "trackerFileBeforeFirstEdit": false,
+      "trackerFileAfterFirstEdit": true,
+      "saved": {
+        "text": "Saved 11:15 AM",
+        "status": "saved",
+        "pending": false
+      },
+      "pageErrors": [],
+      "log": [
+        "2026-11-11T16:15:55.646Z launch pid=19116 chrono=1.1.0 argv=[]",
+        "2026-11-11T16:15:55.656Z instance lock acquired",
+        "2026-11-11T16:15:55.666Z store loaded; creating window",
+        "2026-11-11T16:15:56.246Z window created (custom title bar)",
+        "2026-11-11T16:15:56.499Z showing window: page ready"
+      ],
+      "files": [
+        "startup.log",
+        "time-tracker.json",
+        "webview"
+      ]
+    },
+    "quit": {
+      "exitCode": 0,
+      "editOnDisk": true,
+      "noteOnDisk": true,
+      "log": []
+    },
+    "kill": {
+      "rounds": [
+        {
+          "round": 0,
+          "killedAfterMs": 0,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 1,
+          "killedAfterMs": 40,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 2,
+          "killedAfterMs": 90,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 3,
+          "killedAfterMs": 150,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 4,
+          "killedAfterMs": 200,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 5,
+          "killedAfterMs": 260,
+          "acknowledged": false,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 6,
+          "killedAfterMs": 400,
+          "acknowledged": true,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        },
+        {
+          "round": 7,
+          "killedAfterMs": 900,
+          "acknowledged": true,
+          "fileIsValidJson": true,
+          "editOnDisk": true,
+          "error": null
+        }
+      ],
+      "everyFileValid": true,
+      "everyAcknowledgedEditOnDisk": true,
+      "tempFilesLeftBehind": []
+    },
+    "lockedsave": {
+      "first": {
+        "text": "Saved 11:16 AM",
+        "status": "saved",
+        "pending": false
+      },
+      "whileLocked": {
+        "text": "Save failed — retrying",
+        "status": "error",
+        "pending": true
+      },
+      "visible": {
+        "toast": "Could not save. Chronus will keep trying.",
+        "dialog": null
+      },
+      "unlockedAfterMs": 7025,
+      "afterUnlockIdle": {
+        "text": "Saved 11:16 AM",
+        "status": "saved",
+        "pending": false
+      },
+      "blockedEditOnDiskWithoutAnotherEdit": true,
+      "afterNextEdit": {
+        "text": "Saved 11:16 AM",
+        "status": "saved",
+        "pending": false
+      },
+      "blockedEditOnDiskAfterNextEdit": true,
+      "nextEditOnDisk": true,
+      "leftoverFiles": [
+        "time-tracker.json.tmp-1672-1bda4a67-fb8b-4f33-a4c8-766513a779c3.failed",
+        "time-tracker.json.tmp-1672-4ed48b4f-033a-4a63-92a0-37d539c610db.failed"
+      ]
+    },
+    "corrupt": {
+      "processWaitedWithDialog": true,
+      "dialogTitle": "Chronus could not safely open your tracker",
+      "mainPageOpened": false,
+      "fileUntouched": true,
+      "files": [
+        "startup.log",
+        "time-tracker.json"
+      ],
+      "log": [
+        "launch pid=14396 chrono=1.1.0 argv=[]",
+        "instance lock acquired"
+      ]
+    },
+    "hostile": {
+      "placesChecked": 18,
+      "leaks": [],
+      "hostileTextShownAsText": true,
+      "pageErrors": []
+    },
+    "a11y": {
+      "probes": {
+        "tracker": {
+          "controls": 42,
+          "unnamed": 0,
+          "unnamedSample": [],
+          "lang": "en",
+          "cell": {
+            "tag": "DIV",
+            "role": "gridcell",
+            "tabindex": "-1",
+            "label": null
+          },
+          "gridRole": "grid",
+          "clickableDivs": 0,
+          "landmarks": 3
+        },
+        "monthly": {
+          "controls": 45,
+          "unnamed": 0,
+          "unnamedSample": [],
+          "lang": "en",
+          "cell": {
+            "tag": "DIV",
+            "role": "gridcell",
+            "tabindex": "-1",
+            "label": null
+          },
+          "gridRole": "grid",
+          "clickableDivs": 0,
+          "landmarks": 3
+        },
+        "dashboard": {
+          "controls": 28,
+          "unnamed": 0,
+          "unnamedSample": [],
+          "lang": "en",
+          "cell": null,
+          "gridRole": null,
+          "clickableDivs": 0,
+          "landmarks": 3
+        },
+        "settings": {
+          "controls": 82,
+          "unnamed": 5,
+          "unnamedSample": [
+            "<input class=\"switch\" type=\"checkbox\" id=\"compact-nav\">",
+            "<input class=\"switch\" type=\"checkbox\" data-panel-switch=\"things\" checked=\"\">",
+            "<input class=\"switch\" type=\"checkbox\" data-panel-switch=\"macrotrack\" checked=\"\">",
+            "<input class=\"switch\" type=\"checkbox\" id=\"quick-log-hotkey\" checked=\"\">",
+            "<input class=\"switch\" type=\"checkbox\" id=\"gap-nudge\" checked=\"\">"
+          ],
+          "lang": "en",
+          "cell": null,
+          "gridRole": null,
+          "clickableDivs": 0,
+          "landmarks": 4
+        }
+      },
+      "tabStops": [
+        "BUTTON File",
+        "BUTTON Edit",
+        "BUTTON View",
+        "BUTTON Help",
+        "BUTTON Toggle sidebar",
+        "BUTTON Fit timeline to window",
+        "BUTTON Toggle activities",
+        "BUTTON Focus timer",
+        "BUTTON Toggle calendar",
+        "BUTTON Toggle Things",
+        "BUTTON Toggle MacroTrack",
+        "BUTTON Minimize [no focus ring]",
+        "BUTTON Zoom [no focus ring]",
+        "BUTTON Close [no focus ring]"
+      ],
+      "keyboardEdit": {
+        "selection": [],
+        "active": "slot hour-start selected selection-left selection-right sele"
+      },
+      "contrast": [
+        {
+          "sel": ".nav-button",
+          "text": "Timeline",
+          "ratio": 14.7,
+          "px": 13
+        },
+        {
+          "sel": "#save-state",
+          "text": "Ready",
+          "ratio": 12.5,
+          "px": 11
+        },
+        {
+          "sel": ".hour-label, .time-head span, .grid-head span",
+          "text": "12 AM",
+          "ratio": 14.1,
+          "px": 11
+        }
+      ],
+      "pageErrors": []
+    },
+    "large": {
+      "trackerBytes": 2004697,
+      "storedDays": 1886,
+      "loaded": {
+        "days": 1826,
+        "hours": 43800,
+        "fullHistory": true
+      },
+      "cdpReadyMs": 2204,
+      "launchToPageReadyMs": 1611,
+      "viewSwitchMs": {
+        "tracker": 16,
+        "monthly": 51,
+        "range": 68,
+        "dashboard": 88,
+        "analysis": 295,
+        "notes": 104,
+        "review": 32,
+        "dashboard, All Time": 228,
+        "stringify whole tracker": 4
+      },
+      "overviewAllTime": {
+        "bars": 61,
+        "scrollWidth": 657,
+        "clientWidth": 657,
+        "overflows": false,
+        "range": "1.1.0"
+      },
+      "overviewAllTimeScreenshot": "C:\\Users\\WIN11~1\\AppData\\Local\\Temp\\chronus-audit-RpbK2d\\large-overview-all-time.png",
+      "editToSavedMs": [
+        1073,
+        786,
+        778,
+        656,
+        894
+      ],
+      "rustSaveMs": [
+        485,
+        370,
+        315,
+        284,
+        375
+      ],
+      "mainThreadStallsMs": [
+        55,
+        47
+      ],
+      "memory": {
+        "workingSetMB": 590,
+        "processes": 7
+      },
+      "backups": 1,
+      "pageErrors": []
+    }
+  }
+}

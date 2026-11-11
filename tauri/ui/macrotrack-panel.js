@@ -270,7 +270,7 @@
   const MIN_W = 280, MAX_W = 560, MIN_SHEET = 480;
   let WIDTH = Math.max(MIN_W, Math.min(MAX_W, Number(pref('chrono.calendar.width')) || 340));
   const S = {
-    open: pref('chrono.macro.open') === '1', file: null, data: null, loading: false, error: null, menu: false, busy: false,
+    open: false, file: null, data: null, loading: false, error: null, menu: false, busy: false,
     date: today(), expanded: null, undo: null,
     add: null, // { tab: 'search'|'quick', q, sel, food, idx, qty, time, online, onlineQ, searching, onlineErr, quick: {...} }
   };
@@ -287,7 +287,9 @@
   }
   window.addEventListener('resize', () => { if (S.open) panel.style.width = `${shownWidth()}px`; });
 
+  const panelOn = () => window.ChronoPanels?.isOn('macrotrack') === true;
   function setOpen(open) {
+    if (open && !panelOn()) return; // switched off in Settings (F-14)
     S.open = open;
     pref('chrono.macro.open', open ? '1' : '0');
     document.body.classList.toggle('macro-open', open);
@@ -655,7 +657,7 @@
   // Stay current with changes made in MacroTrack: every 30 s while visible, and on coming back.
   const wanted = () => S.open || document.querySelector('.sg-macro');
   let lastTick = Date.now();
-  const tick = () => { lastTick = Date.now(); if (wanted() && !S.busy && !S.add?.food) load({ quiet: true }); };
+  const tick = () => { lastTick = Date.now(); if (panelOn() && wanted() && !S.busy && !S.add?.food) load({ quiet: true }); };
   setInterval(() => { if (!document.hidden) tick(); }, 30000);
   window.addEventListener('focus', () => { if (Date.now() - lastTick > 5000) tick(); });
   // Midnight: move the panel to the new day unless someone picked a day on purpose.
@@ -663,9 +665,10 @@
 
   window.addEventListener('chrono:ready', () => {
     WIDTH = Math.max(MIN_W, Math.min(MAX_W, Number(pref('chrono.calendar.width')) || WIDTH));
+    // Opened only once the tracker says the panel is switched on (F-14).
+    if (!panelOn()) return;
     const open = pref('chrono.macro.open') === '1';
     if (open !== S.open) setOpen(open); else if (S.open) { panel.style.width = `${shownWidth()}px`; render(); }
+    if (!S.open) load({ quiet: true }).catch(() => {});
   });
-  if (S.open) setOpen(true);
-  else load({ quiet: true }).catch(() => {});
 })();

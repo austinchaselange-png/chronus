@@ -157,7 +157,7 @@
   const MIN_W = 280, MAX_W = 560, MIN_SHEET = 480;
   let WIDTH = Math.max(MIN_W, Math.min(MAX_W, Number(pref('chrono.calendar.width')) || 340));
   const S = {
-    open: pref('chrono.things.open') === '1', view: null, status: null, loading: false, error: null, menu: false,
+    open: false, view: null, status: null, loading: false, error: null, menu: false,
     pending: new Map(), justDone: new Set(), expanded: null, adding: false, draft: '', draftEvening: false,
     addingTo: 'today', editing: null, editValue: '', ctx: null, clDraft: '',
     showDone: pref('chrono.things.showDone') !== '0', days: Number(pref('chrono.things.days')) || 14,
@@ -179,7 +179,9 @@
   }
   window.addEventListener('resize', () => { if (S.open) panel.style.width = `${shownWidth()}px`; });
 
+  const panelOn = () => window.ChronoPanels?.isOn('things') === true;
   function setOpen(open) {
+    if (open && !panelOn()) return; // switched off in Settings (F-14)
     S.open = open;
     pref('chrono.things.open', open ? '1' : '0');
     document.body.classList.toggle('things-open', open);
@@ -761,7 +763,7 @@
   // sidebar tile showing), and on coming back to the window.
   const wanted = () => S.open || document.querySelector('.sg-things');
   let lastTick = Date.now();
-  const tick = () => { lastTick = Date.now(); if (wanted() && S.status?.connected) refresh(); };
+  const tick = () => { lastTick = Date.now(); if (panelOn() && wanted() && S.status?.connected) refresh(); };
   setInterval(() => { if (!document.hidden) tick(); }, 60000);
   window.addEventListener('focus', () => { if (Date.now() - lastTick > 20000) tick(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - lastTick > 20000) tick(); });
@@ -771,9 +773,10 @@
     S.days = Number(pref('chrono.things.days')) || 14;
     S.inboxOpen = pref('chrono.things.inboxOpen') === '1';
     WIDTH = Math.max(MIN_W, Math.min(MAX_W, Number(pref('chrono.calendar.width')) || WIDTH));
+    // Opened only once the tracker says the panel is switched on (F-14).
+    if (!panelOn()) return;
     const open = pref('chrono.things.open') === '1';
     if (open !== S.open) setOpen(open); else if (S.open) { panel.style.width = `${shownWidth()}px`; render(); }
+    if (!S.open) load().catch(() => {}); // the sidebar tile can show the lists without the panel
   });
-  if (S.open) setOpen(true);
-  else load().catch(() => {}); // the sidebar tile can show the lists without the panel
 })();

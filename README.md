@@ -21,13 +21,22 @@ cargo build --manifest-path tauri/src-tauri/Cargo.toml --release --bin Chrono
 
 The executable is written to `tauri/src-tauri/target/release/Chrono.exe` unless `CARGO_TARGET_DIR` is set. The product is branded Chronus; existing executable and Windows data-folder names remain `Chrono` for compatibility.
 
+## Build the installer
+
+```powershell
+cargo install tauri-cli --version 2.12.3 --locked
+powershell -ExecutionPolicy Bypass -File tauri\build-installer.ps1
+```
+
+This writes `tauri\dist\Chronus_<version>_x64-setup.exe` and its SHA-256. What the installer does, how it was tested and what is missing before public release (signing, licence) is in [`tauri/INSTALLER-README.md`](tauri/INSTALLER-README.md). The release status is in [`audits/V1-RELEASE-CHECKLIST.md`](audits/V1-RELEASE-CHECKLIST.md) and the audit in [`audits/CHRONUS-V1-AUDIT.md`](audits/CHRONUS-V1-AUDIT.md).
+
 ## Checks
 
 Run the Rust library tests and isolated JavaScript regression tests from the repository root:
 
 ```powershell
 cargo test --manifest-path tauri/src-tauri/Cargo.toml --lib
-node --test tauri/tests/autocomplete.test.cjs tauri/tests/away-fill.test.cjs tauri/tests/calendar-dst.test.cjs tauri/tests/starter-data.test.cjs tauri/tests/quick-log-hotkey.test.cjs tauri/tests/storage-generation.test.cjs tauri/tests/v102.test.cjs
+node --test tauri/tests/*.test.cjs
 ```
 
 The isolated UI smoke checks use a local browser profile and fixtures. They do not use the installed application profile:
@@ -35,6 +44,14 @@ The isolated UI smoke checks use a local browser profile and fixtures. They do n
 ```powershell
 node tauri/tests/issue-runtime.mjs
 node tauri/tests/ui-smoke.mjs
+```
+
+End-to-end checks against a built `Chrono.exe`, each in a throwaway profile (`CHRONO_TEST_USER_DATA`):
+
+```powershell
+node tauri/tests/e2e.js firstrun     # welcome card once, optional panels hidden
+node tauri/tests/e2e.js sessionend   # a pending save is flushed when Windows signs out
+node tauri/tests/e2e.js mouse        # real mouse and keyboard input, relaunch, edits kept
 ```
 
 ## User data and integrations

@@ -3,24 +3,29 @@
 //   node tests/e2e.js <phase> [--exe path] [--data tracker.json]
 //
 // Phases (each launches Chrono with an isolated CHRONO_TEST_USER_DATA profile):
-//   integration  replays the 37 checks from Chrono 1.4.6's build/integration-runner.js,
-//                verbatim, against the Tauri build
+//   firstrun     a new profile: the welcome card shows, the Things and MacroTrack buttons are
+//                hidden, the starter activities are the neutral set; after "Got it" and a
+//                relaunch the card does not come back (audit F-12, F-14)
+//   sessionend   a pending edit that could not be saved (file locked) is saved when Windows
+//                sends WM_QUERYENDSESSION / WM_ENDSESSION, without dialogs (audit F-01, F-02)
 //   mouse        real mouse and keyboard input through CDP: type codes into cells,
 //                secondary activity, copy/paste, undo/redo, note editor, rail resize;
 //                then relaunches and checks that the edits were saved
 //   typing       loads a copy of a real tracker and types into cells while saves run,
 //                measuring how long the app's main thread is unavailable
 //
+// (The old "integration" phase replayed build/integration-runner.js from the retired
+// chrono-app folder, which is not in this repository; it was removed. Audit F-10.)
 // Never point --data at the live profile; pass a copy.
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
-const phase = args[0] || 'integration';
+const phase = args[0] || 'firstrun';
 const flag = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
 const exe = flag('--exe') || path.join(root, 'src-tauri', 'target', 'release', 'Chrono.exe');
 const Core = require(path.join(root, 'ui', 'core.js'));
@@ -40,7 +45,7 @@ async function launch(profile, port) {
     stdio: 'ignore',
   });
   let target = null;
-  for (let i = 0; i < 150 && !target; i++) {
+  for (let i = 0; i < 300 && !target; i++) {
     await wait(100);
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
@@ -90,63 +95,90 @@ async function launch(profile, port) {
   await wait(700); // as 1.4.6's runner: let the first render settle
   const exited = new Promise(resolve => child.once('exit', code => resolve(code)));
   const stop = async () => { try { ws.close(); } catch {} if (child.exitCode === null) child.kill(); await exited; };
-  return { child, send, run, stop, exited, consoleErrors };
+  return { child, send, run, stop, exited, consoleErrors, pid: child.pid };
 }
 
 function writeFixture(profile, payload) {
   fs.writeFileSync(path.join(profile, 'time-tracker.json'), JSON.stringify(payload));
 }
 
-// ---------- integration: Chrono 1.4.6's checks, verbatim ----------
-async function integration() {
-  const profile = newProfile('integration');
-  const date = Core.localDateKey();
-  const fixture = Core.normalize({ schemaVersion: 7, year: Number(date.slice(0, 4)), categories: [{ code: 'a', name: 'Study', group: 'Productive' }, { code: 'b', name: 'Music', group: 'Leisure' }], days: [{ date, slots: Array(48).fill(null) }], preferences: { startView: 'tracker' } });
-  fixture.days[0].slots[0] = 'a';
-  writeFixture(profile, fixture);
-  const app = await launch(profile, 9333);
-  const errors = [], results = [];
-  const run = code => app.run(code);
-  const check = async (name, code) => { const result = await run(code); assert.equal(result, true, name + ': ' + JSON.stringify(result)); results.push(name); };
-  const choose = async value => { await check('dialog offers ' + value, `Boolean([...document.querySelectorAll('#chrono-dialog button')].find(b=>b.textContent===${JSON.stringify(value)}))`); await run(`[...document.querySelectorAll('#chrono-dialog button')].find(b=>b.textContent===${JSON.stringify(value)}).click()`); await wait(200); };
-  const awaitDialog = async () => { for (let i = 0; i < 50; i++) { if (await run(`Boolean(document.querySelector('#chrono-dialog'))`)) return; await wait(50); } throw Error('Dialog timed out'); };
-  const closeWindow = () => run(`window.desktop.windowControl('quit')`);
-  const output = () => {};
-  const source = fs.readFileSync(path.join(root, '..', 'build', 'integration-runner.js'), 'utf8');
-  const body = source.slice(source.indexOf('async function exercise(){') + 'async function exercise(){'.length, source.lastIndexOf('output();app.exit(errors.length?1:0);'));
-  const replayed = body.replace(/win\.close\(\);/g, 'await closeWindow();');
-  // Chrono 2.1: Range opens at today and loads forward and backward as you scroll, and
-  // cells fill the window's width. The 1.4.6 Range checks assumed a window counted from
-  // the end of the range, so they are replaced with checks of the new behaviour.
-  const rangeStart = replayed.indexOf("  await run(`(()=>{const today=new Date(localDateKey()+'T12:00:00');state.days=Array.from({length:100}");
-  const rangeEnd = replayed.indexOf("  await run(`state.days.slice(-10)");
-  assert.ok(rangeStart > 0 && rangeEnd > rangeStart, 'Range checks not found in integration-runner.js');
-  const rangeChecks = String.raw`
-  await run(${'`'}(()=>{const today=new Date(localDateKey()+'T12:00:00');state.days=Array.from({length:100},(_,i)=>{const d=new Date(today);d.setDate(d.getDate()-99+i);return emptyDay(localDateKey(d));});dayIndexSource=null;state.preferences.rangePreset='custom';state.preferences.customRangeStart=state.days[0].date;state.preferences.customRangeEnd=state.days.at(-1).date;rangeWindowState=null;currentView='range';resetSelection();render();return true;})()${'`'});
-  await check('large Range opens at today with a bounded grid',${'`'}document.querySelectorAll('.slot').length===(RANGE_AHEAD+RANGE_BEHIND)*48&&Boolean(document.querySelector('#show-earlier'))&&visibleGridDays().at(-1).date===localDateKey()${'`'});
-  await check('timeline cells fill the window width',${'`'}(()=>{const v=document.querySelector('#tracker-scroll');return v.scrollWidth-v.clientWidth<=1;})()${'`'});
-  await run(${'`'}(()=>{const days=visibleGridDays(),key=days.at(-1).date+'|0',row=days.length-1;selectionBounds={anchor:{row,slot:0},current:{row,slot:0}};activePoint={row,slot:0};paintSelection();window.rangeSelectedKey=key;window.rangeTopBefore=cellByKey(key).getBoundingClientRect().top;showEarlierDays();return true;})()${'`'});
-  await check('loading older Range days preserves selection and scroll',${'`'}(()=>{const shown=RANGE_AHEAD+RANGE_BEHIND+TIMELINE_STEP;return visibleGridDays().length===shown&&cellByKey(window.rangeSelectedKey).classList.contains('selected')&&activePoint.row===shown-1&&Math.abs(cellByKey(window.rangeSelectedKey).getBoundingClientRect().top-window.rangeTopBefore)<3;})()${'`'});
-  await run(${'`'}(()=>{const days=visibleGridDays(),date=days[0].date;window.expectedOlderDate=state.days[state.days.findIndex(d=>d.date===date)-1].date;selectionBounds={anchor:{row:0,slot:0},current:{row:0,slot:0}};activePoint={row:0,slot:0};moveActive('ArrowUp',false);return true;})()${'`'});
-  await check('Arrow Up loads and selects the previous hidden day',${'`'}visibleGridDays().length===Math.min(100,RANGE_AHEAD+RANGE_BEHIND+2*TIMELINE_STEP)&&selection.has(window.expectedOlderDate+'|0')&&visibleGridDays()[activePoint.row].date===window.expectedOlderDate${'`'});
-  await run(${'`'}(()=>{state.preferences.rangePreset='next-2m';rangeWindowState=null;resetSelection();render();return true;})()${'`'});
-  await check('Next 2 months opens on today and reads forward',${'`'}visibleGridDays()[0].date===localDateKey()&&visibleGridDays().length===RANGE_AHEAD&&Boolean(document.querySelector('#show-later'))&&!document.querySelector('#show-earlier')${'`'});
-  await run(${'`'}(()=>{const days=visibleGridDays(),row=days.length-1;window.expectedLaterDate=state.days[state.days.findIndex(d=>d.date===days.at(-1).date)+1].date;selectionBounds={anchor:{row,slot:0},current:{row,slot:0}};activePoint={row,slot:0};moveActive('ArrowDown',false);return true;})()${'`'});
-  await check('Arrow Down loads and selects the next hidden day',${'`'}visibleGridDays().length>RANGE_AHEAD&&selection.has(window.expectedLaterDate+'|0')&&visibleGridDays()[activePoint.row].date===window.expectedLaterDate&&visibleGridDays()[0].date===localDateKey()${'`'});
-  await run(${'`'}(()=>{state.days=state.days.filter(d=>d.date<=localDateKey());dayIndexSource=null;rangeWindowState=null;currentView='tracker';resetSelection();render();return true;})()${'`'});
-`;
-  const adapted = (replayed.slice(0, rangeStart) + rangeChecks + replayed.slice(rangeEnd)).replace(/win\.close\(\);/g, 'await closeWindow();');
-  const exercise = new (Object.getPrototypeOf(async function () {}).constructor)('run', 'check', 'choose', 'awaitDialog', 'closeWindow', 'wait', 'fs', 'path', 'assert', 'profile', 'date', 'results', 'errors', 'output', adapted);
-  try {
-    await exercise(run, check, choose, awaitDialog, closeWindow, wait, fs, path, assert, profile, date, results, errors, output);
-  } catch (error) {
-    errors.push(error.stack || String(error));
-    errors.push('state at failure: ' + JSON.stringify(await run(`({undo:editHistory.undo.length,redo:editHistory.redo.length,selection:selection.size,firstCode:state.categories[0]?.code,dialog:document.querySelector('#chrono-dialog')?.textContent||null,saveState:document.querySelector('#save-state')?.textContent,toast:document.querySelector('#toast')?.textContent})`).catch(e => String(e))));
-    errors.push('startup.log: ' + fs.readFileSync(path.join(profile, 'startup.log'), 'utf8'));
-  }
+// ---------- first run: welcome card and optional panels ----------
+async function firstrun() {
+  const profile = newProfile('firstrun');
+  const errors = [];
+  const look = `(() => { const shown = id => { const el = document.getElementById(id); return !!el && getComputedStyle(el).display !== 'none'; }; return { card: !!document.querySelector('#first-run-card'), cardText: document.querySelector('#first-run-card')?.innerText || null, things: shown('toggle-things'), macro: shown('toggle-macro'), calendar: shown('toggle-calendar'), panels: state.preferences.optionalPanels, codes: state.categories.map(c => c.code), groups: [...new Set(state.categories.filter(c => c.code !== 'X').map(c => c.group))] }; })()`;
+  let app = await launch(profile, 9335);
+  await wait(800);
+  const first = await app.run(look);
+  if (!first.card) errors.push('the welcome card did not show on a new profile');
+  if (!/half an hour/.test(first.cardText || '') || !/Export/.test(first.cardText || '')) errors.push('the welcome card text is incomplete');
+  if (first.things || first.macro) errors.push('Things or MacroTrack button visible on a new profile');
+  if (!first.calendar) errors.push('the Calendar button should stay');
+  if (first.codes.length > 12 || first.groups.length !== 5) errors.push(`starter set is not the neutral one: ${first.codes.join(',')}`);
+  await app.run(`document.querySelector('.first-run-dismiss').click(); true`);
+  for (let i = 0; i < 40 && !fs.existsSync(path.join(profile, 'time-tracker.json')); i++) await wait(250);
+  await wait(1000);
+  const saved = JSON.parse(fs.readFileSync(path.join(profile, 'time-tracker.json'), 'utf8'));
+  if (saved.preferences?.welcomeDismissed !== true) errors.push('dismissing the card was not saved');
+  errors.push(...app.consoleErrors.filter(Boolean));
+  await app.run(`window.desktop.windowControl('quit'); true`).catch(() => {});
+  await Promise.race([app.exited, wait(10000)]);
+  await app.stop();
+  app = await launch(profile, 9336);
+  await wait(800);
+  const second = await app.run(look);
+  if (second.card) errors.push('the welcome card came back after it was dismissed');
+  if (second.things || second.macro) errors.push('panels switched themselves on after a relaunch');
   errors.push(...app.consoleErrors.filter(Boolean));
   await app.stop();
-  return { phase: 'integration', passed: !errors.length, count: results.length, checks: results, errors, profile };
+  return { phase: 'firstrun', passed: !errors.length, first, second, errors, profile };
+}
+
+// ---------- session end: Windows sign-out saves pending work ----------
+function postSessionEnd(pid) {
+  // WM_QUERYENDSESSION (0x11) then WM_ENDSESSION (0x16, wParam TRUE), as at sign-out.
+  // The process is not ended afterwards, because no session is really ending.
+  const script = `
+Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr SendMessageW(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);'
+$h = (Get-Process -Id ${pid}).MainWindowHandle
+if ($h -eq [System.IntPtr]::Zero) { throw 'no main window' }
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$q = [W.U]::SendMessageW($h, 0x11, [IntPtr]::Zero, [IntPtr]::new(0x80000000))
+[void][W.U]::SendMessageW($h, 0x16, [IntPtr]1, [IntPtr]::new(0x80000000))
+"query=$q ms=$($sw.ElapsedMilliseconds)"`;
+  return execFileSync('powershell', ['-NoProfile', '-Command', script]).toString().trim();
+}
+
+async function sessionend() {
+  const profile = newProfile('sessionend');
+  const date = Core.localDateKey();
+  const fixture = Core.normalize({ schemaVersion: 7, year: Number(date.slice(0, 4)), categories: [{ code: 'a', name: 'Study', group: 'Productive', color: '#1155cc' }], days: [{ date, slots: Array(48).fill(null) }], preferences: { startView: 'tracker', optionalPanels: { things: false, macrotrack: false } } });
+  writeFixture(profile, fixture);
+  const tracker = path.join(profile, 'time-tracker.json');
+  const app = await launch(profile, 9337);
+  const errors = [];
+  // Hold the tracker open so the edit's own save (and the first retry) fail.
+  const locker = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${tracker.replace(/'/g, "''")}','Open','Read','None'); Write-Output locked; Start-Sleep -Milliseconds 3000; $f.Close()`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  await new Promise(resolve => locker.stdout.once('data', resolve));
+  await app.run(`(async () => { await selectSlots(localDateKey(), 6, 7); assignSelection('a'); return true; })()`);
+  await wait(1200);
+  const whileLocked = await app.run(`({ text: document.querySelector('#save-state')?.textContent, pending: savePending })`);
+  if (!whileLocked.pending) errors.push('the locked save was not pending (test setup)');
+  await new Promise(resolve => locker.once('exit', resolve));
+  const sent = postSessionEnd(app.pid);
+  const onDisk = JSON.parse(fs.readFileSync(tracker, 'utf8')).days.find(d => d.date === date);
+  const saved = onDisk?.slots[6] === 'a' && onDisk?.slots[7] === 'a';
+  if (!saved) errors.push('the pending edit was not on disk when WM_ENDSESSION returned');
+  const log = fs.readFileSync(path.join(profile, 'startup.log'), 'utf8');
+  if (!/session end: page saved=true/.test(log)) errors.push('startup.log has no "session end: page saved=true"');
+  if (!/windows session ending: page answered/.test(log)) errors.push('startup.log has no "windows session ending: page answered"');
+  const dialog = await app.run(`document.querySelector('#chrono-dialog')?.innerText || null`);
+  if (dialog) errors.push(`a dialog was shown: ${dialog}`);
+  const usable = await app.run(`!document.body.inert`);
+  if (!usable) errors.push('the page stayed frozen after the session end');
+  errors.push(...app.consoleErrors.filter(Boolean));
+  await app.stop();
+  return { phase: 'sessionend', passed: !errors.length, whileLocked, sent, saved, log: log.split('\n').filter(l => /session/.test(l)), errors, profile };
 }
 
 // ---------- mouse and keyboard ----------
@@ -327,7 +359,7 @@ async function typing() {
 }
 
 (async () => {
-  const phases = { integration, mouse, typing };
+  const phases = { firstrun, sessionend, mouse, typing };
   if (!phases[phase]) throw new Error(`Unknown phase ${phase}`);
   const result = await phases[phase]();
   fs.writeFileSync(path.join(resultsDir, `${phase}.json`), JSON.stringify(result, null, 2));

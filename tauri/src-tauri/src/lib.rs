@@ -15,6 +15,7 @@ pub mod jsjson;
 pub mod macrotrack;
 pub mod platform;
 pub mod repository;
+pub mod session_end;
 pub mod things;
 pub mod tray;
 
@@ -50,10 +51,35 @@ pub struct App {
     /// When the page was last asked to save before closing (ms since the epoch).
     close_asked_at: std::sync::atomic::AtomicU64,
     page_ready: AtomicBool,
+    /// Windows is signing out or shutting down and the page was asked to save (F-02).
+    session_ending: AtomicBool,
+    /// The page answered that request.
+    session_done: AtomicBool,
     log_path: PathBuf,
 }
 
 impl App {
+    #[cfg(test)]
+    fn for_tests() -> App {
+        let dir = std::env::temp_dir().join(format!("chronus-app-test-{}", uuid::Uuid::new_v4()));
+        App {
+            data_dir: dir.clone(),
+            isolated: true,
+            repo: Arc::new(Mutex::new(Repository::new(dir.join("time-tracker.json"), dir.join("backups"), "test".into()))),
+            generation: AtomicU64::new(0),
+            drive: OnceLock::new(),
+            close_approved: AtomicBool::new(false),
+            close_pending: AtomicBool::new(false),
+            quit_requested: AtomicBool::new(false),
+            tray_ok: AtomicBool::new(false),
+            close_asked_at: AtomicU64::new(0),
+            page_ready: AtomicBool::new(false),
+            session_ending: AtomicBool::new(false),
+            session_done: AtomicBool::new(false),
+            log_path: dir.join("startup.log"),
+        }
+    }
+
     fn log(&self, message: &str) {
         if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&self.log_path) {
             let _ = writeln!(file, "{} {message}", integrity::now_iso());
@@ -729,6 +755,13 @@ async fn open_external(url: String) -> Res<()> {
 async fn app_close_ready(handle: AppHandle, app: Shared<'_>, result: Option<Value>) -> Res<bool> {
     let app = app.inner().clone();
     let result = result.unwrap_or(Value::Null);
+    // Windows is ending the session (F-02): the page has saved what it could. No dialog and
+    // no window close; Windows ends the process once WM_ENDSESSION returns.
+    if jsjson::truthy(result.get("sessionEnding")) {
+        app.log(&format!("session end: page saved={}", jsjson::truthy(result.get("saved"))));
+        app.session_done.store(true, Ordering::SeqCst);
+        return Ok(true);
+    }
     if jsjson::truthy(result.get("cancelled")) {
         app.close_pending.store(false, Ordering::SeqCst);
         app.quit_requested.store(false, Ordering::SeqCst);
@@ -945,6 +978,14 @@ impl drive::Host for DriveHost {
 
 // ---------- startup ----------
 
+/// Installer test builds only (`build-installer.ps1 -TestFlavor` sets
+/// CHRONUS_TEST_PROFILE when compiling): the data folder gets this name instead of
+/// "Chrono", so a test install can be launched from its shortcuts, upgraded and removed
+/// without ever opening the real tracker. Unlike CHRONO_TEST_USER_DATA the build still
+/// behaves like the real app (one copy at a time, tray, `--quit`), which is what the
+/// installer has to work with. Release builds never set it; the build script checks.
+const TEST_PROFILE: Option<&str> = option_env!("CHRONUS_TEST_PROFILE");
+
 fn data_dir() -> (PathBuf, bool) {
     if let Ok(dir) = std::env::var("CHRONO_TEST_USER_DATA") {
         if !dir.is_empty() {
@@ -953,7 +994,7 @@ fn data_dir() -> (PathBuf, bool) {
         }
     }
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    (base.join("Chrono"), false)
+    (base.join(TEST_PROFILE.filter(|name| !name.is_empty()).unwrap_or("Chrono")), false)
 }
 
 /// Chrono 1.x (Electron) holds `lockfile` in the profile open without sharing
@@ -967,7 +1008,8 @@ fn legacy_chrono_running(dir: &std::path::Path) -> bool {
 }
 
 fn migrate_legacy_store(app: &App) -> Res<()> {
-    if app.isolated || app.store_path().exists() {
+    // An installer test build must not pull the real pre-Chrono tracker into its profile.
+    if app.isolated || TEST_PROFILE.is_some() || app.store_path().exists() {
         return Ok(());
     }
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
@@ -1074,9 +1116,16 @@ pub fn run() {
         tray_ok: AtomicBool::new(false),
         close_asked_at: std::sync::atomic::AtomicU64::new(0),
         page_ready: AtomicBool::new(false),
+        session_ending: AtomicBool::new(false),
+        session_done: AtomicBool::new(false),
         log_path,
     });
     app.log(&format!("launch pid={} chrono={version} argv={:?}", std::process::id(), std::env::args().skip(1).collect::<Vec<_>>()));
+    // Copies kept by failed saves (F-01): diagnostic for a day, then they only take space.
+    let removed = integrity::remove_stale_failed_temps(&dir.join("time-tracker.json"), std::time::Duration::from_secs(24 * 3600));
+    if removed > 0 {
+        app.log(&format!("removed {removed} failed save copies older than a day"));
+    }
     let panic_log = app.clone();
     std::panic::set_hook(Box::new(move |info| panic_log.log(&format!("panic {info}"))));
 
@@ -1163,7 +1212,8 @@ pub fn run() {
                 }
             }
             app.log("store loaded; creating window");
-            create_window(tauri_app.handle(), &app)?;
+            let window = create_window(tauri_app.handle(), &app)?;
+            session_end::install(tauri_app.handle(), &window);
             // Index the recovery folder in the background so the first save's
             // retention pass does not have to read every manifest first.
             let indexer = app.clone();
@@ -1309,10 +1359,26 @@ pub fn run() {
             tray_set_recent,
             save_png,
         ])
-        .run(tauri::generate_context!());
-    if let Err(error) = result {
-        app.log(&format!("tauri failed {error}"));
-    }
+        .build(tauri::generate_context!());
+    let tauri_app = match result {
+        Ok(tauri_app) => tauri_app,
+        Err(error) => {
+            app.log(&format!("tauri failed {error}"));
+            return;
+        }
+    };
+    let exit_app = app.clone();
+    tauri_app.run(move |handle, event| {
+        // Chronus is being ended some way other than Quit (F-02): run the same
+        // save-before-close handshake first. Quit, and a close the page approved, pass.
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            if exit_app.page_ready.load(Ordering::SeqCst) && !exit_app.close_approved.load(Ordering::SeqCst) && !exit_app.session_ending.load(Ordering::SeqCst) {
+                api.prevent_exit();
+                exit_app.log(&format!("exit requested (code {code:?}): saving first"));
+                request_quit(handle);
+            }
+        }
+    });
 }
 
 /// Seconds since the last keyboard or mouse input anywhere in Windows.
@@ -1386,7 +1452,7 @@ fn set_app_icon(handle: AppHandle, png: String) -> Res<()> {
 fn set_quick_log_hotkey(handle: AppHandle, app: Shared<'_>, enabled: bool) -> Res<bool> {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
     // Test windows must never register a system-wide shortcut beside the real app.
-    if app.isolated { return Ok(false); }
+    if app.isolated || TEST_PROFILE.is_some() { return Ok(false); }
     let gs = handle.global_shortcut();
     let on = gs.is_registered("ctrl+alt+l");
     if enabled && !on {

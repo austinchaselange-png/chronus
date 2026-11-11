@@ -106,6 +106,46 @@ test('plain-English quick log understands ranges, lengths and overnight sleep', 
   assert.equal(parse('just a note').looksLikeTimes, false, 'no time: an ordinary activity search');
 });
 
+test('quick log reads bare sleep ranges as overnight (F-04)', () => {
+  const categories = [{ code: 'S', name: 'Sleep', group: 'Sleep' }, { code: 'B', name: 'Bed rest', group: 'Sleep' }, { code: 'W', name: 'Work', group: 'Work' }, { code: 'D', name: 'Dinner', group: 'Food' }, { code: 'G', name: 'Gym', group: 'Health' }];
+  const now = new Date('2026-11-07T21:00:00');
+  const read = text => NL.parse(text, { categories, now, today: '2026-11-07' }).entries.map(e => [e.code, e.startDate, e.start, e.end, e.cells.length]);
+  assert.deepEqual(read('slept 10-6'), [['S', '2026-11-06', 22 * 60, 30 * 60, 16]], '10 PM to 6 AM, not 10 AM to 6 PM');
+  assert.deepEqual(read('slept 10:30-6'), [['S', '2026-11-06', 22 * 60 + 30, 30 * 60, 15]]);
+  assert.deepEqual(read('sleep 9-5'), [['S', '2026-11-06', 21 * 60, 29 * 60, 16]]);
+  assert.deepEqual(read('bed rest 10-6').map(e => [e[2], e[3]]), [[22 * 60, 30 * 60]], 'an activity in the Sleep group, without the verb');
+  assert.deepEqual(read('slept 11-7').map(e => [e[2], e[3]]), [[23 * 60, 31 * 60]], 'unchanged');
+  // Not sleep: still morning to afternoon, or the same evening.
+  assert.deepEqual(read('9-5 work').map(e => [e[2], e[3]]), [[9 * 60, 17 * 60]]);
+  assert.deepEqual(read('6-8 dinner').map(e => [e[2], e[3]]), [[18 * 60, 20 * 60]]);
+});
+
+test('quick log reads "6-8 dinner" and "5-7 gym" as the same evening', () => {
+  const categories = [{ code: 'D', name: 'Dinner' }, { code: 'G', name: 'Gym' }, { code: 'W', name: 'Work' }];
+  const now = new Date('2026-11-07T21:00:00');
+  const read = text => NL.parse(text, { categories, now, today: '2026-11-07' }).entries.map(e => [e.code, e.startDate, e.start, e.end, e.cells.length]);
+  assert.deepEqual(read('6-8 dinner'), [['D', '2026-11-07', 18 * 60, 20 * 60, 4]], '6–8 PM, not 14 hours overnight');
+  assert.deepEqual(read('5-7 gym'), [['G', '2026-11-07', 17 * 60, 19 * 60, 4]]);
+  assert.deepEqual(read('10-2 work').map(e => [e[2], e[3]]), [[10 * 60, 14 * 60]], 'morning to afternoon is unchanged');
+});
+
+test('swapping or renaming activity codes carries every reference with it', () => {
+  const { api } = loadSafety({ categories: [], days: [], preferences: {} }, null);
+  const d = day('2026-11-02'); d.plan = Array(48).fill(null); d.plan[10] = 'W'; d.plan[11] = 'G';
+  const s = { days: [d], recurring: [{ id: 'r1', code: 'W' }, { id: 'r2', code: 'G' }], calendarRules: [{ match: 'gym', code: 'G' }], goals: { activityTargets: [{ code: 'W', hours: 40, period: 'week' }] }, preferences: { beta: { appRules: [{ app: 'code.exe', code: 'W' }], limitRules: [{ target: 'code:G', hours: 5 }, { target: 'group:Health', hours: 9 }] } } };
+  api.remapReferences(s, new Map([['W', 'G'], ['G', 'W']]), { plans: true, groups: new Map([['Health', 'Fitness']]) });
+  // 8a recurring blocks
+  assert.deepEqual(s.recurring.map(r => r.code), ['G', 'W']);
+  // 8b calendar rules, app rules and activity goals
+  assert.equal(s.calendarRules[0].code, 'W');
+  assert.equal(s.preferences.beta.appRules[0].code, 'G');
+  assert.equal(s.goals.activityTargets[0].code, 'G');
+  // 8c limits by code and by renamed group
+  assert.deepEqual(s.preferences.beta.limitRules.map(r => r.target), ['code:W', 'group:Fitness']);
+  // 8d the time-blocking plan in each day
+  assert.deepEqual([d.plan[10], d.plan[11]], ['G', 'W']);
+});
+
 test('mood insights find a real pattern and stay quiet on noise', () => {
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
