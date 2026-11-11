@@ -73,7 +73,7 @@ Rows not re-run for 1.1.0 keep their 1.0.4-rc.1 result and say so.
 | 21 | The owner's real install is unaffected by testing | PASS | Every test used `CHRONO_TEST_USER_DATA` or the test build; the owner's Chrono kept running until the planned upgrade |
 | 22 | Signed installer | **FAIL** | No certificate |
 | 23 | Install on a clean machine / Windows 10 / without WebView2 / offline | NOT TESTED | No such machine or VM |
-| 24 | Replacing the script-installed copy in `Programs\Chrono2` | see section 7 | |
+| 24 | Replacing the script-installed copy in `Programs\Chrono2` | PASS | Section 7 |
 | 25 | Silent (`/S`) and passive (`/P`) installs | NOT TESTED | Not needed for the wizard |
 
 ## 3. First run
@@ -127,7 +127,21 @@ Rows not re-run for 1.1.0 keep their 1.0.4-rc.1 result and say so.
 
 ## 7. Upgrade of the owner's installed copy
 
-Recorded in the final report of this session and appended below once done.
+Done 2026-11-11 with `Chronus_1.1.0_x64-setup.exe` (built from commit `9829135` with
+`-RequireClean`, SHA-256 `ea7f5b6f4bf58f41652c5614024735d8f896be10f9e990aa3fe5abcb4c7a269b`, unsigned).
+
+| Step | Result | Evidence |
+|---|---|---|
+| Running 1.0.3 asked to quit with `Chrono2\Chrono.exe --quit` | PASS | No Chrono.exe running after 1 s; nothing was killed |
+| Backup of `time-tracker.json` and sign-in files | PASS | `install-backups\20261111-113944\` (tracker, `calendar-account.dat`, `things-account.dat`, `drive-sync.json`; `folder-sync.json` did not exist). Tracker SHA-256 `C506E88A…98DF` matches the live file |
+| Installed through the wizard, default folder, "Open Chronus now" | PASS | `%LOCALAPPDATA%\Chronus`; `110-real-01-welcome.png`, `110-real-02-finish.png` |
+| One Chrono.exe, running from `%LOCALAPPDATA%\Chronus` | PASS | |
+| `startup.log` reaches "page ready" | PASS | 1.7 s after launch |
+| Version | PASS | `chrono=1.1.0` in `startup.log`; exe product version 1.1.0 |
+| Tracker unchanged until edited | PASS | SHA-256 after launch equals the backup's |
+| Welcome card did not appear | PASS | Checked on screen; the Things panel stayed on, as intended for an existing tracker |
+| Start menu shortcut repointed | PASS | `Chronus.lnk` → `%LOCALAPPDATA%\Chronus\Chrono.exe` |
+| Old copy removed | PASS | `%LOCALAPPDATA%\Programs\Chrono2` (Chrono.exe and Chrono.previous.exe) deleted after the checks above. The taskbar pin must be unpinned and pinned again by hand |
 
 ## 8. Not tested, and why
 
