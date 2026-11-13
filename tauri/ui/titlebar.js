@@ -63,8 +63,10 @@
         ...(window.ChronoPanels?.isOn('things') ? [{ label: 'Things', shortcut: 'Ctrl+Alt+T', checked: document.body.classList.contains('things-open'), run: () => click('toggle-things') }] : []),
         ...(window.ChronoPanels?.isOn('macrotrack') ? [{ label: 'MacroTrack', shortcut: 'Ctrl+Alt+M', checked: document.body.classList.contains('macro-open'), run: () => click('toggle-macro') }] : []),
         SEP,
-        { label: 'Larger Text', run: scale(10) }, { label: 'Smaller Text', run: scale(-10) }, { label: 'Actual Size', run: scale(0) },
+        { label: 'Larger Text', shortcut: 'Mod+=', run: scale(10) }, { label: 'Smaller Text', shortcut: 'Mod+-', run: scale(-10) }, { label: 'Actual Size', shortcut: 'Mod+0', run: scale(0) },
         SEP,
+        { label: 'Full Screen', shortcut: 'F11', checked: !!window.chronoWindowState?.fullscreen, disabled: !desktop.windowControl, run: () => desktop.windowControl('fullscreen') },
+        { label: 'Keep on Top', shortcut: 'Ctrl+Alt+P', checked: !!window.chronoWindowState?.onTop, disabled: !desktop.windowControl, run: () => desktop.windowControl('on-top') },
         { label: 'Maximize / Restore', run: () => desktop.windowControl && desktop.windowControl('zoom') },
       ];
     },
@@ -134,6 +136,30 @@
     // Not while typing: a stray Ctrl+Q in a note or a name field shouldn't end the app.
     const typing = event.target?.closest?.('input, textarea, select, [contenteditable="true"]');
     if (mod && !typing && !event.repeat && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'q' && desktop.windowControl) { event.preventDefault(); desktop.windowControl('quit'); }
+  });
+  // Window keys: F11 full screen, Ctrl+Alt+P keep on top, Ctrl+= / Ctrl+- / Ctrl+0 text size.
+  document.addEventListener('keydown', event => {
+    if (event.repeat && event.key === 'F11') { event.preventDefault(); return; }
+    const mod = isMac ? event.metaKey : event.ctrlKey;
+    if (event.key === 'F11' && !mod && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      if (desktop.windowControl) desktop.windowControl('fullscreen');
+      return;
+    }
+    if (mod && event.altKey && !event.shiftKey && (event.code === 'KeyP' || event.key.toLowerCase() === 'p')) {
+      event.preventDefault();
+      if (desktop.windowControl) desktop.windowControl('on-top');
+      return;
+    }
+    const sizeKey = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 }[event.code] ?? { '=': 1, '+': 1, '-': -1, '_': -1, '0': 0 }[event.key];
+    if (mod && !event.altKey && sizeKey !== undefined) {
+      event.preventDefault();
+      if (event.repeat && sizeKey === 0) return;
+      const s = appState(); if (!s) return;
+      const cur = Number(s.preferences.textScale) || 100;
+      const next = sizeKey === 0 ? 100 : Math.max(80, Math.min(140, cur + sizeKey * 10));
+      if (next !== cur) { call('setPreference', 'textScale', next, { rerender: true }); call('toast', `Text size ${next}%`); }
+    }
   });
   document.addEventListener('keydown', event => {
     if (!pop) {

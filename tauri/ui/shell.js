@@ -21,7 +21,18 @@
     if (!desktop.windowControl || event.target.closest('button, input, select, label, a, .slot, .time-grid')) return;
     if (event.target.closest('.app-titlebar, .titlebar, .side-top, .tracker-toolbar, .rail-title')) desktop.windowControl('zoom');
   });
-  if (desktop.onWindowState) desktop.onWindowState(s => document.body.classList.toggle('window-inactive', !s.focused));
+  // Full screen / keep on top: body classes for the CSS, and the latest state for the View menu.
+  let wasFullscreen = false;
+  if (desktop.onWindowState) desktop.onWindowState(s => {
+    window.chronoWindowState = s;
+    document.body.classList.toggle('window-inactive', !s.focused);
+    document.body.classList.toggle('is-fullscreen', !!s.fullscreen);
+    document.body.classList.toggle('is-on-top', !!s.onTop);
+    const zoom = document.querySelector('.wc-zoom');
+    if (zoom) { const t = s.fullscreen ? 'Exit Full Screen' : s.maximized ? 'Restore' : 'Maximize'; zoom.title = t; zoom.setAttribute('aria-label', t); }
+    if (s.fullscreen && !wasFullscreen && typeof toast === 'function') toast('Full screen. Press F11 to exit');
+    wasFullscreen = !!s.fullscreen;
+  });
 
   /* ---- compact sidebar ---- */
   function toggleSidebar() {

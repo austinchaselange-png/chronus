@@ -18,6 +18,7 @@ pub mod repository;
 pub mod session_end;
 pub mod things;
 pub mod tray;
+pub mod window_state;
 
 use integrity::{compare_payloads, days_before, fill_missing_days, trim_days_before, validate_payload, CURRENT_SCHEMA};
 use platform::Kind;
@@ -513,6 +514,7 @@ fn send_window_state(window: &tauri::Window) {
         "focused": window.is_focused().unwrap_or(true),
         "maximized": window.is_maximized().unwrap_or(false),
         "fullscreen": window.is_fullscreen().unwrap_or(false),
+        "onTop": window.is_always_on_top().unwrap_or(false),
     });
     let _ = window.emit("window:state", state);
 }
@@ -538,8 +540,25 @@ fn window_control(window: WebviewWindow, action: String) {
                 let _ = window.maximize();
             }
         }
-        _ => {}
+        // View › Full Screen (F11): fills the monitor the window is on, no taskbar.
+        "fullscreen" => {
+            let on = window.is_fullscreen().unwrap_or(false);
+            let _ = window.set_fullscreen(!on);
+        }
+        "exit-fullscreen" => {
+            let _ = window.set_fullscreen(false);
+        }
+        // View › Keep on Top: stays above other windows (handy on a second monitor).
+        "on-top" => {
+            let on = window.is_always_on_top().unwrap_or(false);
+            let _ = window.set_always_on_top(!on);
+        }
+        _ => return,
     }
+    if let Some(ws) = window.app_handle().try_state::<Arc<window_state::WindowState>>() {
+        ws.capture_and_write(&window);
+    }
+    send_window_state(&window.as_ref().window());
 }
 
 fn background_for(theme: tauri::Theme) -> tauri::window::Color {
@@ -575,6 +594,11 @@ fn app_ready(window: WebviewWindow, app: Shared<'_>) {
         app.log("showing window: page ready");
         let _ = window.show();
         let _ = window.set_focus();
+    }
+    // Maximized, full screen or on top as it was last closed (once, now that it is on
+    // screen, so it fills the monitor restore() put it on).
+    if let Some(ws) = window.app_handle().try_state::<Arc<window_state::WindowState>>() {
+        ws.apply_mode(&window);
     }
 }
 
@@ -1078,6 +1102,12 @@ fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWin
         builder = builder.data_directory(app.data_dir.join("webview"));
     }
     let window = builder.build()?;
+    // Back on the monitor, position and size it was last closed at.
+    if let Some(ws) = handle.try_state::<Arc<window_state::WindowState>>() {
+        if ws.restore(&window) {
+            app.log("window placement restored");
+        }
+    }
     if let Ok(theme) = window.theme() {
         let _ = window.set_background_color(Some(background_for(theme)));
     }
@@ -1177,6 +1207,7 @@ pub fn run() {
         .manage(app.clone())
         .manage(Arc::new(gcal::GCal::new(app.data_dir.clone())))
         .manage(Arc::new(things::Things::new(app.data_dir.clone())))
+        .manage(Arc::new(window_state::WindowState::new(&app.data_dir)))
         .setup(move |tauri_app| {
             let app = setup_app;
             // `--quit` is only for a running copy (single-instance hands it over).
@@ -1243,6 +1274,9 @@ pub fn run() {
         })
         .on_window_event(move |window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
+                if let (Some(ws), Some(w)) = (window.try_state::<Arc<window_state::WindowState>>(), window.get_webview_window(window.label())) {
+                    ws.capture_and_write(&w);
+                }
                 if event_app.close_approved.load(Ordering::SeqCst) || !event_app.page_ready.load(Ordering::SeqCst) {
                     return;
                 }
@@ -1270,7 +1304,14 @@ pub fn run() {
                 event_app.close_asked_at.store(now, Ordering::SeqCst);
                 let _ = window.emit("app:prepare-close", ());
             }
-            WindowEvent::Focused(_) | WindowEvent::Resized(_) => send_window_state(window),
+            WindowEvent::Focused(_) | WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+                if !matches!(event, WindowEvent::Focused(_)) {
+                    if let (Some(ws), Some(w)) = (window.try_state::<Arc<window_state::WindowState>>(), window.get_webview_window(window.label())) {
+                        ws.capture_throttled(&w);
+                    }
+                }
+                send_window_state(window)
+            }
             WindowEvent::ThemeChanged(theme) => {
                 if let Some(webview) = window.get_webview_window(window.label()) {
                     let _ = webview.set_background_color(Some(background_for(*theme)));
