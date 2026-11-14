@@ -6,7 +6,7 @@ Previous candidate: 1.0.4-rc.1 (2026-11-10); its results are kept where they sti
 Each line is **PASS** (checked, with evidence), **FAIL** (checked, not met) or
 **NOT TESTED** (could not be checked here; the reason is given). Finding numbers refer to
 [`CHRONUS-V1-AUDIT.md`](CHRONUS-V1-AUDIT.md) (section 0 has the 1.1.0 status of each).
-Installer details are in [`../tauri/INSTALLER-README.md`](../tauri/INSTALLER-README.md).
+Installer details are in [`tauri/INSTALLER-README.md`](../../tauri/INSTALLER-README.md).
 
 ## Verdict
 
@@ -45,7 +45,7 @@ What still blocks a public release:
 
 Tested 2026-11-11 on the build PC (Windows 11 Pro), driving the real wizard with
 `wizard.ps1`, never `/S`. *Test build* = "Chronus Installer Test" 1.1.0 (same code and
-installer script, own name and data folder). Screenshots: `audits/v1-evidence/installer-shots/110-*.png`.
+installer script, own name and data folder). Screenshots: `docs/audits/v1-evidence/installer-shots/110-*.png`.
 Rows not re-run for 1.1.0 keep their 1.0.4-rc.1 result and say so.
 
 | # | Requirement | Result | Evidence |

@@ -2,16 +2,16 @@
 // Chronus v1 audit: runtime checks against a built Chrono.exe, each in a throwaway
 // profile (CHRONO_TEST_USER_DATA). Never touches %APPDATA%\Chrono.
 //
-//   node audits/v1-evidence/runtime.cjs [--exe path\to\Chrono.exe] [--only name,name] [--work dir]
+//   node docs/audits/v1-evidence/runtime.cjs [--exe path\to\Chrono.exe] [--only name,name] [--work dir]
 //
 // Checks: firstrun, quit, kill, lockedsave, corrupt, hostile, large
-// Results: audits/v1-evidence/runtime-results.json (+ screenshots in the work folder)
+// Results: docs/audits/v1-evidence/runtime-results.json (+ screenshots in the work folder)
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 
-const repo = path.resolve(__dirname, '..', '..');
+const repo = path.resolve(__dirname, '..', '..', '..');
 const args = process.argv.slice(2);
 const flag = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
 const exe = path.resolve(flag('--exe') || path.join(repo, 'tauri', 'src-tauri', 'target', 'release', 'Chrono.exe'));

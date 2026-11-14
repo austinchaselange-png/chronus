@@ -1,13 +1,13 @@
 'use strict';
 // Chronus v1 audit: controlled-input checks of the time arithmetic.
 // Run from the repository root (both time zones matter for the DST checks):
-//   node audits/v1-evidence/invariants.cjs America/New_York
-//   node audits/v1-evidence/invariants.cjs Europe/London
+//   node docs/audits/v1-evidence/invariants.cjs America/New_York
+//   node docs/audits/v1-evidence/invariants.cjs Europe/London
 // (The zone is an argument because Git Bash on Windows does not pass TZ through to Node.)
 // Prints PASS / FAIL / NOTE lines. Synthetic data only; reads no profile.
 if (process.argv[2]) process.env.TZ = process.argv[2];
 const path = require('node:path');
-const ui = path.join(__dirname, '..', '..', 'tauri', 'ui');
+const ui = path.join(__dirname, '..', '..', '..', 'tauri', 'ui');
 const Core = require(path.join(ui, 'core.js'));
 const Analysis = require(path.join(ui, 'analysis.js'));
 const NL = require(path.join(ui, 'nl-log.js'));

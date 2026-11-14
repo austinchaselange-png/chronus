@@ -4,7 +4,7 @@ Date: 2026-11-10. Auditor: Claude (lead engineer / release engineer role for thi
 
 This is the baseline technical audit. It was completed before any change to the application
 or its packaging. The installer work that followed is described separately in
-[`tauri/INSTALLER-README.md`](../tauri/INSTALLER-README.md) and
+[`tauri/INSTALLER-README.md`](../../tauri/INSTALLER-README.md) and
 [`V1-RELEASE-CHECKLIST.md`](V1-RELEASE-CHECKLIST.md).
 
 ## 0. Remediation status (2026-11-11, Chronus 1.1.0)
@@ -108,7 +108,7 @@ Never read or written during this audit: `%APPDATA%\Chrono` (the live tracker) a
 ## 4. Tests executed
 
 All commands run from the repository root unless noted. Scripts written for this audit are
-in [`audits/v1-evidence/`](v1-evidence/); they use synthetic data only.
+in [`docs/audits/v1-evidence/`](v1-evidence/); they use synthetic data only.
 
 | Run | Result |
 |---|---|
@@ -118,8 +118,8 @@ in [`audits/v1-evidence/`](v1-evidence/); they use synthetic data only.
 | `node tauri/tests/ui-smoke.mjs` (headless Edge, sample data) | **66 / 67**. "overview all time fits" fails, twice in a row (F-07) |
 | `node tauri/tests/e2e.js integration` | **cannot run**: needs `build/integration-runner.js`, which is not in this repository (F-10) |
 | `node tauri/tests/e2e.js mouse` | passes (real mouse and keyboard input, relaunch, edits persisted). It timed out once while the PC was compiling: its 15-second launch limit is tight |
-| `node audits/v1-evidence/invariants.cjs America/New_York` and `Europe/London` | 52 checks: 48 pass, 4 fail (F-03 once, F-04 three times), 6 notes, same in both zones |
-| `node audits/v1-evidence/runtime.cjs` (built exe, isolated profiles) | first run, quit, kill ×8, blocked save, damaged file, hostile text (18 places), accessibility probe, 5-year dataset. Raw output: `v1-evidence/runtime-results.json` |
+| `node docs/audits/v1-evidence/invariants.cjs America/New_York` and `Europe/London` | 52 checks: 48 pass, 4 fail (F-03 once, F-04 three times), 6 notes, same in both zones |
+| `node docs/audits/v1-evidence/runtime.cjs` (built exe, isolated profiles) | first run, quit, kill ×8, blocked save, damaged file, hostile text (18 places), accessibility probe, 5-year dataset. Raw output: `v1-evidence/runtime-results.json` |
 | `cargo audit` | **3 vulnerabilities**, 5 unmaintained/unsound warnings, 2 yanked crates (F-15) |
 | `cargo clippy` | not re-run (clean on Nov 8; no Rust change since except `merge.rs`, which the lib tests cover) |
 
@@ -410,7 +410,7 @@ and not re-checked.
 ## 7. Performance (measured)
 
 One PC (Windows 11 Pro, the owner's machine), release build, isolated profiles, machine
-otherwise idle. Reproduce with `node audits/v1-evidence/runtime.cjs --only large,firstrun`.
+otherwise idle. Reproduce with `node docs/audits/v1-evidence/runtime.cjs --only large,firstrun`.
 
 | Measure | New profile | 5 years, every day full (1,826 days, 2.06 MB file) |
 |---|---|---|

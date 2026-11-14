@@ -202,7 +202,7 @@ same code and the same installer script, so it can be installed, launched from i
 shortcuts, upgraded and removed beside the real app without either noticing the other.
 The build script refuses to make a real installer from a test build and the reverse.
 
-Tools used (in `audits/v1-evidence/`):
+Tools used (in `docs/audits/v1-evidence/`):
 - `wizard.ps1` presses the real wizard's buttons and photographs each page (no `/S`).
 - `installed-app.cjs` drives the installed test app through its shortcut (`info`, `log`,
   `dismiss` for the first-run card, `shot`).
@@ -210,7 +210,7 @@ Tools used (in `audits/v1-evidence/`):
 - `runtime.cjs` runs the app's reliability checks against an installed exe in throwaway
   profiles.
 
-Results are in [`audits/V1-RELEASE-CHECKLIST.md`](../audits/V1-RELEASE-CHECKLIST.md).
+Results are in [`docs/audits/V1-RELEASE-CHECKLIST.md`](../docs/audits/V1-RELEASE-CHECKLIST.md).
 
 ## Known limitations
 

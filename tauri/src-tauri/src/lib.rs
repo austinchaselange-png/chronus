@@ -1,7 +1,11 @@
-//! Chrono 2: the Electron main process (main.js) rebuilt on Tauri.
+//! Chronus desktop backend: the Tauri commands behind the page in `tauri/ui`.
 //!
-//! Every command runs off the UI thread. In 1.x the main process did all
-//! tracker I/O synchronously; on Windows that held up keyboard input to the
+//! The tracker itself lives in [`repository`] (atomic, verified saves and
+//! recovery points) and [`integrity`] (validation and the load window). This
+//! module wires those, the optional integrations and the window to the page.
+//!
+//! Every command runs off the UI thread. The Electron version this replaced did
+//! all tracker I/O synchronously; on Windows that held up keyboard input to the
 //! window, so typing in a cell could freeze for up to a second while a save or
 //! a recovery-folder scan ran.
 
