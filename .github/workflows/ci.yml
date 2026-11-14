@@ -12,25 +12,44 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: tauri/src-tauri
+          workspaces: |
+            tauri/src-tauri
+            tauri/crates/things-cloud
+            tauri/crates/things-sync
+
+      # Formatting first: it is the fastest check and the most common miss.
+      - name: Install developer tools (Prettier)
+        run: npm ci
+      - name: JavaScript and CSS formatting
+        run: npm run format:check
+      - name: Rust formatting
+        shell: bash
+        run: |
+          for crate in tauri/src-tauri tauri/crates/things-cloud tauri/crates/things-sync; do
+            cargo fmt --manifest-path "$crate/Cargo.toml" --check
+          done
+
       - name: UI scripts parse
         shell: bash
         run: for f in tauri/ui/*.js; do node --check "$f"; done
       - name: JavaScript tests
-        shell: bash
-        run: node --test tauri/tests/*.test.cjs
-      - name: Rust tests
+        run: npm test
+      - name: Rust tests (app)
         run: cargo test --manifest-path tauri/src-tauri/Cargo.toml --lib
+      - name: Rust tests (Things Cloud client)
+        run: cargo test --manifest-path tauri/crates/things-cloud/Cargo.toml
+      - name: Rust tests (Things sync engine)
+        run: cargo test --manifest-path tauri/crates/things-sync/Cargo.toml
       - name: Clippy
         run: cargo clippy --manifest-path tauri/src-tauri/Cargo.toml --all-targets --features parity-tool -- -D warnings
       - name: UI smoke test (headless Edge, sample data)
-        shell: bash
-        run: node tauri/tests/ui-smoke.mjs
+        run: npm run smoke
       - name: Dependency advisories
         shell: bash
         run: |
