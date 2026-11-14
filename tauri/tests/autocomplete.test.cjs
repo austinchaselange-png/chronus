@@ -16,7 +16,10 @@ const fields = a => [a.code, a.name];
 
 test('code and name prefixes beat letters inside a word', () => {
   assert.equal(rank(acts, 're', fields)[0].code, '7a');
-  assert.deepEqual(rank(acts, 'mu', fields).map(a => a.code), ['7c', '11c']);
+  assert.deepEqual(
+    rank(acts, 'mu', fields).map(a => a.code),
+    ['7c', '11c'],
+  );
   assert.equal(rank(acts, '7c', fields)[0].code, '7c');
 });
 
@@ -25,7 +28,10 @@ test('word starts match inside longer names', () => {
 });
 
 test('scattered-letter matches only show when nothing matches directly', () => {
-  assert.deepEqual(rank(acts, 'fam', fields).map(a => a.code), ['3']);
+  assert.deepEqual(
+    rank(acts, 'fam', fields).map(a => a.code),
+    ['3'],
+  );
   assert.equal(rank(acts, 'rdg', fields)[0].code, '7a');
   assert.equal(score('zz', ['Reading']), null);
 });

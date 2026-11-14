@@ -7,8 +7,21 @@ const assert = require('node:assert/strict');
 const Core = require('../ui/core.js');
 const Analysis = require('../ui/analysis.js');
 
-const day = (date, cells = {}, extra = {}) => ({ date, slots: Array.from({ length: 48 }, (_, i) => cells[i] ?? null), secondarySlots: Array(48).fill(null), notes: Array(48).fill(null), planned: Array(48).fill(false), mood: null, energy: null, ...extra });
-const addDays = (k, n) => { const d = new Date(`${k}T12:00:00`); d.setDate(d.getDate() + n); return Core.localDateKey(d); };
+const day = (date, cells = {}, extra = {}) => ({
+  date,
+  slots: Array.from({ length: 48 }, (_, i) => cells[i] ?? null),
+  secondarySlots: Array(48).fill(null),
+  notes: Array(48).fill(null),
+  planned: Array(48).fill(false),
+  mood: null,
+  energy: null,
+  ...extra,
+});
+const addDays = (k, n) => {
+  const d = new Date(`${k}T12:00:00`);
+  d.setDate(d.getDate() + n);
+  return Core.localDateKey(d);
+};
 const categories = [
   { code: 'S', name: 'Sleep', group: 'Sleep', color: '#242424', active: true },
   { code: 'W', name: 'Work', group: 'Productive', color: '#1155cc', active: true },
@@ -35,9 +48,19 @@ test('7b: coverage and goal scaling are not diluted by empty days', () => {
   const state = recentStarter();
   const all = Core.periodDays(state, 'All Time');
   const past = new Date('2026-12-31T23:00:00');
-  const dash = Analysis.dashboard(Core, all, categories, { groupTargets: [{ group: 'Productive', weeklyHours: 40 }] }, '#888888', past);
+  const dash = Analysis.dashboard(
+    Core,
+    all,
+    categories,
+    { groupTargets: [{ group: 'Productive', weeklyHours: 40 }] },
+    '#888888',
+    past,
+  );
   assert.equal(Math.round(dash.coverage), 100);
-  assert.ok(Math.abs(dash.goalProgress[0].targetHours - 40 * 5 / 7) < 0.05, `target ${dash.goalProgress[0].targetHours}`);
+  assert.ok(
+    Math.abs(dash.goalProgress[0].targetHours - (40 * 5) / 7) < 0.05,
+    `target ${dash.goalProgress[0].targetHours}`,
+  );
 });
 
 test('a mood or energy value alone also starts All Time', () => {

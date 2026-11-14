@@ -13,7 +13,8 @@ function loadStorage() {
     loadState: async () => ({ payload: backend.payload, generation: backend.generation }),
     saveText: async (text, metadata) => {
       backend.saves.push(metadata);
-      if (Number.isInteger(metadata?.generation) && metadata.generation !== backend.generation) return { cancelled: true, stale: true };
+      if (Number.isInteger(metadata?.generation) && metadata.generation !== backend.generation)
+        return { cancelled: true, stale: true };
       return { savedAt: 'now' };
     },
     restoreRecoveryRevision: async () => {

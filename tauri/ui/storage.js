@@ -27,7 +27,13 @@
     async loadDeferred() {
       if (desktop()?.loadState) {
         const loaded = await desktop().loadState();
-        return { payload: loaded.payload, adopt: () => { generation = loaded.generation; historyFrom = loaded.historyFrom || null; } };
+        return {
+          payload: loaded.payload,
+          adopt: () => {
+            generation = loaded.generation;
+            historyFrom = loaded.historyFrom || null;
+          },
+        };
       }
       return { payload: await this.load(), adopt: () => {} };
     },
@@ -44,7 +50,8 @@
     // or the stored tracker has changed since the page loaded (a reload follows).
     async loadHistory() {
       if (!historyFrom || !desktop()?.loadHistory) return null;
-      const before = historyFrom, own = generation;
+      const before = historyFrom,
+        own = generation;
       const loaded = await desktop().loadHistory(before);
       if (loaded.generation !== own || historyFrom !== before) return null;
       return { before, days: Array.isArray(loaded.days) ? loaded.days : [] };
@@ -66,7 +73,8 @@
         if (desktop()?.saveText) return desktop().saveText(payload, meta);
         payload = JSON.parse(payload);
       }
-      if (desktop()?.save) return desktop().save(payload, Number.isInteger(own) ? { ...(metadata || {}), generation: own } : metadata);
+      if (desktop()?.save)
+        return desktop().save(payload, Number.isInteger(own) ? { ...(metadata || {}), generation: own } : metadata);
       localStorage.setItem(key, JSON.stringify(payload));
       return { savedAt: new Date().toISOString() };
     },
@@ -110,7 +118,8 @@
       return desktop()?.createRecoveryPoint ? desktop().createRecoveryPoint(payload) : null;
     },
     async restoreRevision(revisionId) {
-      if (!desktop()?.restoreRecoveryRevision) throw new Error('Recovery restore is available in the installed desktop app.');
+      if (!desktop()?.restoreRecoveryRevision)
+        throw new Error('Recovery restore is available in the installed desktop app.');
       const restored = await desktop().restoreRecoveryRevision(revisionId);
       // A restore replaces the stored tracker and moves its generation on; the page
       // shows restored.payload, so later saves must carry the new generation.

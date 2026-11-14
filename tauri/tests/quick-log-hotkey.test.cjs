@@ -9,40 +9,93 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../ui/quick-log.js'), 'utf8');
 
 function fixture({ ready = false, enabled, collision = false, desktop = true } = {}) {
-  const listeners = new Map(), calls = [], toasts = [];
+  const listeners = new Map(),
+    calls = [],
+    toasts = [];
   const element = () => ({
     style: { setProperty() {}, removeProperty() {} },
     classList: { add() {}, remove() {} },
-    setAttribute() {}, addEventListener() {},
+    setAttribute() {},
+    addEventListener() {},
   });
   const sandbox = {
-    state: ready ? { preferences: { ...(enabled === undefined ? {} : { quickLogHotkey: enabled }) }, days: [], categories: [] } : undefined,
-    document: { createElement: element, querySelector() { return null; }, getElementById() { return null; }, addEventListener() {} },
-    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
-    setInterval() {}, setTimeout() {}, toast(message) { toasts.push(message); },
+    state: ready
+      ? { preferences: { ...(enabled === undefined ? {} : { quickLogHotkey: enabled }) }, days: [], categories: [] }
+      : undefined,
+    document: {
+      createElement: element,
+      querySelector() {
+        return null;
+      },
+      getElementById() {
+        return null;
+      },
+      addEventListener() {},
+    },
+    localStorage: {
+      getItem() {
+        return null;
+      },
+      setItem() {},
+      removeItem() {},
+    },
+    setInterval() {},
+    setTimeout() {},
+    toast(message) {
+      toasts.push(message);
+    },
     window: {
-      addEventListener(name, handler) { const list = listeners.get(name) || []; list.push(handler); listeners.set(name, list); },
-      ...(desktop ? { __TAURI__: {
-        event: { listen() { return Promise.resolve(() => {}); } },
-        core: { async invoke(command, args) {
-          calls.push({ command, enabled: args.enabled });
-          if (args.enabled && collision) throw new Error('Ctrl+Alt+L is in use by another app (HotKeyAlreadyRegistered).');
-          return args.enabled;
-        } },
-      } } : {}),
+      addEventListener(name, handler) {
+        const list = listeners.get(name) || [];
+        list.push(handler);
+        listeners.set(name, list);
+      },
+      ...(desktop
+        ? {
+            __TAURI__: {
+              event: {
+                listen() {
+                  return Promise.resolve(() => {});
+                },
+              },
+              core: {
+                async invoke(command, args) {
+                  calls.push({ command, enabled: args.enabled });
+                  if (args.enabled && collision)
+                    throw new Error('Ctrl+Alt+L is in use by another app (HotKeyAlreadyRegistered).');
+                  return args.enabled;
+                },
+              },
+            },
+          }
+        : {}),
     },
   };
   const context = vm.createContext(sandbox);
   vm.runInContext(source, context, { filename: 'quick-log.js' });
   return {
-    context, calls, toasts,
-    async flush() { await Promise.resolve(); await Promise.resolve(); },
+    context,
+    calls,
+    toasts,
+    async flush() {
+      await Promise.resolve();
+      await Promise.resolve();
+    },
     async ready() {
-      context.state = { preferences: { ...(enabled === undefined ? {} : { quickLogHotkey: enabled }) }, days: [], categories: [] };
+      context.state = {
+        preferences: { ...(enabled === undefined ? {} : { quickLogHotkey: enabled }) },
+        days: [],
+        categories: [],
+      };
       await Promise.all((listeners.get('chrono:ready') || []).map(handler => handler()));
     },
-    setCollision(value) { collision = value; },
-    async preference(value) { context.state.preferences.quickLogHotkey = value; await context.window.ChronoQuickLog.syncHotkey(); },
+    setCollision(value) {
+      collision = value;
+    },
+    async preference(value) {
+      context.state.preferences.quickLogHotkey = value;
+      await context.window.ChronoQuickLog.syncHotkey();
+    },
   };
 }
 
@@ -90,7 +143,10 @@ test('settings changes release and re-enable the shortcut after startup', async 
   await f.ready();
   await f.preference(false);
   await f.preference(true);
-  assert.deepEqual(f.calls.map(call => call.enabled), [true, false, true]);
+  assert.deepEqual(
+    f.calls.map(call => call.enabled),
+    [true, false, true],
+  );
 });
 
 test('browser startup does not attempt a desktop hotkey command', async () => {

@@ -4,34 +4,34 @@
    ========================================================================= */
 
 /* Light */
-:root[data-theme="light"] {
+:root[data-theme='light'] {
   color-scheme: light;
-  --chrome-border: rgba(0, 0, 0, .1);
-  --material-highlight: inset 0 .5px 0 rgba(255, 255, 255, .8);
-  --seg-on-shadow: 0 0 0 .5px rgba(0, 0, 0, .1), 0 1px 2.5px rgba(0, 0, 0, .14);
+  --chrome-border: rgba(0, 0, 0, 0.1);
+  --material-highlight: inset 0 0.5px 0 rgba(255, 255, 255, 0.8);
+  --seg-on-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 1px 2.5px rgba(0, 0, 0, 0.14);
   --knob: #ffffff;
-  --x-cell: repeating-linear-gradient(135deg, rgba(0, 0, 0, .1) 0 1px, transparent 1px 4px);
-  --split-line: rgba(255, 255, 255, .9);
-  --plan-stripe: rgba(255, 255, 255, .42);
+  --x-cell: repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.1) 0 1px, transparent 1px 4px);
+  --split-line: rgba(255, 255, 255, 0.9);
+  --plan-stripe: rgba(255, 255, 255, 0.42);
   --note-dot: #fff;
-  --note-dot-ring: rgba(0, 0, 0, .4);
+  --note-dot-ring: rgba(0, 0, 0, 0.4);
   --sel-fill: color-mix(in srgb, var(--accent) 26%, transparent);
   --sel-fill-active: color-mix(in srgb, var(--accent) 10%, transparent);
   --sel-edge: var(--accent);
   --chevrons: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12' fill='none' stroke='%233c3c43' stroke-opacity='.7' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 4.25 4 1.75l2.5 2.5M1.5 7.75 4 10.25l2.5-2.5'/%3E%3C/svg%3E");
-  --scroll-thumb: rgba(0, 0, 0, .2);
-  --swatch-ring: rgba(0, 0, 0, .2);
-  --scroll-thumb-hover: rgba(0, 0, 0, .34);
-  --empty-cell: rgba(118, 118, 128, .075);
-  --empty-cell-alt: rgba(118, 118, 128, .1);
-  --empty-cell-hover: rgba(118, 118, 128, .2);
-  --night-cell: rgba(70, 80, 200, .055);
-  --night-cell-alt: rgba(70, 80, 200, .07);
-  --gloss: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, .05));
-  --keycap-edge: inset 0 -1px 0 rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .14);
+  --scroll-thumb: rgba(0, 0, 0, 0.2);
+  --swatch-ring: rgba(0, 0, 0, 0.2);
+  --scroll-thumb-hover: rgba(0, 0, 0, 0.34);
+  --empty-cell: rgba(118, 118, 128, 0.075);
+  --empty-cell-alt: rgba(118, 118, 128, 0.1);
+  --empty-cell-hover: rgba(118, 118, 128, 0.2);
+  --night-cell: rgba(70, 80, 200, 0.055);
+  --night-cell-alt: rgba(70, 80, 200, 0.07);
+  --gloss: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 55%, rgba(0, 0, 0, 0.05));
+  --keycap-edge: inset 0 -1px 0 rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.14);
   --card-sheen: none;
-  --material: rgba(255, 255, 255, .94);
-  --sep-strong: rgba(0, 0, 0, .12);
+  --material: rgba(255, 255, 255, 0.94);
+  --sep-strong: rgba(0, 0, 0, 0.12);
   --control: #f0f1f3;
   --control-hover: #e8eaed;
   --control-press: #dfe2e6;
@@ -43,7 +43,7 @@
   --track: #eceef1;
   --shadow-card: none;
   --card-edge: none;
-  --scrim: rgba(255, 255, 255, .55);
+  --scrim: rgba(255, 255, 255, 0.55);
   --keycap: #f0f1f3;
   --today-band: #f6f8fb;
   --orange: #f59f2a;
@@ -57,16 +57,16 @@
   --surface-raised: #ffffff;
   --material-solid: #ffffff;
   --label: #1d1d1f;
-  --label-2: rgba(60, 60, 67, .68);
-  --label-3: rgba(60, 60, 67, .42);
-  --label-4: rgba(60, 60, 67, .2);
-  --sep: rgba(0, 0, 0, .1);
-  --fill: rgba(118, 118, 128, .12);
-  --fill-hover: rgba(0, 0, 0, .04);
-  --fill-press: rgba(118, 118, 128, .2);
-  --side-sel: rgba(0, 0, 0, .08);
-  --side-hover: rgba(0, 0, 0, .04);
-  --shadow-pop: 0 0 0 .5px rgba(0, 0, 0, .15), 0 12px 40px rgba(0, 0, 0, .18);
+  --label-2: rgba(60, 60, 67, 0.68);
+  --label-3: rgba(60, 60, 67, 0.42);
+  --label-4: rgba(60, 60, 67, 0.2);
+  --sep: rgba(0, 0, 0, 0.1);
+  --fill: rgba(118, 118, 128, 0.12);
+  --fill-hover: rgba(0, 0, 0, 0.04);
+  --fill-press: rgba(118, 118, 128, 0.2);
+  --side-sel: rgba(0, 0, 0, 0.08);
+  --side-hover: rgba(0, 0, 0, 0.04);
+  --shadow-pop: 0 0 0 0.5px rgba(0, 0, 0, 0.15), 0 12px 40px rgba(0, 0, 0, 0.18);
   --t-blue: #007aff;
   --t-yellow: #ffcc00;
   --t-red: #ff3b30;
@@ -84,17 +84,17 @@
   --box: #ffffff;
   --box-2: #f5f5f7;
   --raised: #ffffff;
-  --hair: rgba(0, 0, 0, .065);
+  --hair: rgba(0, 0, 0, 0.065);
   --text: var(--label);
-  --text-2: rgba(60, 60, 67, .88);
+  --text-2: rgba(60, 60, 67, 0.88);
   --muted: var(--label-2);
   --faint: var(--label-3);
-  --fill-2: rgba(118, 118, 128, .2);
+  --fill-2: rgba(118, 118, 128, 0.2);
   --hover: var(--fill-hover);
   --ctl: #ffffff;
-  --ctl-border: rgba(0, 0, 0, .12);
-  --shadow-ctl: 0 .5px 1px rgba(0, 0, 0, .12), 0 0 0 .5px rgba(0, 0, 0, .1);
-  --things-shadow-card: 0 0 0 .5px rgba(0, 0, 0, .08), 0 6px 22px rgba(0, 0, 0, .08), 0 1px 2px rgba(0, 0, 0, .05);
+  --ctl-border: rgba(0, 0, 0, 0.12);
+  --shadow-ctl: 0 0.5px 1px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+  --things-shadow-card: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 6px 22px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
   --danger: #ff3b30;
   --warn: #ff9500;
   --c-upcoming: #ff3b30;
@@ -102,51 +102,51 @@
 
 /* Dark (the default appearance) */
 :root,
-:root[data-theme="dark"] {
+:root[data-theme='dark'] {
   color-scheme: dark;
-  --chrome-border: rgba(0, 0, 0, .55);
-  --material-highlight: inset 0 .5px 0 rgba(255, 255, 255, .1);
-  --seg-on-shadow: 0 1px 2px rgba(0, 0, 0, .35), inset 0 .5px 0 rgba(255, 255, 255, .1);
+  --chrome-border: rgba(0, 0, 0, 0.55);
+  --material-highlight: inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+  --seg-on-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
   --knob: #e8e8ea;
-  --x-cell: repeating-linear-gradient(135deg, rgba(255, 255, 255, .07) 0 1px, transparent 1px 4px);
-  --split-line: rgba(28, 28, 30, .85);
-  --plan-stripe: rgba(28, 28, 30, .34);
+  --x-cell: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0 1px, transparent 1px 4px);
+  --split-line: rgba(28, 28, 30, 0.85);
+  --plan-stripe: rgba(28, 28, 30, 0.34);
   --note-dot: #fff;
-  --note-dot-ring: rgba(0, 0, 0, .55);
+  --note-dot-ring: rgba(0, 0, 0, 0.55);
   --sel-fill: color-mix(in srgb, var(--accent) 34%, transparent);
   --sel-fill-active: color-mix(in srgb, var(--accent) 16%, transparent);
   --sel-edge: color-mix(in srgb, var(--accent) 55%, #fff);
   --chevrons: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='12' viewBox='0 0 8 12' fill='none' stroke='%23ebebf5' stroke-opacity='.62' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 4.25 4 1.75l2.5 2.5M1.5 7.75 4 10.25l2.5-2.5'/%3E%3C/svg%3E");
-  --scroll-thumb: rgba(255, 255, 255, .2);
-  --swatch-ring: rgba(255, 255, 255, .28);
-  --scroll-thumb-hover: rgba(255, 255, 255, .32);
-  --empty-cell: rgba(118, 118, 128, .13);
-  --empty-cell-alt: rgba(118, 118, 128, .165);
-  --empty-cell-hover: rgba(118, 118, 128, .32);
-  --night-cell: rgba(124, 132, 255, .055);
-  --night-cell-alt: rgba(124, 132, 255, .07);
-  --gloss: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .02) 55%, rgba(0, 0, 0, .06));
-  --keycap-edge: inset 0 -1px 0 rgba(0, 0, 0, .35), inset 0 0 0 .5px rgba(255, 255, 255, .08);
+  --scroll-thumb: rgba(255, 255, 255, 0.2);
+  --swatch-ring: rgba(255, 255, 255, 0.28);
+  --scroll-thumb-hover: rgba(255, 255, 255, 0.32);
+  --empty-cell: rgba(118, 118, 128, 0.13);
+  --empty-cell-alt: rgba(118, 118, 128, 0.165);
+  --empty-cell-hover: rgba(118, 118, 128, 0.32);
+  --night-cell: rgba(124, 132, 255, 0.055);
+  --night-cell-alt: rgba(124, 132, 255, 0.07);
+  --gloss: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.02) 55%, rgba(0, 0, 0, 0.06));
+  --keycap-edge: inset 0 -1px 0 rgba(0, 0, 0, 0.35), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
   --card-sheen: none;
-  --material: rgba(42, 43, 47, .94);
-  --sep-strong: rgba(255, 255, 255, .12);
-  --control: rgba(255, 255, 255, .08);
-  --control-hover: rgba(255, 255, 255, .12);
-  --control-press: rgba(255, 255, 255, .16);
+  --material: rgba(42, 43, 47, 0.94);
+  --sep-strong: rgba(255, 255, 255, 0.12);
+  --control: rgba(255, 255, 255, 0.08);
+  --control-hover: rgba(255, 255, 255, 0.12);
+  --control-press: rgba(255, 255, 255, 0.16);
   --control-edge: none;
-  --seg-track: rgba(255, 255, 255, .07);
-  --seg-on: rgba(255, 255, 255, .2);
-  --field: rgba(255, 255, 255, .07);
+  --seg-track: rgba(255, 255, 255, 0.07);
+  --seg-on: rgba(255, 255, 255, 0.2);
+  --field: rgba(255, 255, 255, 0.07);
   --field-edge: none;
-  --track: rgba(255, 255, 255, .08);
+  --track: rgba(255, 255, 255, 0.08);
   --shadow-card: none;
   --card-edge: none;
-  --scrim: rgba(0, 0, 0, .35);
+  --scrim: rgba(0, 0, 0, 0.35);
   --keycap: #34353a;
   --today-band: #222427;
   --orange: #ffad3b;
-  --t-tag-bg: rgba(255, 255, 255, .09);
-  --t-tag-text: rgba(235, 237, 245, .62);
+  --t-tag-bg: rgba(255, 255, 255, 0.09);
+  --t-tag-text: rgba(235, 237, 245, 0.62);
   --window: #1e1e1e;
   --chrome: #282828;
   --sidebar: #282828;
@@ -154,17 +154,17 @@
   --surface: #1e1e1e;
   --surface-raised: #3a3a3c;
   --material-solid: #2a2a2c;
-  --label: rgba(255, 255, 255, .9);
-  --label-2: rgba(235, 235, 245, .6);
-  --label-3: rgba(235, 235, 245, .32);
-  --label-4: rgba(235, 235, 245, .18);
-  --sep: rgba(255, 255, 255, .1);
-  --fill: rgba(118, 118, 128, .24);
-  --fill-hover: rgba(255, 255, 255, .055);
-  --fill-press: rgba(118, 118, 128, .36);
-  --side-sel: rgba(255, 255, 255, .1);
-  --side-hover: rgba(255, 255, 255, .055);
-  --shadow-pop: 0 0 0 .5px rgba(0, 0, 0, .6), 0 12px 40px rgba(0, 0, 0, .5);
+  --label: rgba(255, 255, 255, 0.9);
+  --label-2: rgba(235, 235, 245, 0.6);
+  --label-3: rgba(235, 235, 245, 0.32);
+  --label-4: rgba(235, 235, 245, 0.18);
+  --sep: rgba(255, 255, 255, 0.1);
+  --fill: rgba(118, 118, 128, 0.24);
+  --fill-hover: rgba(255, 255, 255, 0.055);
+  --fill-press: rgba(118, 118, 128, 0.36);
+  --side-sel: rgba(255, 255, 255, 0.1);
+  --side-hover: rgba(255, 255, 255, 0.055);
+  --shadow-pop: 0 0 0 0.5px rgba(0, 0, 0, 0.6), 0 12px 40px rgba(0, 0, 0, 0.5);
   --t-blue: #0a84ff;
   --t-yellow: #ffd60a;
   --t-red: #ff453a;
@@ -177,22 +177,22 @@
   --red: #ff453a;
   --green: #30d158;
   --now: #ff453a;
-  --things-card: rgba(255, 255, 255, .045);
+  --things-card: rgba(255, 255, 255, 0.045);
   /* Things 3 surfaces, text and controls (shared with the calendar panel) */
   --box: #2a2a2c;
   --box-2: #323234;
   --raised: #3a3a3c;
-  --hair: rgba(255, 255, 255, .06);
+  --hair: rgba(255, 255, 255, 0.06);
   --text: var(--label);
-  --text-2: rgba(255, 255, 255, .7);
+  --text-2: rgba(255, 255, 255, 0.7);
   --muted: var(--label-2);
   --faint: var(--label-3);
-  --fill-2: rgba(118, 118, 128, .36);
+  --fill-2: rgba(118, 118, 128, 0.36);
   --hover: var(--fill-hover);
-  --ctl: rgba(255, 255, 255, .1);
-  --ctl-border: rgba(255, 255, 255, .06);
-  --shadow-ctl: 0 .5px 0 rgba(255, 255, 255, .08) inset, 0 1px 1.5px rgba(0, 0, 0, .3);
-  --things-shadow-card: 0 0 0 .5px rgba(255, 255, 255, .08), 0 8px 26px rgba(0, 0, 0, .4);
+  --ctl: rgba(255, 255, 255, 0.1);
+  --ctl-border: rgba(255, 255, 255, 0.06);
+  --shadow-ctl: 0 0.5px 0 rgba(255, 255, 255, 0.08) inset, 0 1px 1.5px rgba(0, 0, 0, 0.3);
+  --things-shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 8px 26px rgba(0, 0, 0, 0.4);
   --danger: #ff453a;
   --warn: #ff9f0a;
   --c-upcoming: #ff453a;
@@ -200,7 +200,7 @@
 
 /* Shared */
 :root {
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Cascadia Code', Menlo, Consolas, monospace;
   --accent: #8e8e93;
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --focus-ring: color-mix(in srgb, var(--accent) 55%, transparent);
@@ -210,7 +210,7 @@
   --t13: var(--text-13, 13px);
   --t15: var(--text-15, 15px);
   --t20: var(--text-20, 20px);
-  --ease-spring: cubic-bezier(.32, 1.25, .5, 1);
+  --ease-spring: cubic-bezier(0.32, 1.25, 0.5, 1);
   --toolbar-h: 46px;
   --slot: 22px;
   --day-col: 50px;
@@ -221,7 +221,7 @@
   --topbar-h: 52px;
   --radius-s: 6px;
   --radius: 6px;
-  --ease: cubic-bezier(.25, .1, .25, 1);
+  --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
   --nav-tint: var(--accent);
   --accent-text: #fff;
   --font: 'SF Pro Text', 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
@@ -236,16 +236,15 @@
   --t26: calc(26px * var(--text-scale, 1));
 }
 
-
 /* Settings › Timeline › Grid colors › Classic: the grid as it was before the
    Things 3 palette (everything else still follows the palette above). */
-:root[data-theme="light"] body[data-grid-palette="classic"] {
-  --empty-cell: rgba(0, 0, 0, .034);
-  --empty-cell-alt: rgba(0, 0, 0, .046);
-  --empty-cell-hover: rgba(0, 0, 0, .1);
+:root[data-theme='light'] body[data-grid-palette='classic'] {
+  --empty-cell: rgba(0, 0, 0, 0.034);
+  --empty-cell-alt: rgba(0, 0, 0, 0.046);
+  --empty-cell-hover: rgba(0, 0, 0, 0.1);
 }
-:root:not([data-theme="light"]) body[data-grid-palette="classic"] {
-  --empty-cell: rgba(255, 255, 255, .036);
-  --empty-cell-alt: rgba(255, 255, 255, .047);
-  --empty-cell-hover: rgba(255, 255, 255, .14);
+:root:not([data-theme='light']) body[data-grid-palette='classic'] {
+  --empty-cell: rgba(255, 255, 255, 0.036);
+  --empty-cell-alt: rgba(255, 255, 255, 0.047);
+  --empty-cell-hover: rgba(255, 255, 255, 0.14);
 }

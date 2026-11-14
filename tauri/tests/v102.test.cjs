@@ -10,7 +10,12 @@ const Core = require('../ui/core.js');
 function loadStorage(desktop) {
   const context = { window: { desktop }, localStorage: { getItem: () => null, setItem() {} } };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/storage.js'), 'utf8').replace('})(window);', '})(window); globalThis.Storage = window.TimeTrackerStorage;'), context);
+  vm.runInContext(
+    fs
+      .readFileSync(path.join(__dirname, '../ui/storage.js'), 'utf8')
+      .replace('})(window);', '})(window); globalThis.Storage = window.TimeTrackerStorage;'),
+    context,
+  );
   return context.Storage;
 }
 
@@ -19,13 +24,19 @@ test('the page opens with recent days and loads the older history afterwards', a
   const calls = [];
   const Storage = loadStorage({
     loadState: async () => ({ payload: { days: [{ date: '2026-10-01' }] }, generation, historyFrom: '2026-10-01' }),
-    loadHistory: async before => { calls.push(before); return { days: [{ date: '2026-09-30' }], generation }; },
+    loadHistory: async before => {
+      calls.push(before);
+      return { days: [{ date: '2026-09-30' }], generation };
+    },
   });
   await Storage.load();
   assert.equal(Storage.historyFrom(), '2026-10-01');
   const history = await Storage.loadHistory();
   assert.deepEqual(calls, ['2026-10-01']);
-  assert.deepEqual(history.days.map(d => d.date), ['2026-09-30']);
+  assert.deepEqual(
+    history.days.map(d => d.date),
+    ['2026-09-30'],
+  );
   Storage.markFullHistory();
   assert.equal(Storage.historyFrom(), null);
   assert.equal(await Storage.loadHistory(), null, 'nothing left to load');
@@ -43,23 +54,33 @@ test('older history from a tracker that changed since the page loaded is not use
 });
 
 test('normalize keeps hidden events and the new preferences, and drops bad values', () => {
-  const s = Core.normalize({ events: [
-    { id: 'a', date: '2027-03-01', title: 'Trip', hideDays: 30 },
-    { id: 'b', date: '2027-03-02', title: 'Exam', hideDays: -1 },
-    { id: 'c', date: '2027-03-03', title: 'Other', hideDays: 'soon' },
-  ], preferences: { eventCountdownUnit: 'fortnights', activityRailMode: 'nonsense' } });
+  const s = Core.normalize({
+    events: [
+      { id: 'a', date: '2027-03-01', title: 'Trip', hideDays: 30 },
+      { id: 'b', date: '2027-03-02', title: 'Exam', hideDays: -1 },
+      { id: 'c', date: '2027-03-03', title: 'Other', hideDays: 'soon' },
+    ],
+    preferences: { eventCountdownUnit: 'fortnights', activityRailMode: 'nonsense' },
+  });
   assert.equal(s.events.find(e => e.id === 'a').hideDays, 30);
   assert.equal('hideDays' in s.events.find(e => e.id === 'b'), false);
   assert.equal('hideDays' in s.events.find(e => e.id === 'c'), false);
   assert.equal(s.preferences.eventCountdownUnit, 'auto');
   assert.equal(s.preferences.activityRailMode, 'panel', 'Activities defaults to the shared side panel');
-  assert.equal(Core.normalize({ preferences: { activityRailMode: 'separate' } }).preferences.activityRailMode, 'separate');
+  assert.equal(
+    Core.normalize({ preferences: { activityRailMode: 'separate' } }).preferences.activityRailMode,
+    'separate',
+  );
 });
 
 function loadEvents(state) {
   const context = { state, localDateKey: Core.localDateKey, console };
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../ui/events.js'), 'utf8') + '\n;globalThis.api = { eventCountdown, eventIsHidden, upcomingEvents, hiddenEvents, eventMonthsAway };', context);
+  vm.runInContext(
+    fs.readFileSync(path.join(__dirname, '../ui/events.js'), 'utf8') +
+      '\n;globalThis.api = { eventCountdown, eventIsHidden, upcomingEvents, hiddenEvents, eventMonthsAway };',
+    context,
+  );
   return context.api;
 }
 const now = new Date(2026, 10, 6, 9, 0);
@@ -80,8 +101,23 @@ test('count-down in days, weeks or months', () => {
 });
 
 test('hidden events leave Upcoming until their window opens', () => {
-  const state = { preferences: {}, events: [ev('2026-11-20'), ev('2027-03-16', { hideDays: 30 }), ev('2026-11-25', { hideDays: 30 }), ev('2026-11-12', { hideDays: 0 })] };
+  const state = {
+    preferences: {},
+    events: [
+      ev('2026-11-20'),
+      ev('2027-03-16', { hideDays: 30 }),
+      ev('2026-11-25', { hideDays: 30 }),
+      ev('2026-11-12', { hideDays: 0 }),
+    ],
+  };
   const api = loadEvents(state);
-  assert.deepEqual(api.upcomingEvents(now).map(e => e.date), ['2026-11-20', '2026-11-25'], 'within 30 days it shows again');
-  assert.deepEqual(api.hiddenEvents(now).map(e => e.date), ['2027-03-16', '2026-11-12']);
+  assert.deepEqual(
+    api.upcomingEvents(now).map(e => e.date),
+    ['2026-11-20', '2026-11-25'],
+    'within 30 days it shows again',
+  );
+  assert.deepEqual(
+    api.hiddenEvents(now).map(e => e.date),
+    ['2027-03-16', '2026-11-12'],
+  );
 });

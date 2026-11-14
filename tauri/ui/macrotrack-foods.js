@@ -3,7 +3,16 @@
 // Row: [name, aliases, kcal, protein, carbs, fat, fiber, "serving:grams|serving:grams"]
 const COMMON_FOODS_RAW = [
   // ---- Eggs & dairy ----
-  ['Egg, whole', 'eggs hard boiled poached large', 143, 12.6, 0.7, 9.5, 0, '1 large:50|1 medium:44|1 extra large:56|1 jumbo:63'],
+  [
+    'Egg, whole',
+    'eggs hard boiled poached large',
+    143,
+    12.6,
+    0.7,
+    9.5,
+    0,
+    '1 large:50|1 medium:44|1 extra large:56|1 jumbo:63',
+  ],
   ['Egg, fried', 'eggs fried over easy sunny side', 196, 13.6, 0.8, 14.8, 0, '1 large:46'],
   ['Egg, scrambled', 'eggs scrambled', 149, 10, 1.6, 11, 0, '1 large egg:61|1 cup:220'],
   ['Egg whites', 'egg white liquid', 52, 10.9, 0.7, 0.2, 0, '1 large white:33|3 tbsp (liquid):46|1 cup:243'],
@@ -14,14 +23,41 @@ const COMMON_FOODS_RAW = [
   ['Almond milk, unsweetened', 'almondmilk', 15, 0.6, 0.3, 1.2, 0.2, '1 cup:240'],
   ['Oat milk', 'oatmilk oatly', 50, 1.25, 6.7, 2.1, 0.8, '1 cup:240'],
   ['Soy milk', 'soymilk', 54, 3.3, 6.3, 1.8, 0.6, '1 cup:243'],
-  ['Greek yogurt, nonfat, plain', 'greek yoghurt fage chobani oikos 0%', 59, 10.2, 3.6, 0.4, 0, '1 container:170|1 cup:245|1/2 cup:123'],
+  [
+    'Greek yogurt, nonfat, plain',
+    'greek yoghurt fage chobani oikos 0%',
+    59,
+    10.2,
+    3.6,
+    0.4,
+    0,
+    '1 container:170|1 cup:245|1/2 cup:123',
+  ],
   ['Greek yogurt, whole milk, plain', 'greek yoghurt full fat 5%', 97, 9, 4, 5, 0, '1 container:170|1 cup:245'],
   ['Yogurt, low-fat, plain', 'yoghurt', 63, 5.3, 7, 1.6, 0, '1 container:170|1 cup:245'],
   ['Yogurt, vanilla, low-fat', 'yoghurt flavored', 85, 4.9, 13.8, 1.2, 0, '1 container:170|1 cup:245'],
   ['Cottage cheese, 2%', 'cottage cheese low fat', 84, 11, 4.3, 2.3, 0, '1/2 cup:113|1 cup:226'],
   ['Cottage cheese, 4%', 'cottage cheese full fat', 98, 11.1, 3.4, 4.3, 0, '1/2 cup:113|1 cup:226'],
-  ['Cheddar cheese', 'cheese cheddar shredded', 403, 24.9, 1.3, 33.1, 0, '1 slice:28|1 oz:28.35|1/4 cup shredded:28|1 cup shredded:113'],
-  ['Mozzarella, part-skim', 'cheese mozzarella string cheese', 254, 24.3, 2.8, 15.9, 0, '1 oz:28.35|1 stick:28|1/4 cup shredded:28'],
+  [
+    'Cheddar cheese',
+    'cheese cheddar shredded',
+    403,
+    24.9,
+    1.3,
+    33.1,
+    0,
+    '1 slice:28|1 oz:28.35|1/4 cup shredded:28|1 cup shredded:113',
+  ],
+  [
+    'Mozzarella, part-skim',
+    'cheese mozzarella string cheese',
+    254,
+    24.3,
+    2.8,
+    15.9,
+    0,
+    '1 oz:28.35|1 stick:28|1/4 cup shredded:28',
+  ],
   ['Mozzarella, whole milk', 'cheese mozzarella fresh', 300, 22.2, 2.2, 22.4, 0, '1 oz:28.35'],
   ['Parmesan cheese, grated', 'cheese parmigiano', 431, 38.5, 4.1, 28.6, 0, '1 tbsp:5|1 oz:28.35'],
   ['American cheese', 'cheese slice kraft singles processed', 371, 18, 4.8, 31, 0, '1 slice:21'],
@@ -38,7 +74,16 @@ const COMMON_FOODS_RAW = [
   ['Whipped cream, canned', 'reddi whip', 257, 3.2, 12.5, 22.2, 0, '2 tbsp:6'],
 
   // ---- Poultry ----
-  ['Chicken breast, cooked', 'chicken grilled baked skinless boneless', 165, 31, 0, 3.6, 0, '3 oz:85|4 oz:113|1 breast:172|1 cup diced:140'],
+  [
+    'Chicken breast, cooked',
+    'chicken grilled baked skinless boneless',
+    165,
+    31,
+    0,
+    3.6,
+    0,
+    '3 oz:85|4 oz:113|1 breast:172|1 cup diced:140',
+  ],
   ['Chicken breast, raw', 'chicken uncooked skinless boneless', 120, 22.5, 0, 2.6, 0, '4 oz:113|1 breast:200|1 lb:454'],
   ['Chicken thigh, cooked, skinless', 'chicken thighs boneless', 179, 24.8, 0, 8.2, 0, '1 thigh:85|3 oz:85'],
   ['Chicken thigh, raw, skinless', 'chicken thighs boneless uncooked', 121, 19.7, 0, 4.1, 0, '1 thigh:116|4 oz:113'],
@@ -52,7 +97,16 @@ const COMMON_FOODS_RAW = [
   ['Turkey bacon', 'bacon turkey', 230, 17, 3, 17, 0, '1 slice:15'],
 
   // ---- Beef / pork / other meat ----
-  ['Ground beef 80/20, cooked', 'hamburger mince beef', 272, 25.6, 0, 18, 0, '3 oz:85|4 oz:113|1 patty (1/4 lb raw):80'],
+  [
+    'Ground beef 80/20, cooked',
+    'hamburger mince beef',
+    272,
+    25.6,
+    0,
+    18,
+    0,
+    '3 oz:85|4 oz:113|1 patty (1/4 lb raw):80',
+  ],
   ['Ground beef 90/10, cooked', 'hamburger mince beef lean', 217, 26.1, 0, 11.8, 0, '3 oz:85|4 oz:113'],
   ['Ground beef 93/7, cooked', 'hamburger mince beef extra lean', 182, 27, 0, 8, 0, '3 oz:85|4 oz:113'],
   ['Ground beef 80/20, raw', 'hamburger mince beef uncooked', 254, 17.2, 0, 20, 0, '4 oz:113|1 lb:454'],
@@ -75,7 +129,16 @@ const COMMON_FOODS_RAW = [
   // ---- Seafood ----
   ['Salmon, cooked', 'salmon atlantic fillet baked grilled', 206, 22.1, 0, 12.4, 0, '3 oz:85|4 oz:113|1 fillet:154'],
   ['Salmon, raw', 'salmon atlantic sashimi', 208, 20.4, 0, 13.4, 0, '4 oz:113|1 fillet:198'],
-  ['Tuna, canned in water', 'tuna can starkist chunk light', 116, 25.5, 0, 0.8, 0, '1 can (drained):142|3 oz:85|1 pouch:74'],
+  [
+    'Tuna, canned in water',
+    'tuna can starkist chunk light',
+    116,
+    25.5,
+    0,
+    0.8,
+    0,
+    '1 can (drained):142|3 oz:85|1 pouch:74',
+  ],
   ['Tuna steak, cooked', 'tuna ahi yellowfin', 130, 29, 0, 0.6, 0, '3 oz:85'],
   ['Shrimp, cooked', 'prawns shrimps', 99, 24, 0.2, 0.3, 0, '3 oz:85|1 jumbo shrimp:11|1 large shrimp:6'],
   ['Cod, cooked', 'cod fish fillet white fish', 105, 22.8, 0, 0.9, 0, '3 oz:85|1 fillet:180'],
@@ -110,11 +173,29 @@ const COMMON_FOODS_RAW = [
   ['Pumpkin seeds', 'pepitas', 574, 29.8, 14.7, 49, 6.5, '1 oz:28.35|1/4 cup:32'],
 
   // ---- Supplements / protein products ----
-  ['Whey protein powder', 'protein shake scoop optimum nutrition gold standard isolate', 400, 80, 10, 5, 0, '1 scoop:30|2 scoops:60'],
+  [
+    'Whey protein powder',
+    'protein shake scoop optimum nutrition gold standard isolate',
+    400,
+    80,
+    10,
+    5,
+    0,
+    '1 scoop:30|2 scoops:60',
+  ],
   ['Casein protein powder', 'protein powder micellar', 353, 70.6, 8.8, 2.9, 0, '1 scoop:34'],
   ['Plant protein powder', 'vegan protein powder pea', 394, 63.6, 18.2, 9.1, 6, '1 scoop:33'],
   ['Protein bar', 'quest bar protein', 317, 35, 36.7, 13.3, 23, '1 bar:60'],
-  ['Protein shake, ready-to-drink (Fairlife-style)', 'core power fairlife protein shake', 44, 8.8, 1.2, 0.7, 0, '1 bottle:340'],
+  [
+    'Protein shake, ready-to-drink (Fairlife-style)',
+    'core power fairlife protein shake',
+    44,
+    8.8,
+    1.2,
+    0.7,
+    0,
+    '1 bottle:340',
+  ],
   ['Protein shake, ready-to-drink (Premier-style)', 'premier protein shake', 49, 9.2, 1.5, 0.9, 0.3, '1 bottle:325'],
 
   // ---- Grains, bread, cereal ----
@@ -134,7 +215,16 @@ const COMMON_FOODS_RAW = [
   ['Sourdough bread', 'bread sourdough slice', 272, 10.8, 51.9, 2.4, 2.2, '1 slice:48'],
   ['Bagel, plain', 'bagel', 257, 10, 50.5, 1.6, 2.2, '1 bagel:105'],
   ['English muffin', 'muffin english thomas', 235, 8.9, 46, 1.8, 2.7, '1 muffin:57'],
-  ['Flour tortilla', 'tortilla wrap burrito', 304, 8, 49.4, 8, 3.5, '1 medium (8 in):49|1 large (10 in):72|1 small (6 in):32'],
+  [
+    'Flour tortilla',
+    'tortilla wrap burrito',
+    304,
+    8,
+    49.4,
+    8,
+    3.5,
+    '1 medium (8 in):49|1 large (10 in):72|1 small (6 in):32',
+  ],
   ['Corn tortilla', 'tortilla taco', 218, 5.7, 44.6, 2.9, 6.3, '1 tortilla:26'],
   ['Pita bread', 'pita', 275, 9.1, 55.7, 1.2, 2.2, '1 pita (6.5 in):60'],
   ['Hamburger bun', 'bun hot dog bun roll', 279, 9.5, 49.4, 4.4, 2.4, '1 bun:51'],
@@ -270,7 +360,16 @@ const COMMON_FOODS_RAW = [
 
   // ---- Beverages ----
   ['Coffee, black', 'coffee brewed americano', 1, 0.1, 0, 0, 0, '1 cup (8 fl oz):237|1 mug (12 fl oz):355'],
-  ['Latte, 2% milk', 'latte starbucks espresso', 40, 2.7, 4.0, 1.5, 0, 'tall (12 oz):355|grande (16 oz):473|venti (20 oz):591'],
+  [
+    'Latte, 2% milk',
+    'latte starbucks espresso',
+    40,
+    2.7,
+    4.0,
+    1.5,
+    0,
+    'tall (12 oz):355|grande (16 oz):473|venti (20 oz):591',
+  ],
   ['Cola', 'coke soda pepsi soft drink', 39, 0, 10.6, 0, 0, '1 can (12 fl oz):355|1 bottle (20 fl oz):591'],
   ['Diet soda', 'diet coke coke zero pepsi zero', 0, 0, 0, 0, 0, '1 can (12 fl oz):355'],
   ['Sports drink', 'gatorade powerade', 24, 0, 6, 0, 0, '1 cup:240|1 bottle (20 fl oz):591'],
@@ -282,8 +381,28 @@ const COMMON_FOODS_RAW = [
   ['Liquor, 80 proof', 'vodka whiskey rum tequila gin shot', 231, 0, 0, 0, 0, '1 shot (1.5 fl oz):42'],
 
   // ---- Canadian staples (approximate; 9th column flags Canadian) ----
-  ['Tim Hortons Double-Double', 'tims timmies coffee double double cream sugar canada', 53, 0.7, 7.2, 2.5, 0, 'small (10 oz):296|medium (14 oz):414|large (20 oz):591', true],
-  ['Tim Hortons Iced Capp', 'tims timmies iced cappuccino canada', 76, 1.1, 10.5, 3.4, 0, 'small:355|medium:473|large:651', true],
+  [
+    'Tim Hortons Double-Double',
+    'tims timmies coffee double double cream sugar canada',
+    53,
+    0.7,
+    7.2,
+    2.5,
+    0,
+    'small (10 oz):296|medium (14 oz):414|large (20 oz):591',
+    true,
+  ],
+  [
+    'Tim Hortons Iced Capp',
+    'tims timmies iced cappuccino canada',
+    76,
+    1.1,
+    10.5,
+    3.4,
+    0,
+    'small:355|medium:473|large:651',
+    true,
+  ],
   ['Timbits, glazed', 'tims timmies timbit donut hole canada', 420, 4, 56, 20, 1, '1 Timbit:15|10 Timbits:150', true],
   ['Tim Hortons Honey Dip donut', 'tims timmies doughnut canada', 344, 5, 46, 16, 1, '1 donut:61', true],
   ['Tim Hortons Everything bagel', 'tims timmies bagel canada', 264, 10, 52, 2, 2.5, '1 bagel:110', true],
@@ -302,12 +421,12 @@ const COMMON_FOODS_RAW = [
   ['Maple syrup, pure Canadian', 'maple syrup canada quebec', 260, 0, 67, 0.1, 0, '1 tbsp:20|1/4 cup:80', true],
 ];
 
-const COMMON_FOODS = COMMON_FOODS_RAW.map((r) => {
+const COMMON_FOODS = COMMON_FOODS_RAW.map(r => {
   const [name, aliases, kcal, p, c, f, fib, servingStr, ca] = r;
   const servings = servingStr
     .split('|')
     .filter(Boolean)
-    .map((s) => {
+    .map(s => {
       const idx = s.lastIndexOf(':');
       return { label: s.slice(0, idx), g: parseFloat(s.slice(idx + 1)) };
     });

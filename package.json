@@ -1,0 +1,14 @@
+{
+  "name": "chronus",
+  "private": true,
+  "description": "Developer tooling for Chronus. The app itself has no npm dependencies.",
+  "scripts": {
+    "format": "prettier --write \"tauri/ui/**/*.{js,css}\" \"tauri/tests/**/*.{js,cjs,mjs}\"",
+    "format:check": "prettier --check \"tauri/ui/**/*.{js,css}\" \"tauri/tests/**/*.{js,cjs,mjs}\"",
+    "test": "node --test tauri/tests/*.test.cjs",
+    "smoke": "node tauri/tests/ui-smoke.mjs"
+  },
+  "devDependencies": {
+    "prettier": "3.9.10"
+  }
+}

@@ -26,7 +26,10 @@ const { spawn, execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
 const phase = args[0] || 'firstrun';
-const flag = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
+const flag = name => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : null;
+};
 const exe = flag('--exe') || path.join(root, 'src-tauri', 'target', 'release', 'Chrono.exe');
 const Core = require(path.join(root, 'ui', 'core.js'));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -41,7 +44,13 @@ function newProfile(name) {
 
 async function launch(profile, port) {
   const child = spawn(exe, [], {
-    env: { ...process.env, CHRONO_TEST_USER_DATA: profile, CHRONO_TEST_WIDTH: '1440', CHRONO_TEST_HEIGHT: '900', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
+    env: {
+      ...process.env,
+      CHRONO_TEST_USER_DATA: profile,
+      CHRONO_TEST_WIDTH: '1440',
+      CHRONO_TEST_HEIGHT: '900',
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    },
     stdio: 'ignore',
   });
   let target = null;
@@ -50,11 +59,19 @@ async function launch(profile, port) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
       target = list.find(t => t.type === 'page' && /tauri\.localhost/.test(t.url));
-    } catch { /* not listening yet */ }
+    } catch {
+      /* not listening yet */
+    }
   }
-  if (!target) { child.kill(); throw new Error('Chrono did not expose a page over CDP.'); }
+  if (!target) {
+    child.kill();
+    throw new Error('Chrono did not expose a page over CDP.');
+  }
   const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = reject;
+  });
   let id = 0;
   const pending = new Map();
   const listeners = [];
@@ -63,38 +80,71 @@ async function launch(profile, port) {
     if (message.id && pending.has(message.id)) {
       const { resolve, reject } = pending.get(message.id);
       pending.delete(message.id);
-      if (message.error) reject(new Error(message.error.message)); else resolve(message.result);
+      if (message.error) reject(new Error(message.error.message));
+      else resolve(message.result);
     } else if (message.method) listeners.forEach(fn => fn(message));
   };
-  const send = (method, params = {}) => new Promise((resolve, reject) => { const n = ++id; pending.set(n, { resolve, reject }); ws.send(JSON.stringify({ id: n, method, params })); });
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const n = ++id;
+      pending.set(n, { resolve, reject });
+      ws.send(JSON.stringify({ id: n, method, params }));
+    });
   const consoleErrors = [];
   listeners.push(message => {
-    if (message.method === 'Runtime.exceptionThrown') consoleErrors.push(message.params.exceptionDetails?.exception?.description || message.params.exceptionDetails?.text);
-    if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') consoleErrors.push(message.params.args.map(a => a.value ?? a.description).join(' '));
+    if (message.method === 'Runtime.exceptionThrown')
+      consoleErrors.push(
+        message.params.exceptionDetails?.exception?.description || message.params.exceptionDetails?.text,
+      );
+    if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error')
+      consoleErrors.push(message.params.args.map(a => a.value ?? a.description).join(' '));
   });
   await send('Runtime.enable');
   // Like Electron's executeJavaScript(code, true): a returned promise is awaited too.
   const run = async code => {
-    let response = await send('Runtime.evaluate', { expression: code, awaitPromise: true, returnByValue: false, replMode: true, userGesture: true });
-    if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
+    let response = await send('Runtime.evaluate', {
+      expression: code,
+      awaitPromise: true,
+      returnByValue: false,
+      replMode: true,
+      userGesture: true,
+    });
+    if (response.exceptionDetails)
+      throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
     if (response.result.subtype === 'promise') {
       response = await send('Runtime.awaitPromise', { promiseObjectId: response.result.objectId, returnByValue: true });
-      if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
+      if (response.exceptionDetails)
+        throw new Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
       return response.result.value;
     }
     if (response.result.objectId) {
-      const value = await send('Runtime.callFunctionOn', { objectId: response.result.objectId, functionDeclaration: 'function () { return this; }', returnByValue: true });
+      const value = await send('Runtime.callFunctionOn', {
+        objectId: response.result.objectId,
+        functionDeclaration: 'function () { return this; }',
+        returnByValue: true,
+      });
       return value.result.value;
     }
     return response.result.value;
   };
   for (let i = 0; i < 100; i++) {
-    if (await run(`typeof state !== 'undefined' && Boolean(state?.days) && Boolean(document.querySelector('#app').children.length)`).catch(() => false)) break;
+    if (
+      await run(
+        `typeof state !== 'undefined' && Boolean(state?.days) && Boolean(document.querySelector('#app').children.length)`,
+      ).catch(() => false)
+    )
+      break;
     await wait(100);
   }
   await wait(700); // as 1.4.6's runner: let the first render settle
   const exited = new Promise(resolve => child.once('exit', code => resolve(code)));
-  const stop = async () => { try { ws.close(); } catch {} if (child.exitCode === null) child.kill(); await exited; };
+  const stop = async () => {
+    try {
+      ws.close();
+    } catch {}
+    if (child.exitCode === null) child.kill();
+    await exited;
+  };
   return { child, send, run, stop, exited, consoleErrors, pid: child.pid };
 }
 
@@ -111,10 +161,12 @@ async function firstrun() {
   await wait(800);
   const first = await app.run(look);
   if (!first.card) errors.push('the welcome card did not show on a new profile');
-  if (!/half an hour/.test(first.cardText || '') || !/Export/.test(first.cardText || '')) errors.push('the welcome card text is incomplete');
+  if (!/half an hour/.test(first.cardText || '') || !/Export/.test(first.cardText || ''))
+    errors.push('the welcome card text is incomplete');
   if (first.things || first.macro) errors.push('Things or MacroTrack button visible on a new profile');
   if (!first.calendar) errors.push('the Calendar button should stay');
-  if (first.codes.length > 12 || first.groups.length !== 5) errors.push(`starter set is not the neutral one: ${first.codes.join(',')}`);
+  if (first.codes.length > 12 || first.groups.length !== 5)
+    errors.push(`starter set is not the neutral one: ${first.codes.join(',')}`);
   await app.run(`document.querySelector('.first-run-dismiss').click(); true`);
   for (let i = 0; i < 40 && !fs.existsSync(path.join(profile, 'time-tracker.json')); i++) await wait(250);
   await wait(1000);
@@ -152,17 +204,33 @@ $q = [W.U]::SendMessageW($h, 0x11, [IntPtr]::Zero, [IntPtr]::new(0x80000000))
 async function sessionend() {
   const profile = newProfile('sessionend');
   const date = Core.localDateKey();
-  const fixture = Core.normalize({ schemaVersion: 7, year: Number(date.slice(0, 4)), categories: [{ code: 'a', name: 'Study', group: 'Productive', color: '#1155cc' }], days: [{ date, slots: Array(48).fill(null) }], preferences: { startView: 'tracker', optionalPanels: { things: false, macrotrack: false } } });
+  const fixture = Core.normalize({
+    schemaVersion: 7,
+    year: Number(date.slice(0, 4)),
+    categories: [{ code: 'a', name: 'Study', group: 'Productive', color: '#1155cc' }],
+    days: [{ date, slots: Array(48).fill(null) }],
+    preferences: { startView: 'tracker', optionalPanels: { things: false, macrotrack: false } },
+  });
   writeFixture(profile, fixture);
   const tracker = path.join(profile, 'time-tracker.json');
   const app = await launch(profile, 9337);
   const errors = [];
   // Hold the tracker open so the edit's own save (and the first retry) fail.
-  const locker = spawn('powershell', ['-NoProfile', '-Command', `$f=[IO.File]::Open('${tracker.replace(/'/g, "''")}','Open','Read','None'); Write-Output locked; Start-Sleep -Milliseconds 3000; $f.Close()`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  const locker = spawn(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      `$f=[IO.File]::Open('${tracker.replace(/'/g, "''")}','Open','Read','None'); Write-Output locked; Start-Sleep -Milliseconds 3000; $f.Close()`,
+    ],
+    { stdio: ['ignore', 'pipe', 'ignore'] },
+  );
   await new Promise(resolve => locker.stdout.once('data', resolve));
   await app.run(`(async () => { await selectSlots(localDateKey(), 6, 7); assignSelection('a'); return true; })()`);
   await wait(1200);
-  const whileLocked = await app.run(`({ text: document.querySelector('#save-state')?.textContent, pending: savePending })`);
+  const whileLocked = await app.run(
+    `({ text: document.querySelector('#save-state')?.textContent, pending: savePending })`,
+  );
   if (!whileLocked.pending) errors.push('the locked save was not pending (test setup)');
   await new Promise(resolve => locker.once('exit', resolve));
   const sent = postSessionEnd(app.pid);
@@ -171,28 +239,57 @@ async function sessionend() {
   if (!saved) errors.push('the pending edit was not on disk when WM_ENDSESSION returned');
   const log = fs.readFileSync(path.join(profile, 'startup.log'), 'utf8');
   if (!/session end: page saved=true/.test(log)) errors.push('startup.log has no "session end: page saved=true"');
-  if (!/windows session ending: page answered/.test(log)) errors.push('startup.log has no "windows session ending: page answered"');
+  if (!/windows session ending: page answered/.test(log))
+    errors.push('startup.log has no "windows session ending: page answered"');
   const dialog = await app.run(`document.querySelector('#chrono-dialog')?.innerText || null`);
   if (dialog) errors.push(`a dialog was shown: ${dialog}`);
   const usable = await app.run(`!document.body.inert`);
   if (!usable) errors.push('the page stayed frozen after the session end');
   errors.push(...app.consoleErrors.filter(Boolean));
   await app.stop();
-  return { phase: 'sessionend', passed: !errors.length, whileLocked, sent, saved, log: log.split('\n').filter(l => /session/.test(l)), errors, profile };
+  return {
+    phase: 'sessionend',
+    passed: !errors.length,
+    whileLocked,
+    sent,
+    saved,
+    log: log.split('\n').filter(l => /session/.test(l)),
+    errors,
+    profile,
+  };
 }
 
 // ---------- mouse and keyboard ----------
 function mouseFixture() {
   const today = new Date(`${Core.localDateKey()}T12:00:00`);
-  const key = offset => { const d = new Date(today); d.setDate(d.getDate() - offset); return Core.localDateKey(d); };
-  const d1 = key(2), d2 = key(1);
-  const day = date => ({ date, slots: Array(48).fill(null), planned: Array(48).fill(false), notes: Array(48).fill(null) });
+  const key = offset => {
+    const d = new Date(today);
+    d.setDate(d.getDate() - offset);
+    return Core.localDateKey(d);
+  };
+  const d1 = key(2),
+    d2 = key(1);
+  const day = date => ({
+    date,
+    slots: Array(48).fill(null),
+    planned: Array(48).fill(false),
+    notes: Array(48).fill(null),
+  });
   const first = day(d1);
   first.slots[0] = 'study';
   first.slots[1] = 'study';
   first.planned[1] = true;
   first.notes[1] = 'Synthetic planned note';
-  const payload = Core.normalize({ schemaVersion: 7, year: today.getFullYear(), categories: [{ code: 'rest', name: 'Rest', group: 'Life', color: '#b4a7d6' }, { code: 'study', name: 'Study', group: 'School', color: '#1155cc' }], days: [first, day(d2)], preferences: { startView: 'tracker' } });
+  const payload = Core.normalize({
+    schemaVersion: 7,
+    year: today.getFullYear(),
+    categories: [
+      { code: 'rest', name: 'Rest', group: 'Life', color: '#b4a7d6' },
+      { code: 'study', name: 'Study', group: 'School', color: '#1155cc' },
+    ],
+    days: [first, day(d2)],
+    preferences: { startView: 'tracker' },
+  });
   return { payload, d1, d2 };
 }
 
@@ -203,23 +300,92 @@ async function mouse() {
   let app = await launch(profile, 9334);
   const { send, run } = app;
   const k = (date, slot) => `${date}|${slot}`;
-  const center = async key => run(`(() => { const cell=document.querySelector('.slot[data-key="${key}"]'); if(!cell)return null; cell.scrollIntoView({block:'center',inline:'center'}); const r=cell.getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()`);
-  const move = (p, buttons = 0) => send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: p.x, y: p.y, ...(buttons ? { button: 'left', buttons } : {}) });
-  const click = async p => { await move(p); await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 }); await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1 }); };
-  const press = async (key, code, vk, modifiers = 0) => { await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: vk, modifiers }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, modifiers }); };
-  const typeChars = async value => { for (const c of value) { const up = c.toUpperCase(); await send('Input.dispatchKeyEvent', { type: 'keyDown', key: c, code: `Key${up}`, windowsVirtualKeyCode: up.charCodeAt(0), text: c, unmodifiedText: c }); await send('Input.dispatchKeyEvent', { type: 'keyUp', key: c, code: `Key${up}`, windowsVirtualKeyCode: up.charCodeAt(0) }); } };
-  const type = async value => { await typeChars(value); await press('Enter', 'Enter', 13); };
-  const style = key => run(`(c => c ? getComputedStyle(c).getPropertyValue('--cell-color').trim() || null : null)(document.querySelector('.slot[data-key="${key}"]'))`);
-  const has = (key, cls) => run(`Boolean(document.querySelector('.slot[data-key="${key}"]')?.classList.contains('${cls}'))`);
+  const center = async key =>
+    run(
+      `(() => { const cell=document.querySelector('.slot[data-key="${key}"]'); if(!cell)return null; cell.scrollIntoView({block:'center',inline:'center'}); const r=cell.getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()`,
+    );
+  const move = (p, buttons = 0) =>
+    send('Input.dispatchMouseEvent', {
+      type: 'mouseMoved',
+      x: p.x,
+      y: p.y,
+      ...(buttons ? { button: 'left', buttons } : {}),
+    });
+  const click = async p => {
+    await move(p);
+    await send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: p.x,
+      y: p.y,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+    });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: p.x,
+      y: p.y,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1,
+    });
+  };
+  const press = async (key, code, vk, modifiers = 0) => {
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: vk, modifiers });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, modifiers });
+  };
+  const typeChars = async value => {
+    for (const c of value) {
+      const up = c.toUpperCase();
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key: c,
+        code: `Key${up}`,
+        windowsVirtualKeyCode: up.charCodeAt(0),
+        text: c,
+        unmodifiedText: c,
+      });
+      await send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: c,
+        code: `Key${up}`,
+        windowsVirtualKeyCode: up.charCodeAt(0),
+      });
+    }
+  };
+  const type = async value => {
+    await typeChars(value);
+    await press('Enter', 'Enter', 13);
+  };
+  const style = key =>
+    run(
+      `(c => c ? getComputedStyle(c).getPropertyValue('--cell-color').trim() || null : null)(document.querySelector('.slot[data-key="${key}"]'))`,
+    );
+  const has = (key, cls) =>
+    run(`Boolean(document.querySelector('.slot[data-key="${key}"]')?.classList.contains('${cls}'))`);
   const out = {};
 
   // Drag-select from a cell to outside the grid, then type while hovering elsewhere.
   const selected = await center(k(d1, 3));
   const outside = await run(`({x:window.innerWidth-8,y:Math.max(80,window.innerHeight/2)})`);
   await move(selected);
-  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: selected.x, y: selected.y, button: 'left', buttons: 1, clickCount: 1 });
+  await send('Input.dispatchMouseEvent', {
+    type: 'mousePressed',
+    x: selected.x,
+    y: selected.y,
+    button: 'left',
+    buttons: 1,
+    clickCount: 1,
+  });
   await move(outside, 1);
-  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: outside.x, y: outside.y, button: 'left', buttons: 0, clickCount: 1 });
+  await send('Input.dispatchMouseEvent', {
+    type: 'mouseReleased',
+    x: outside.x,
+    y: outside.y,
+    button: 'left',
+    buttons: 0,
+    clickCount: 1,
+  });
   await move(await center(k(d1, 0)));
   out.selectedAfterExternalRelease = await has(k(d1, 3), 'selected');
   out.hoveredSelectedAfterExternalRelease = await has(k(d1, 0), 'selected');
@@ -242,7 +408,9 @@ async function mouse() {
   // Check persisted planning metadata, rather than an intentionally expired tint.
   out.pastedPlanned = await run(`Boolean(state.days.find(d => d.date === '${d1}').planned[5])`);
   out.pastedSplit = await has(k(d1, 5), 'split');
-  out.pastedTitle = await run(`(c => { c?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); return c?.title || ''; })(document.querySelector('.slot[data-key="${k(d1, 5)}"]'))`);
+  out.pastedTitle = await run(
+    `(c => { c?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); return c?.title || ''; })(document.querySelector('.slot[data-key="${k(d1, 5)}"]'))`,
+  );
   // Chrono 2.1 shows notes in a hover card, not the tooltip, so check the cell's saved note.
   out.pastedNote = await run(`state.days.find(d => d.date === '${d1}').notes[5] || ''`);
   await press('z', 'KeyZ', 90, 2);
@@ -259,14 +427,32 @@ async function mouse() {
   await press('Enter', 'Enter', 13);
   out.enterClosedNote = await run(`!document.querySelector('#note-sheet')`);
   // Activity rail resize.
-  const rail = await run(`(() => { const r=document.querySelector('#rail-resizer')?.getBoundingClientRect(); return r ? {x:r.left+r.width/2,y:r.top+r.height/2,w:parseFloat(getComputedStyle(document.body).getPropertyValue('--chrono-rail-width'))} : null; })()`);
+  const rail = await run(
+    `(() => { const r=document.querySelector('#rail-resizer')?.getBoundingClientRect(); return r ? {x:r.left+r.width/2,y:r.top+r.height/2,w:parseFloat(getComputedStyle(document.body).getPropertyValue('--chrono-rail-width'))} : null; })()`,
+  );
   if (rail) {
     await move(rail);
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rail.x, y: rail.y, button: 'left', buttons: 1, clickCount: 1 });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: rail.x,
+      y: rail.y,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+    });
     await move({ x: rail.x - 40, y: outside.y }, 1);
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rail.x - 40, y: outside.y, button: 'left', buttons: 0, clickCount: 1 });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: rail.x - 40,
+      y: outside.y,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1,
+    });
     await wait(600);
-    out.railWidthChange = Math.abs(await run(`parseFloat(getComputedStyle(document.body).getPropertyValue('--chrono-rail-width'))`) - rail.w);
+    out.railWidthChange = Math.abs(
+      (await run(`parseFloat(getComputedStyle(document.body).getPropertyValue('--chrono-rail-width'))`)) - rail.w,
+    );
   }
   out.selectedColor = await style(k(d1, 3));
   out.tabColor = await style(k(d1, 4));
@@ -281,25 +467,53 @@ async function mouse() {
   // Relaunch: everything above must have reached disk.
   app = await launch(profile, 9335);
   const reload = {
-    copiedTitle: await app.run(`(c => { c?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); return c?.title || ''; })(document.querySelector('.slot[data-key="${k(d1, 5)}"]'))`),
+    copiedTitle: await app.run(
+      `(c => { c?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); return c?.title || ''; })(document.querySelector('.slot[data-key="${k(d1, 5)}"]'))`,
+    ),
     copiedNote: await app.run(`state.days.find(d => d.date === '${d1}').notes[5] || ''`),
     copiedPlanned: await app.run(`Boolean(state.days.find(d => d.date === '${d1}').planned[5])`),
-    copiedSplit: await app.run(`Boolean(document.querySelector('.slot[data-key="${k(d1, 5)}"]')?.classList.contains('split'))`),
-    tabbedColor: await app.run(`(c => c ? getComputedStyle(c).getPropertyValue('--cell-color').trim() || null : null)(document.querySelector('.slot[data-key="${k(d1, 4)}"]'))`),
+    copiedSplit: await app.run(
+      `Boolean(document.querySelector('.slot[data-key="${k(d1, 5)}"]')?.classList.contains('split'))`,
+    ),
+    tabbedColor: await app.run(
+      `(c => c ? getComputedStyle(c).getPropertyValue('--cell-color').trim() || null : null)(document.querySelector('.slot[data-key="${k(d1, 4)}"]'))`,
+    ),
     note: await app.run(`state.days.find(d=>d.date==='${d2}').notes[1]`),
   };
   errors.push(...app.consoleErrors.filter(Boolean));
   await app.stop();
-  const passed = out.selectedColor === '#b4a7d6' && out.hoveredColor === '#1155cc' && out.tabColor === '#1155cc' && out.splitSource && out.pastedSplit && out.pastedColor === '#1155cc' && out.pastedPlanned && out.pastedNote.includes('Synthetic planned note')
-    && out.selectedAfterExternalRelease && !out.hoveredSelectedAfterExternalRelease && out.pasteUndoCleared && out.pasteRedoRestored && out.noteOpened && out.ctrlEnterInsertedNewline && out.enterClosedNote && out.railWidthChange >= 35 && out.closedThroughHandshake
-    && reload.copiedNote.includes('Synthetic planned note') && reload.copiedPlanned && reload.copiedSplit && reload.tabbedColor === '#1155cc' && reload.note === 'continued' /* notes are trimmed on save, as in 1.4.6 */ && !errors.length;
+  const passed =
+    out.selectedColor === '#b4a7d6' &&
+    out.hoveredColor === '#1155cc' &&
+    out.tabColor === '#1155cc' &&
+    out.splitSource &&
+    out.pastedSplit &&
+    out.pastedColor === '#1155cc' &&
+    out.pastedPlanned &&
+    out.pastedNote.includes('Synthetic planned note') &&
+    out.selectedAfterExternalRelease &&
+    !out.hoveredSelectedAfterExternalRelease &&
+    out.pasteUndoCleared &&
+    out.pasteRedoRestored &&
+    out.noteOpened &&
+    out.ctrlEnterInsertedNewline &&
+    out.enterClosedNote &&
+    out.railWidthChange >= 35 &&
+    out.closedThroughHandshake &&
+    reload.copiedNote.includes('Synthetic planned note') &&
+    reload.copiedPlanned &&
+    reload.copiedSplit &&
+    reload.tabbedColor === '#1155cc' &&
+    reload.note === 'continued' /* notes are trimmed on save, as in 1.4.6 */ &&
+    !errors.length;
   return { phase: 'mouse', passed, out, reload, errors, profile };
 }
 
 // ---------- typing latency with a real-sized tracker ----------
 async function typing() {
   const data = flag('--data');
-  if (!data) throw new Error('Pass --data <copy of time-tracker.json> (and optionally --backups <copy of backups folder>).');
+  if (!data)
+    throw new Error('Pass --data <copy of time-tracker.json> (and optionally --backups <copy of backups folder>).');
   const profile = newProfile('typing');
   fs.copyFileSync(data, path.join(profile, 'time-tracker.json'));
   const backups = flag('--backups');
@@ -313,19 +527,43 @@ async function typing() {
     const realSave=window.desktop.save;window.desktop.save=async(...a)=>{const t=performance.now();try{return await realSave(...a);}finally{window.__saves.push({at:Math.round(t),ms:Math.round(performance.now()-t)});}};
     (async()=>{while(!window.__pingStop){const t=performance.now();await window.__TAURI__.core.invoke('app_version');const d=performance.now()-t;window.__pings.push({at:t,ms:d});if(d>50)window.__slow.push({at:Math.round(t),ms:Math.round(d)});await new Promise(r=>setTimeout(r,10));}})();void 0;`);
   const code = await run(`state.categories.find(c=>c.active!==false&&c.code!=='X').code`);
-  const keys = await run(`[...document.querySelectorAll('.time-grid .slot[data-key]')].slice(-48*3).map(c=>c.dataset.key)`);
+  const keys = await run(
+    `[...document.querySelectorAll('.time-grid .slot[data-key]')].slice(-48*3).map(c=>c.dataset.key)`,
+  );
   const latencies = [];
   await wait(1500); // let startup settle; startup stalls are reported separately
   await run(`window.__typingStart=performance.now();void 0;`);
   for (let i = 0; i < 60; i++) {
     const key = keys[(i * 7) % keys.length];
-    await run(`(()=>{const cell=document.querySelector('.slot[data-key="${key}"]');cell.scrollIntoView({block:'center'});const r=cell.getBoundingClientRect();window.__pt={x:r.left+r.width/2,y:r.top+r.height/2};})()`);
+    await run(
+      `(()=>{const cell=document.querySelector('.slot[data-key="${key}"]');cell.scrollIntoView({block:'center'});const r=cell.getBoundingClientRect();window.__pt={x:r.left+r.width/2,y:r.top+r.height/2};})()`,
+    );
     const p = await run('window.__pt');
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: p.x, y: p.y, button: 'left', buttons: 1, clickCount: 1 });
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: p.x, y: p.y, button: 'left', buttons: 0, clickCount: 1 });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x: p.x,
+      y: p.y,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+    });
+    await send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x: p.x,
+      y: p.y,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1,
+    });
     const t = Date.now();
-    for (const c of String(code)) await send('Input.dispatchKeyEvent', { type: 'keyDown', key: c, text: c, unmodifiedText: c });
-    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    for (const c of String(code))
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: c, text: c, unmodifiedText: c });
+    await send('Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      key: 'Enter',
+      code: 'Enter',
+      windowsVirtualKeyCode: 13,
+    });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await run(`new Promise(r=>requestAnimationFrame(()=>r()))`);
     latencies.push(Date.now() - t);
@@ -337,7 +575,9 @@ async function typing() {
   const typingStart = await run('window.__typingStart');
   const startupMax = Math.round(Math.max(0, ...allPings.filter(p => p.at < typingStart).map(p => p.ms)) * 10) / 10;
   const pings = allPings.filter(p => p.at >= typingStart).map(p => p.ms);
-  const diagnostics = await run(`({slowPings:window.__slow,longTasks:window.__long.filter(t=>t.ms>=50),saves:window.__saves.filter(s=>s.ms>=40)})`);
+  const diagnostics = await run(
+    `({slowPings:window.__slow,longTasks:window.__long.filter(t=>t.ms>=50),saves:window.__saves.filter(s=>s.ms>=40)})`,
+  );
   const saveState = await run(`document.querySelector('#save-state')?.textContent`);
   const errors = app.consoleErrors.filter(Boolean);
   await app.stop();
@@ -348,7 +588,12 @@ async function typing() {
     phase: 'typing',
     edits: latencies.length,
     keystrokeToPaintMs: { median: lat[Math.floor(lat.length / 2)], max: lat.at(-1) },
-    mainThreadRoundTripMs: { samples: sorted.length, median: pct(0.5), p99: pct(0.99), max: Math.round(sorted.at(-1) * 10) / 10 },
+    mainThreadRoundTripMs: {
+      samples: sorted.length,
+      median: pct(0.5),
+      p99: pct(0.99),
+      max: Math.round(sorted.at(-1) * 10) / 10,
+    },
     startupMainThreadMaxMs: startupMax,
     finalSaveState: saveState,
     diagnostics,
@@ -365,4 +610,7 @@ async function typing() {
   fs.writeFileSync(path.join(resultsDir, `${phase}.json`), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.passed ? 0 : 1);
-})().catch(error => { console.error(error.stack || error); process.exit(1); });
+})().catch(error => {
+  console.error(error.stack || error);
+  process.exit(1);
+});

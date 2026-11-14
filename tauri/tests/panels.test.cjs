@@ -22,21 +22,47 @@ test('an existing tracker without the setting keeps both panels on', () => {
 });
 
 test('a choice already made is kept either way', () => {
-  assert.deepEqual(Panels.resolveDefaults({ optionalPanels: { things: false, macrotrack: true } }, true), { things: false, macrotrack: true });
-  assert.deepEqual(Panels.resolveDefaults({ optionalPanels: { things: true } }, false), { things: true, macrotrack: false });
+  assert.deepEqual(Panels.resolveDefaults({ optionalPanels: { things: false, macrotrack: true } }, true), {
+    things: false,
+    macrotrack: true,
+  });
+  assert.deepEqual(Panels.resolveDefaults({ optionalPanels: { things: true } }, false), {
+    things: true,
+    macrotrack: false,
+  });
 });
 
 function classList() {
   const set = new Set();
-  return { add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c), toggle: (c, on) => { if (on === undefined ? !set.has(c) : on) set.add(c); else set.delete(c); } };
+  return {
+    add: c => set.add(c),
+    remove: c => set.delete(c),
+    contains: c => set.has(c),
+    toggle: (c, on) => {
+      if (on === undefined ? !set.has(c) : on) set.add(c);
+      else set.delete(c);
+    },
+  };
 }
 
 test('apply() hides switched-off panels and closes one that is open', () => {
   const clicks = [];
   const body = { classList: classList() };
   body.classList.add('things-open');
-  const doc = { body, getElementById: id => ({ click: () => { clicks.push(id); body.classList.remove('things-open'); } }) };
-  const context = { module: undefined, self: undefined, state: { preferences: { optionalPanels: { things: false, macrotrack: true } } } };
+  const doc = {
+    body,
+    getElementById: id => ({
+      click: () => {
+        clicks.push(id);
+        body.classList.remove('things-open');
+      },
+    }),
+  };
+  const context = {
+    module: undefined,
+    self: undefined,
+    state: { preferences: { optionalPanels: { things: false, macrotrack: true } } },
+  };
   vm.createContext(context);
   context.self = context;
   vm.runInContext(fs.readFileSync(path.join(ui, 'panels.js'), 'utf8'), context);
@@ -47,7 +73,10 @@ test('apply() hides switched-off panels and closes one that is open', () => {
 });
 
 test('the panels refuse to open while switched off and wait for the tracker before opening', () => {
-  for (const [file, name] of [['things-panel.js', 'things'], ['macrotrack-panel.js', 'macrotrack']]) {
+  for (const [file, name] of [
+    ['things-panel.js', 'things'],
+    ['macrotrack-panel.js', 'macrotrack'],
+  ]) {
     const src = fs.readFileSync(path.join(ui, file), 'utf8');
     assert.match(src, new RegExp(`isOn\\('${name}'\\)`), file);
     assert.match(src, /if \(open && !panelOn\(\)\) return;/, file);
@@ -66,7 +95,17 @@ test('the panels refuse to open while switched off and wait for the tracker befo
 
 test('the choice survives loading the tracker again (normalize keeps it)', () => {
   const Core = require('../ui/core.js');
-  const loaded = Core.normalize({ schemaVersion: 7, year: 2026, categories: [{ code: 'W', name: 'Work', group: 'Work', color: '#123456' }], days: [], preferences: { optionalPanels: { things: false, macrotrack: false } } });
+  const loaded = Core.normalize({
+    schemaVersion: 7,
+    year: 2026,
+    categories: [{ code: 'W', name: 'Work', group: 'Work', color: '#123456' }],
+    days: [],
+    preferences: { optionalPanels: { things: false, macrotrack: false } },
+  });
   assert.deepEqual({ ...loaded.preferences.optionalPanels }, { things: false, macrotrack: false });
-  assert.deepEqual(Panels.resolveDefaults(loaded.preferences, true), { things: false, macrotrack: false }, 'an existing tracker that chose "off" stays off');
+  assert.deepEqual(
+    Panels.resolveDefaults(loaded.preferences, true),
+    { things: false, macrotrack: false },
+    'an existing tracker that chose "off" stays off',
+  );
 });

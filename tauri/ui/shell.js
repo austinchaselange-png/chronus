@@ -7,9 +7,23 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const desktop = window.desktop || {};
   const Core = window.TimeTrackerCore;
-  const TITLES = { tracker: 'Timeline', monthly: 'Month', range: 'Range', events: 'Upcoming', dashboard: 'Overview', analysis: 'Insights', notes: 'Notes', review: 'Weekly Review', settings: 'Settings' };
+  const TITLES = {
+    tracker: 'Timeline',
+    monthly: 'Month',
+    range: 'Range',
+    events: 'Upcoming',
+    dashboard: 'Overview',
+    analysis: 'Insights',
+    notes: 'Notes',
+    review: 'Weekly Review',
+    settings: 'Settings',
+  };
   const appState = () => (typeof state !== 'undefined' && state && state.days ? state : null);
-  const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+  const esc = value =>
+    String(value ?? '').replace(
+      /[&<>"']/g,
+      ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
+    );
   const hours = value => (Math.round(value * 10) / 10).toFixed(1);
 
   /* ---- window controls ---- */
@@ -19,20 +33,26 @@
   });
   document.addEventListener('dblclick', event => {
     if (!desktop.windowControl || event.target.closest('button, input, select, label, a, .slot, .time-grid')) return;
-    if (event.target.closest('.app-titlebar, .titlebar, .side-top, .tracker-toolbar, .rail-title')) desktop.windowControl('zoom');
+    if (event.target.closest('.app-titlebar, .titlebar, .side-top, .tracker-toolbar, .rail-title'))
+      desktop.windowControl('zoom');
   });
   // Full screen / keep on top: body classes for the CSS, and the latest state for the View menu.
   let wasFullscreen = false;
-  if (desktop.onWindowState) desktop.onWindowState(s => {
-    window.chronoWindowState = s;
-    document.body.classList.toggle('window-inactive', !s.focused);
-    document.body.classList.toggle('is-fullscreen', !!s.fullscreen);
-    document.body.classList.toggle('is-on-top', !!s.onTop);
-    const zoom = document.querySelector('.wc-zoom');
-    if (zoom) { const t = s.fullscreen ? 'Exit Full Screen' : s.maximized ? 'Restore' : 'Maximize'; zoom.title = t; zoom.setAttribute('aria-label', t); }
-    if (s.fullscreen && !wasFullscreen && typeof toast === 'function') toast('Full screen. Press F11 to exit');
-    wasFullscreen = !!s.fullscreen;
-  });
+  if (desktop.onWindowState)
+    desktop.onWindowState(s => {
+      window.chronoWindowState = s;
+      document.body.classList.toggle('window-inactive', !s.focused);
+      document.body.classList.toggle('is-fullscreen', !!s.fullscreen);
+      document.body.classList.toggle('is-on-top', !!s.onTop);
+      const zoom = document.querySelector('.wc-zoom');
+      if (zoom) {
+        const t = s.fullscreen ? 'Exit Full Screen' : s.maximized ? 'Restore' : 'Maximize';
+        zoom.title = t;
+        zoom.setAttribute('aria-label', t);
+      }
+      if (s.fullscreen && !wasFullscreen && typeof toast === 'function') toast('Full screen. Press F11 to exit');
+      wasFullscreen = !!s.fullscreen;
+    });
 
   /* ---- compact sidebar ---- */
   function toggleSidebar() {
@@ -42,7 +62,10 @@
   $('#sidebar-toggle').addEventListener('click', toggleSidebar);
   document.addEventListener('keydown', event => {
     const mod = document.documentElement.dataset.platform === 'darwin' ? event.metaKey : event.ctrlKey;
-    if (mod && !event.altKey && !event.shiftKey && event.key === '\\') { event.preventDefault(); toggleSidebar(); }
+    if (mod && !event.altKey && !event.shiftKey && event.key === '\\') {
+      event.preventDefault();
+      toggleSidebar();
+    }
   });
   // The redesigned sidebar starts expanded once, even for people who had chosen
   // the old icon-only view switcher; after that their choice sticks.
@@ -50,9 +73,15 @@
     const s = appState();
     if (!s || typeof setPreference !== 'function') return;
     let seen = null;
-    try { seen = localStorage.getItem('chrono-sidebar-1.1'); } catch { seen = '1'; }
+    try {
+      seen = localStorage.getItem('chrono-sidebar-1.1');
+    } catch {
+      seen = '1';
+    }
     if (seen) return;
-    try { localStorage.setItem('chrono-sidebar-1.1', '1'); } catch {}
+    try {
+      localStorage.setItem('chrono-sidebar-1.1', '1');
+    } catch {}
     if (s.preferences.compactNav) setPreference('compactNav', false);
   }
 
@@ -61,9 +90,13 @@
     const active = $('.side-nav .nav-button.active');
     const sel = $('#side-sel');
     const toggle = $('#sidebar-toggle');
-    if (toggle) toggle.title = document.body.dataset.compactNav === 'true' ? 'Show Sidebar (Ctrl+\\)' : 'Hide Sidebar (Ctrl+\\)';
+    if (toggle)
+      toggle.title = document.body.dataset.compactNav === 'true' ? 'Show Sidebar (Ctrl+\\)' : 'Hide Sidebar (Ctrl+\\)';
     if (!sel) return;
-    if (!active) { sel.style.opacity = 0; return; }
+    if (!active) {
+      sel.style.opacity = 0;
+      return;
+    }
     sel.style.transform = `translateY(${active.offsetTop}px)`;
     sel.style.height = `${active.offsetHeight}px`;
     sel.style.opacity = 1;
@@ -75,7 +108,8 @@
   $('#app').addEventListener('scroll', updateTitlebar, { passive: true });
   function updateRailFlag() {
     const rail = $('.activity-rail');
-    document.body.dataset.rail = rail && rail.getClientRects().length && getComputedStyle(rail).display !== 'none' ? 'on' : 'off';
+    document.body.dataset.rail =
+      rail && rail.getClientRects().length && getComputedStyle(rail).display !== 'none' ? 'on' : 'off';
   }
 
   /* ---- glance ---- */
@@ -94,32 +128,50 @@
     date.setDate(date.getDate() + n);
     return Core.localDateKey(date);
   }
-  const clock = h => { const m = Math.round((((h % 24) + 24) % 24) * 60), hh = Math.floor(m / 60) % 24, mm = m % 60; return `${hh % 12 || 12}:${String(mm).padStart(2, '0')}${hh < 12 ? 'a' : 'p'}`; };
+  const clock = h => {
+    const m = Math.round((((h % 24) + 24) % 24) * 60),
+      hh = Math.floor(m / 60) % 24,
+      mm = m % 60;
+    return `${hh % 12 || 12}:${String(mm).padStart(2, '0')}${hh < 12 ? 'a' : 'p'}`;
+  };
   // The main sleep of the night that starts on `date`: the longest run of sleep cells
   // (at least 2 h) between noon that day and noon the next. Hours are measured from
   // midnight at the start of `date`, so a 12:30 AM bedtime is 24.5.
   function nightOf(byDate, date, sleep) {
-    const a = byDate.get(date)?.slots, b = byDate.get(addDays(date, 1))?.slots;
+    const a = byDate.get(date)?.slots,
+      b = byDate.get(addDays(date, 1))?.slots;
     if (!a || !b) return null;
     const seq = [...a.slice(24), ...b.slice(0, 24)];
-    let best = null, start = -1;
+    let best = null,
+      start = -1;
     for (let i = 0; i <= seq.length; i++) {
       const on = i < seq.length && sleep.has(seq[i]);
       if (on && start < 0) start = i;
-      if (!on && start >= 0) { if (!best || i - start > best.len) best = { start, len: i - start }; start = -1; }
+      if (!on && start >= 0) {
+        if (!best || i - start > best.len) best = { start, len: i - start };
+        start = -1;
+      }
     }
     return best && best.len >= 4 ? { bed: 12 + best.start / 2, wake: 12 + (best.start + best.len) / 2 } : null;
   }
   // Projected waking day: from this morning's wake-up (or the weekly average when
   // last night isn't logged) to tonight's bedtime, averaged over the last 7 nights.
   function wakingDay(s, byDate, today) {
-    const sleep = new Set((s.categories || []).filter(c => c.code !== 'X' && (/sleep/i.test(c.group) || /sleep/i.test(c.name))).map(c => c.code));
+    const sleep = new Set(
+      (s.categories || [])
+        .filter(c => c.code !== 'X' && (/sleep/i.test(c.group) || /sleep/i.test(c.name)))
+        .map(c => c.code),
+    );
     if (!sleep.size) return null;
     const nights = [];
-    for (let n = 7; n >= 1; n--) { const night = nightOf(byDate, addDays(today, -n), sleep); if (night) nights.push(night); }
+    for (let n = 7; n >= 1; n--) {
+      const night = nightOf(byDate, addDays(today, -n), sleep);
+      if (night) nights.push(night);
+    }
     if (nights.length < 2) return null;
     const mean = list => list.reduce((sum, v) => sum + v, 0) / list.length;
-    const bed = mean(nights.map(n => n.bed)), avgWake = mean(nights.map(n => n.wake)) - 24;
+    const bed = mean(nights.map(n => n.bed)),
+      avgWake = mean(nights.map(n => n.wake)) - 24;
     const last = nightOf(byDate, addDays(today, -1), sleep);
     const wake = last ? last.wake - 24 : avgWake;
     return { hours: Math.max(6, Math.min(22, bed - wake)), bed, wake, sleep, nights: nights.length };
@@ -130,7 +182,8 @@
     const list = s?.preferences?.sidebarTiles;
     return Array.isArray(list) ? list.filter(id => TILE_IDS.includes(id)) : DEFAULT_TILES;
   }
-  const shortDate = key => new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const shortDate = key =>
+    new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   // Settings › Sidebar lists these; the sidebar redraws as soon as they change.
   window.ChronoGlance = {
     tiles: [
@@ -146,7 +199,10 @@
       ['macro', 'MacroTrack', 'Calories left today and your protein, fat and carbs. Click to log food.', '#30d158'],
     ],
     defaults: DEFAULT_TILES,
-    refresh: () => { lastGlanceMarkup = null; renderGlance(); },
+    refresh: () => {
+      lastGlanceMarkup = null;
+      renderGlance();
+    },
   };
   let lastGlanceMarkup = null;
   function renderGlance() {
@@ -159,8 +215,15 @@
     // cloning every historical day whenever an edit updates the save indicator.
     const start = weekStart(today, s.preferences.weekStartsOn);
     const tiles = tileOrder(s);
-    const firstNeeded = [start, addDays(today, -7), ...(tiles.includes('month') ? [`${today.slice(0, 8)}01`] : [])].sort()[0];
-    const realizedDays = Core.realizedDays(s.days.filter(d => d.date >= firstNeeded && d.date <= today), now);
+    const firstNeeded = [
+      start,
+      addDays(today, -7),
+      ...(tiles.includes('month') ? [`${today.slice(0, 8)}01`] : []),
+    ].sort()[0];
+    const realizedDays = Core.realizedDays(
+      s.days.filter(d => d.date >= firstNeeded && d.date <= today),
+      now,
+    );
     const byDate = new Map(realizedDays.map(d => [d.date, d]));
     const historicalByDate = new Map(s.days.map(d => [d.date, d]));
     const categories = new Map((s.categories || []).map(c => [c.code, c]));
@@ -174,7 +237,11 @@
     const waking = wakingDay(s, byDate, today);
     const awakeLogged = waking ? todaySlots.filter(code => !waking.sleep.has(code)).length / 2 : 0;
     // Sleep stays in the bar but not in the activity list.
-    const sleepCodes = new Set((s.categories || []).filter(c => c.code !== 'X' && (/sleep/i.test(c.group) || /sleep/i.test(c.name))).map(c => c.code));
+    const sleepCodes = new Set(
+      (s.categories || [])
+        .filter(c => c.code !== 'X' && (/sleep/i.test(c.group) || /sleep/i.test(c.name)))
+        .map(c => c.code),
+    );
     const awakeRanked = ranked.filter(([code]) => !sleepCodes.has(code));
     const segment = ([code, n]) => {
       const c = categories.get(code);
@@ -220,12 +287,27 @@
       </button>`,
       // The week (or month) so far as one bar: each activity's share of the time
       // that has passed, untracked time left clear. Hovering a piece names it.
-      week: () => stackTile({ title: 'This week', right: `${shortDate(start)} – ${shortDate(addDays(start, 6))}`, go: 'dashboard', goTitle: 'Open Overview', days: weekDays, elapsed: weekElapsed }),
+      week: () =>
+        stackTile({
+          title: 'This week',
+          right: `${shortDate(start)} – ${shortDate(addDays(start, 6))}`,
+          go: 'dashboard',
+          goTitle: 'Open Overview',
+          days: weekDays,
+          elapsed: weekElapsed,
+        }),
       month: () => {
         const first = `${today.slice(0, 8)}01`;
         const days = realizedDays.filter(d => d.date >= first && d.date <= today);
         const elapsed = (Number(today.slice(8)) - 1) * 24 + elapsedToday;
-        return stackTile({ title: 'This month', right: now.toLocaleDateString(undefined, { month: 'long' }), go: 'monthly', goTitle: 'Open Month', days, elapsed });
+        return stackTile({
+          title: 'This month',
+          right: now.toLocaleDateString(undefined, { month: 'long' }),
+          go: 'monthly',
+          goTitle: 'Open Month',
+          days,
+          elapsed,
+        });
       },
       upcoming: () => (typeof eventsGlanceHTML === 'function' ? eventsGlanceHTML() : ''),
       now: () => {
@@ -235,29 +317,55 @@
         let from = nowSlot;
         if (current) while (from > 0 && raw[from - 1] === current) from--;
         let last = -1;
-        if (!current) for (let i = nowSlot - 1; i >= 0; i--) if (raw[i] && raw[i] !== 'X') { last = i; break; }
+        if (!current)
+          for (let i = nowSlot - 1; i >= 0; i--)
+            if (raw[i] && raw[i] !== 'X') {
+              last = i;
+              break;
+            }
         let next = null;
-        for (let i = nowSlot + 1; i < 48; i++) if (raw[i] && raw[i] !== 'X' && raw[i] !== current) { next = i; break; }
+        for (let i = nowSlot + 1; i < 48; i++)
+          if (raw[i] && raw[i] !== 'X' && raw[i] !== current) {
+            next = i;
+            break;
+          }
         const nowLabel = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-        const runHours = current ? (elapsedToday - from / 2) : 0;
+        const runHours = current ? elapsedToday - from / 2 : 0;
         return `
       <button type="button" class="sg-block sg-now" data-go="tracker" title="Open the timeline">
         <div class="sg-head"><span>Right now</span><span>${esc(nowLabel)}</span></div>
-        ${current
-          ? `<div class="sg-now-act"><i class="swatch" style="background:${esc(colorOf(current))}"></i><span>${esc(nameOf(current))}</span></div><div class="sg-sub">Since ${slotTime(from)} · ${hours(runHours)} h so far</div>`
-          : `<div class="sg-now-act is-empty"><span>Nothing logged yet</span></div><div class="sg-sub">${last >= 0 ? `Last: ${esc(nameOf(raw[last]))}, until ${slotTime(last + 1)}` : 'Select this half-hour to log it.'}</div>`}
+        ${
+          current
+            ? `<div class="sg-now-act"><i class="swatch" style="background:${esc(colorOf(current))}"></i><span>${esc(nameOf(current))}</span></div><div class="sg-sub">Since ${slotTime(from)} · ${hours(runHours)} h so far</div>`
+            : `<div class="sg-now-act is-empty"><span>Nothing logged yet</span></div><div class="sg-sub">${last >= 0 ? `Last: ${esc(nameOf(raw[last]))}, until ${slotTime(last + 1)}` : 'Select this half-hour to log it.'}</div>`
+        }
         ${next != null ? `<div class="sg-next"><span>Up next</span><i class="swatch" style="background:${esc(colorOf(raw[next]))}"></i><b>${esc(nameOf(raw[next]))}</b><em>${slotTime(next)}</em></div>` : ''}
       </button>`;
       },
       sleep: () => {
         const sleep = sleepCodes;
         const nights = [];
-        for (let n = 7; n >= 1; n--) { const date = addDays(today, -n); const map = date >= firstNeeded ? byDate : historicalByDate; const night = sleep.size ? nightOf(map, date, sleep) : null; nights.push({ date, night }); }
-        const lastIndex = nights.map(x => !!x.night).lastIndexOf(true), last = lastIndex >= 0 ? nights[lastIndex].night : null;
-        const lastName = lastIndex === 6 || lastIndex < 0 ? 'Last night' : `${new Date(`${nights[lastIndex].date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long' })} night`;
+        for (let n = 7; n >= 1; n--) {
+          const date = addDays(today, -n);
+          const map = date >= firstNeeded ? byDate : historicalByDate;
+          const night = sleep.size ? nightOf(map, date, sleep) : null;
+          nights.push({ date, night });
+        }
+        const lastIndex = nights.map(x => !!x.night).lastIndexOf(true),
+          last = lastIndex >= 0 ? nights[lastIndex].night : null;
+        const lastName =
+          lastIndex === 6 || lastIndex < 0
+            ? 'Last night'
+            : `${new Date(`${nights[lastIndex].date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long' })} night`;
         const logged = nights.filter(x => x.night);
         const avg = logged.length ? logged.reduce((t, x) => t + x.night.wake - x.night.bed, 0) / logged.length : 0;
-        const bars = nights.map(({ date, night }, i) => { const h = night ? night.wake - night.bed : 0; const day = new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' }); return `<i class="${i === lastIndex ? 'last' : ''}${night ? '' : ' none'}" style="--h:${Math.min(1, h / 10)}" data-seg="${esc(night ? `${day} night · ${hours(h)} h, ${clock(night.bed)} – ${clock(night.wake)}` : `${day} night · not logged`)}"></i>`; }).join('');
+        const bars = nights
+          .map(({ date, night }, i) => {
+            const h = night ? night.wake - night.bed : 0;
+            const day = new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' });
+            return `<i class="${i === lastIndex ? 'last' : ''}${night ? '' : ' none'}" style="--h:${Math.min(1, h / 10)}" data-seg="${esc(night ? `${day} night · ${hours(h)} h, ${clock(night.bed)} – ${clock(night.wake)}` : `${day} night · not logged`)}"></i>`;
+          })
+          .join('');
         return `
       <button type="button" class="sg-block sg-sleep" data-go="analysis" title="Open Insights">
         <div class="sg-head"><span>${lastName}</span><span>${last ? `${clock(last.bed)} – ${clock(last.wake)}` : ''}</span></div>
@@ -269,16 +377,31 @@
       streak: () => {
         const dots = [];
         for (let n = 13; n >= 0; n--) {
-          const date = addDays(today, -n), day = date === today ? byDate.get(date) : historicalByDate.get(date);
+          const date = addDays(today, -n),
+            day = date === today ? byDate.get(date) : historicalByDate.get(date);
           const ratio = day ? Core.completion(day).ratio : 0;
-          const label = new Date(`${date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-          dots.push(`<i class="${ratio === 1 ? 'full' : ratio > 0 ? 'part' : ''}${date === today ? ' today' : ''}" data-seg="${esc(`${label} · ${ratio === 1 ? 'complete' : `${Math.round(ratio * 100)}% logged`}`)}"></i>`);
+          const label = new Date(`${date}T12:00:00`).toLocaleDateString(undefined, {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+          });
+          dots.push(
+            `<i class="${ratio === 1 ? 'full' : ratio > 0 ? 'part' : ''}${date === today ? ' today' : ''}" data-seg="${esc(`${label} · ${ratio === 1 ? 'complete' : `${Math.round(ratio * 100)}% logged`}`)}"></i>`,
+          );
         }
-        let best = 0, run = 0;
-        for (let n = 60; n >= 0; n--) { const date = addDays(today, -n), day = date === today ? byDate.get(date) : historicalByDate.get(date); run = day && Core.completion(day).ratio === 1 ? run + 1 : 0; best = Math.max(best, run); }
+        let best = 0,
+          run = 0;
+        for (let n = 60; n >= 0; n--) {
+          const date = addDays(today, -n),
+            day = date === today ? byDate.get(date) : historicalByDate.get(date);
+          run = day && Core.completion(day).ratio === 1 ? run + 1 : 0;
+          best = Math.max(best, run);
+        }
         // Badges for streak lengths ever reached, and the next one to aim for.
         const MILESTONES = [3, 7, 14, 30, 60, 100, 365];
-        let ever = 0, r2 = 0, prevDate = null;
+        let ever = 0,
+          r2 = 0,
+          prevDate = null;
         for (const d of [...(state.days || [])].sort((x, y) => (x.date < y.date ? -1 : 1))) {
           if (d.date > today) break;
           const ok = Core.completion(d).ratio === 1;
@@ -287,8 +410,11 @@
           ever = Math.max(ever, r2);
         }
         ever = Math.max(ever, best, streak);
-        const earned = MILESTONES.filter(m => ever >= m), next = MILESTONES.find(m => streak < m);
-        const badges = earned.length ? `<div class="sg-badges">${earned.map(m => `<span class="sg-badge${streak >= m ? ' live' : ''}" title="${m}-day streak ${streak >= m ? '(now)' : 'reached'}">${m}</span>`).join('')}</div>` : '';
+        const earned = MILESTONES.filter(m => ever >= m),
+          next = MILESTONES.find(m => streak < m);
+        const badges = earned.length
+          ? `<div class="sg-badges">${earned.map(m => `<span class="sg-badge${streak >= m ? ' live' : ''}" title="${m}-day streak ${streak >= m ? '(now)' : 'reached'}">${m}</span>`).join('')}</div>`
+          : '';
         return `
       <button type="button" class="sg-block sg-streak" data-go="monthly" title="Open Month">
         <div class="sg-head"><span>Streak</span><span>${best > streak ? `best ${best}` : ''}</span></div>
@@ -299,20 +425,29 @@
       },
       // From the Things panel (things-panel.js keeps window.ChronoThings current).
       things: () => {
-        const T = window.ChronoThings, v = T?.view;
-        if (!v || !T.status?.connected) return `
+        const T = window.ChronoThings,
+          v = T?.view;
+        if (!v || !T.status?.connected)
+          return `
       <button type="button" class="sg-block sg-things" data-things title="Open the Things panel">
         <div class="sg-head"><span>Things</span><span></span></div>
         <div class="sg-empty">Open the Things panel to connect your account.</div>
       </button>`;
-        const all = [...v.day, ...v.evening], left = all.filter(i => !i.done);
+        const all = [...v.day, ...v.evening],
+          left = all.filter(i => !i.done);
         const due = i => i.deadline && i.deadline <= v.today;
-        const rows = left.slice(0, 4).map(i => `<div class="sg-row sg-todo"><i class="sg-box"></i><span>${esc(i.title)}</span>${due(i) ? '<b class="now">Due</b>' : '<b></b>'}</div>`).join('');
+        const rows = left
+          .slice(0, 4)
+          .map(
+            i =>
+              `<div class="sg-row sg-todo"><i class="sg-box"></i><span>${esc(i.title)}</span>${due(i) ? '<b class="now">Due</b>' : '<b></b>'}</div>`,
+          )
+          .join('');
         return `
       <button type="button" class="sg-block sg-things" data-things title="Open the Things panel">
         <div class="sg-head"><span>Things</span><span>${all.length ? `${all.length - left.length} of ${all.length} done` : 'Today'}</span></div>
         <div class="sg-big">${left.length}<small>to-do${left.length === 1 ? '' : 's'} left today</small></div>
-        ${all.length ? `<div class="sg-bar"><i style="width:${(all.length - left.length) / all.length * 100}%;background:var(--t-blue)"></i></div>` : ''}
+        ${all.length ? `<div class="sg-bar"><i style="width:${((all.length - left.length) / all.length) * 100}%;background:var(--t-blue)"></i></div>` : ''}
         ${rows ? `<div class="sg-rows">${rows}</div>` : `<div class="sg-empty">${all.length ? 'All done for today.' : 'Nothing in Today.'}</div>`}
         ${left.length > 4 ? `<div class="sg-sub">and ${left.length - 4} more</div>` : ''}
       </button>`;
@@ -320,13 +455,19 @@
       // From the MacroTrack panel (macrotrack-panel.js keeps window.ChronoMacro current).
       macro: () => {
         const M = window.ChronoMacro;
-        if (!M || !M.found) return `
+        if (!M || !M.found)
+          return `
       <button type="button" class="sg-block sg-macro" data-macro title="Open the MacroTrack panel">
         <div class="sg-head"><span>MacroTrack</span><span></span></div>
         <div class="sg-empty">${M?.error ? esc(M.error) : 'Open MacroTrack once to set it up.'}</div>
       </button>`;
-        const t = M.totals, tg = M.targets, left = tg ? Math.round(tg.kcal - t.kcal) : null;
-        const bar = (k, label, col) => { const f = tg?.[k] ? Math.min(1, t[k] / tg[k]) : 0; return `<div class="sg-goal"><div class="sg-goal-top"><span>${label}</span><b>${Math.round(t[k])}${tg ? ` / ${Math.round(tg[k])}` : ''}${k === 'kcal' ? '' : ' g'}</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${col}"></i></div></div>`; };
+        const t = M.totals,
+          tg = M.targets,
+          left = tg ? Math.round(tg.kcal - t.kcal) : null;
+        const bar = (k, label, col) => {
+          const f = tg?.[k] ? Math.min(1, t[k] / tg[k]) : 0;
+          return `<div class="sg-goal"><div class="sg-goal-top"><span>${label}</span><b>${Math.round(t[k])}${tg ? ` / ${Math.round(tg[k])}` : ''}${k === 'kcal' ? '' : ' g'}</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${col}"></i></div></div>`;
+        };
         return `
       <button type="button" class="sg-block sg-macro" data-macro title="Open the MacroTrack panel">
         <div class="sg-head"><span>MacroTrack</span><span>${M.entries ? `${M.entries} logged` : 'Today'}</span></div>
@@ -338,11 +479,33 @@
         const targets = (s.goals?.groupTargets || []).filter(g => g.weeklyHours > 0);
         const actGoals = (s.goals?.activityTargets || []).filter(g => g.hours > 0 && categories.get(g.code));
         const byGroup = new Map();
-        for (const d of weekDays) for (const code of loggedSlots(d)) { const g = catOf(code)?.group; if (g) byGroup.set(g, (byGroup.get(g) || 0) + 0.5); }
-        const colorOfGroup = g => (typeof groupColor === 'function' ? groupColor(g) : null) || (s.categories || []).find(c => c.group === g && c.active && c.code !== 'X')?.color || 'var(--t-blue)';
-        const rows = targets.slice(0, 4).map(g => { const got = byGroup.get(g.group) || 0, f = Math.min(1, got / g.weeklyHours); return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(g.group)}</span><b>${hours(got)} / ${hours(g.weeklyHours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOfGroup(g.group))}"></i></div></div>`; }).join('');
-        const todayCodes = loggedSlots(byDate.get(today)), weekCodes = weekDays.flatMap(d => loggedSlots(d));
-        const actRows = actGoals.slice(0, 4).map(g => { const got = (g.period === 'day' ? todayCodes : weekCodes).filter(c => c === g.code).length / 2, f = Math.min(1, got / g.hours); return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(nameOf(g.code))}${g.period === 'day' ? ' today' : ''}</span><b>${hours(got)} / ${hours(g.hours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOf(g.code))}"></i></div></div>`; }).join('');
+        for (const d of weekDays)
+          for (const code of loggedSlots(d)) {
+            const g = catOf(code)?.group;
+            if (g) byGroup.set(g, (byGroup.get(g) || 0) + 0.5);
+          }
+        const colorOfGroup = g =>
+          (typeof groupColor === 'function' ? groupColor(g) : null) ||
+          (s.categories || []).find(c => c.group === g && c.active && c.code !== 'X')?.color ||
+          'var(--t-blue)';
+        const rows = targets
+          .slice(0, 4)
+          .map(g => {
+            const got = byGroup.get(g.group) || 0,
+              f = Math.min(1, got / g.weeklyHours);
+            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(g.group)}</span><b>${hours(got)} / ${hours(g.weeklyHours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOfGroup(g.group))}"></i></div></div>`;
+          })
+          .join('');
+        const todayCodes = loggedSlots(byDate.get(today)),
+          weekCodes = weekDays.flatMap(d => loggedSlots(d));
+        const actRows = actGoals
+          .slice(0, 4)
+          .map(g => {
+            const got = (g.period === 'day' ? todayCodes : weekCodes).filter(c => c === g.code).length / 2,
+              f = Math.min(1, got / g.hours);
+            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(nameOf(g.code))}${g.period === 'day' ? ' today' : ''}</span><b>${hours(got)} / ${hours(g.hours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOf(g.code))}"></i></div></div>`;
+          })
+          .join('');
         return `
       <button type="button" class="sg-block sg-goals" data-go="dashboard" title="Open Overview">
         <div class="sg-head"><span>Weekly goals</span><span>${targets.length ? `${targets.filter(g => (byGroup.get(g.group) || 0) >= g.weeklyHours).length} of ${targets.length} met` : ''}</span></div>
@@ -356,10 +519,18 @@
       const ranked = [...counts.entries()].sort((x, y) => y[1] - x[1]);
       const logged = ranked.reduce((t, [, n]) => t + n, 0) / 2;
       const total = Math.max(elapsed, logged, 0.5);
-      const pct = h => `${Math.round(h / total * 100)}%`;
-      const pieces = ranked.map(([code, n]) => `<i style="flex:${n};background:${esc(colorOf(code))}" data-seg="${esc(nameOf(code))}" data-val="${hours(n / 2)} h · ${pct(n / 2)}" data-color="${esc(colorOf(code))}"></i>`).join('');
+      const pct = h => `${Math.round((h / total) * 100)}%`;
+      const pieces = ranked
+        .map(
+          ([code, n]) =>
+            `<i style="flex:${n};background:${esc(colorOf(code))}" data-seg="${esc(nameOf(code))}" data-val="${hours(n / 2)} h · ${pct(n / 2)}" data-color="${esc(colorOf(code))}"></i>`,
+        )
+        .join('');
       const gap = Math.max(0, elapsed - logged);
-      const rest = gap > 0 ? `<i class="sg-gap" style="flex:${gap * 2}" data-seg="Not logged" data-val="${hours(gap)} h · ${pct(gap)}"></i>` : '';
+      const rest =
+        gap > 0
+          ? `<i class="sg-gap" style="flex:${gap * 2}" data-seg="Not logged" data-val="${hours(gap)} h · ${pct(gap)}"></i>`
+          : '';
       return `
       <button type="button" class="sg-block sg-span" data-go="${go}" title="${goTitle}">
         <div class="sg-head"><span>${title}</span><span>${esc(right)}</span></div>
@@ -376,11 +547,21 @@
       const runs = unloggedRunsToday(first >= 0 ? first : 16);
       const slots = runs.reduce((n, r) => n + r.to - r.from + 1, 0);
       let dismissed = '';
-      try { dismissed = sessionStorage.getItem('chrono.nudge') || ''; } catch {}
-      if (slots >= 3 && dismissed !== `${today}:${slots}`) nudge = `<div class="sg-nudge" data-nudge-key="${today}:${slots}"><span><b>${hours(slots / 2)} h</b> unlogged today</span><button type="button" data-nudge="fill" title="Select the latest unlogged time and choose an activity">Fill</button><button type="button" class="x" data-nudge="x" aria-label="Dismiss">×</button></div>`;
+      try {
+        dismissed = sessionStorage.getItem('chrono.nudge') || '';
+      } catch {}
+      if (slots >= 3 && dismissed !== `${today}:${slots}`)
+        nudge = `<div class="sg-nudge" data-nudge-key="${today}:${slots}"><span><b>${hours(slots / 2)} h</b> unlogged today</span><button type="button" data-nudge="fill" title="Select the latest unlogged time and choose an activity">Fill</button><button type="button" class="x" data-nudge="x" aria-label="Dismiss">×</button></div>`;
     }
     // Each tile sits in a wrapper that can be dragged to reorder (saved to sidebarTiles).
-    const markup = nudge + tiles.map(id => { const html = builders[id]?.() || ''; return html.trim() ? `<div class="sg-tile" data-tile="${id}" draggable="true">${html}</div>` : ''; }).join('');
+    const markup =
+      nudge +
+      tiles
+        .map(id => {
+          const html = builders[id]?.() || '';
+          return html.trim() ? `<div class="sg-tile" data-tile="${id}" draggable="true">${html}</div>` : '';
+        })
+        .join('');
     if (markup !== lastGlanceMarkup) {
       el.innerHTML = markup;
       lastGlanceMarkup = markup;
@@ -390,7 +571,8 @@
   // tile's bottom line; leaving puts the usual line back.
   const glance = $('#side-glance');
   function readout(piece) {
-    const block = piece?.closest('.sg-block'), sub = block?.querySelector('.sg-sub');
+    const block = piece?.closest('.sg-block'),
+      sub = block?.querySelector('.sg-sub');
     if (!sub) return;
     if (!block.classList.contains('is-reading')) sub.dataset.idle = sub.innerHTML;
     block.classList.add('is-reading');
@@ -405,8 +587,15 @@
     const sub = block.querySelector('.sg-sub');
     if (sub && sub.dataset.idle != null) sub.innerHTML = sub.dataset.idle;
   }
-  glance.addEventListener('mouseover', event => { const piece = event.target.closest('[data-seg]'); if (piece) readout(piece); else endReadout(event.target.closest('.sg-block')); });
-  glance.addEventListener('mouseout', event => { const block = event.target.closest('.sg-block'); if (block && !block.contains(event.relatedTarget)) endReadout(block); });
+  glance.addEventListener('mouseover', event => {
+    const piece = event.target.closest('[data-seg]');
+    if (piece) readout(piece);
+    else endReadout(event.target.closest('.sg-block'));
+  });
+  glance.addEventListener('mouseout', event => {
+    const block = event.target.closest('.sg-block');
+    if (block && !block.contains(event.relatedTarget)) endReadout(block);
+  });
   // Drag a tile to move it; the order is saved like Settings › Sidebar's arrows.
   let dragTile = null;
   glance.addEventListener('dragstart', event => {
@@ -415,92 +604,195 @@
     dragTile = tile.dataset.tile;
     tile.classList.add('dragging');
     event.dataTransfer.effectAllowed = 'move';
-    try { event.dataTransfer.setData('text/plain', dragTile); } catch {}
+    try {
+      event.dataTransfer.setData('text/plain', dragTile);
+    } catch {}
   });
   glance.addEventListener('dragover', event => {
     const over = event.target.closest?.('.sg-tile');
     if (!dragTile || !over) return;
     event.preventDefault();
-    const r = over.getBoundingClientRect(), after = event.clientY > r.top + r.height / 2;
-    glance.querySelectorAll('.drop-before, .drop-after').forEach(el => el.classList.remove('drop-before', 'drop-after'));
+    const r = over.getBoundingClientRect(),
+      after = event.clientY > r.top + r.height / 2;
+    glance
+      .querySelectorAll('.drop-before, .drop-after')
+      .forEach(el => el.classList.remove('drop-before', 'drop-after'));
     if (over.dataset.tile !== dragTile) over.classList.add(after ? 'drop-after' : 'drop-before');
   });
-  const endDrag = () => { glance.querySelectorAll('.dragging, .drop-before, .drop-after').forEach(el => el.classList.remove('dragging', 'drop-before', 'drop-after')); dragTile = null; };
+  const endDrag = () => {
+    glance
+      .querySelectorAll('.dragging, .drop-before, .drop-after')
+      .forEach(el => el.classList.remove('dragging', 'drop-before', 'drop-after'));
+    dragTile = null;
+  };
   glance.addEventListener('drop', event => {
     const over = event.target.closest?.('.sg-tile');
-    if (!dragTile || !over || over.dataset.tile === dragTile) { endDrag(); return; }
+    if (!dragTile || !over || over.dataset.tile === dragTile) {
+      endDrag();
+      return;
+    }
     event.preventDefault();
-    const after = over.classList.contains('drop-after'), order = tileOrder(appState()).filter(id => id !== dragTile);
+    const after = over.classList.contains('drop-after'),
+      order = tileOrder(appState()).filter(id => id !== dragTile);
     order.splice(order.indexOf(over.dataset.tile) + (after ? 1 : 0), 0, dragTile);
     endDrag();
     if (typeof setPreference === 'function') setPreference('sidebarTiles', order);
     window.ChronoGlance.refresh();
   });
   glance.addEventListener('dragend', endDrag);
-  window.addEventListener('chrono:things', () => { if (tileOrder(appState()).includes('things')) window.ChronoGlance.refresh(); });
-  window.addEventListener('chrono:macro', () => { if (tileOrder(appState()).includes('macro')) window.ChronoGlance.refresh(); });
+  window.addEventListener('chrono:things', () => {
+    if (tileOrder(appState()).includes('things')) window.ChronoGlance.refresh();
+  });
+  window.addEventListener('chrono:macro', () => {
+    if (tileOrder(appState()).includes('macro')) window.ChronoGlance.refresh();
+  });
   $('#side-glance').addEventListener('click', event => {
     const nudgeBtn = event.target.closest('[data-nudge]');
     if (nudgeBtn) {
       const box = nudgeBtn.closest('.sg-nudge');
-      if (nudgeBtn.dataset.nudge === 'x') { try { sessionStorage.setItem('chrono.nudge', box.dataset.nudgeKey); } catch {} box.remove(); return; }
+      if (nudgeBtn.dataset.nudge === 'x') {
+        try {
+          sessionStorage.setItem('chrono.nudge', box.dataset.nudgeKey);
+        } catch {}
+        box.remove();
+        return;
+      }
       const raw = appState()?.days.find(d => d.date === Core.localDateKey(new Date()))?.slots || [];
       const first = raw.findIndex(v => v && v !== 'X');
       const run = unloggedRunsToday(first >= 0 ? first : 16).at(-1);
       if (run) selectSlots(Core.localDateKey(new Date()), run.from, run.to, { pick: true });
       return;
     }
-    if (event.target.closest('[data-things]')) { window.ChronoThings?.open?.() ?? document.getElementById('toggle-things')?.click(); return; }
-    if (event.target.closest('[data-macro]')) { window.ChronoMacro?.open?.() ?? document.getElementById('toggle-macro')?.click(); return; }
+    if (event.target.closest('[data-things]')) {
+      window.ChronoThings?.open?.() ?? document.getElementById('toggle-things')?.click();
+      return;
+    }
+    if (event.target.closest('[data-macro]')) {
+      window.ChronoMacro?.open?.() ?? document.getElementById('toggle-macro')?.click();
+      return;
+    }
     const target = event.target.closest('[data-go]');
     if (target && typeof switchView === 'function') switchView(target.dataset.go);
   });
 
   /* ---- right-click menu on a sidebar tile ---- */
   // Open, tile-specific options, move up / down, hide, and Sidebar settings.
-  const TILE_OPEN = { today: 'Open Timeline', week: 'Open Overview', month: 'Open Overview', upcoming: 'Open Upcoming', now: 'Open Timeline', sleep: 'Open Timeline', streak: 'Open Timeline', goals: 'Open Overview', things: 'Open Things', macro: 'Open MacroTrack' };
-  const tileCheck = '<svg class="mi-check" viewBox="0 0 14 14" aria-hidden="true"><path d="m3 7.4 2.6 2.6L11 4.4"/></svg>';
+  const TILE_OPEN = {
+    today: 'Open Timeline',
+    week: 'Open Overview',
+    month: 'Open Overview',
+    upcoming: 'Open Upcoming',
+    now: 'Open Timeline',
+    sleep: 'Open Timeline',
+    streak: 'Open Timeline',
+    goals: 'Open Overview',
+    things: 'Open Things',
+    macro: 'Open MacroTrack',
+  };
+  const tileCheck =
+    '<svg class="mi-check" viewBox="0 0 14 14" aria-hidden="true"><path d="m3 7.4 2.6 2.6L11 4.4"/></svg>';
   let tileMenu = null;
-  function closeTileMenu() { tileMenu?.remove(); tileMenu = null; }
-  function setTilePref(key, value) { const st = appState(); if (!st) return; if (typeof setPreference === 'function') setPreference(key, value); else st.preferences[key] = value; window.ChronoGlance.refresh(); }
+  function closeTileMenu() {
+    tileMenu?.remove();
+    tileMenu = null;
+  }
+  function setTilePref(key, value) {
+    const st = appState();
+    if (!st) return;
+    if (typeof setPreference === 'function') setPreference(key, value);
+    else st.preferences[key] = value;
+    window.ChronoGlance.refresh();
+  }
   function tileMenuItems(id, tile) {
-    const st = appState(), p = st?.preferences || {}, order = tileOrder(st), at = order.indexOf(id);
+    const st = appState(),
+      p = st?.preferences || {},
+      order = tileOrder(st),
+      at = order.indexOf(id);
     const items = [{ label: TILE_OPEN[id] || 'Open', run: () => tile.querySelector('.sg-block')?.click() }];
-    const radio = (label, key, current, options) => { items.push({ heading: label }); for (const [value, text] of options) items.push({ label: text, checked: current === value, run: () => setTilePref(key, value) }); };
+    const radio = (label, key, current, options) => {
+      items.push({ heading: label });
+      for (const [value, text] of options)
+        items.push({ label: text, checked: current === value, run: () => setTilePref(key, value) });
+    };
     if (id === 'today' || id === 'now') {
       items.push({ label: 'Quick Log…', shortcut: 'Ctrl+Alt+L', run: () => window.ChronoQuickLog?.open() });
-      if (id === 'today') { items.push('sep'); radio('Top activities', 'sidebarTodayCount', p.sidebarTodayCount ?? 5, [[0, 'Bar only'], [3, '3'], [5, '5'], [8, '8']]); }
+      if (id === 'today') {
+        items.push('sep');
+        radio('Top activities', 'sidebarTodayCount', p.sidebarTodayCount ?? 5, [
+          [0, 'Bar only'],
+          [3, '3'],
+          [5, '5'],
+          [8, '8'],
+        ]);
+      }
     }
     if (id === 'upcoming') {
       items.push({ label: 'New Event…', run: () => typeof openEventEditor === 'function' && openEventEditor() });
       items.push('sep');
-      radio('Count down in', 'eventCountdownUnit', p.eventCountdownUnit || 'auto', [['auto', 'Auto'], ['days', 'Days'], ['weeks', 'Weeks'], ['months', 'Months']]);
+      radio('Count down in', 'eventCountdownUnit', p.eventCountdownUnit || 'auto', [
+        ['auto', 'Auto'],
+        ['days', 'Days'],
+        ['weeks', 'Weeks'],
+        ['months', 'Months'],
+      ]);
       items.push('sep');
-      radio('Events to show', 'sidebarEventCount', p.sidebarEventCount ?? 3, [[1, '1'], [3, '3'], [5, '5'], [8, '8']]);
+      radio('Events to show', 'sidebarEventCount', p.sidebarEventCount ?? 3, [
+        [1, '1'],
+        [3, '3'],
+        [5, '5'],
+        [8, '8'],
+      ]);
     }
-    if (id === 'week' || id === 'month') items.push({ label: 'Open Insights', run: () => typeof switchView === 'function' && switchView('analysis') });
+    if (id === 'week' || id === 'month')
+      items.push({ label: 'Open Insights', run: () => typeof switchView === 'function' && switchView('analysis') });
     items.push('sep');
-    const move = delta => { const next = [...order]; next.splice(at, 1); next.splice(at + delta, 0, id); setTilePref('sidebarTiles', next); };
+    const move = delta => {
+      const next = [...order];
+      next.splice(at, 1);
+      next.splice(at + delta, 0, id);
+      setTilePref('sidebarTiles', next);
+    };
     items.push({ label: 'Move Up', disabled: at <= 0, run: () => move(-1) });
     items.push({ label: 'Move Down', disabled: at < 0 || at >= order.length - 1, run: () => move(1) });
-    items.push({ label: 'Hide Tile', run: () => { setTilePref('sidebarTiles', order.filter(x => x !== id)); if (typeof toast === 'function') toast('Tile hidden. Turn it back on in Settings › Sidebar.'); } });
+    items.push({
+      label: 'Hide Tile',
+      run: () => {
+        setTilePref(
+          'sidebarTiles',
+          order.filter(x => x !== id),
+        );
+        if (typeof toast === 'function') toast('Tile hidden. Turn it back on in Settings › Sidebar.');
+      },
+    });
     items.push('sep');
-    items.push({ label: 'Sidebar Settings…', run: () => typeof openSettings === 'function' && openSettings('sidebar') });
+    items.push({
+      label: 'Sidebar Settings…',
+      run: () => typeof openSettings === 'function' && openSettings('sidebar'),
+    });
     return items;
   }
   function openTileMenu(tile, x, y) {
     closeTileMenu();
-    const id = tile.dataset.tile, items = tileMenuItems(id, tile), key = spec => (typeof shortcutLabel === 'function' ? shortcutLabel(spec) : spec);
+    const id = tile.dataset.tile,
+      items = tileMenuItems(id, tile),
+      key = spec => (typeof shortcutLabel === 'function' ? shortcutLabel(spec) : spec);
     tileMenu = document.createElement('div');
     tileMenu.className = 'menu-pop tile-menu';
     tileMenu.setAttribute('role', 'menu');
     tileMenu.setAttribute('aria-label', `${(window.ChronoGlance.tiles.find(t => t[0] === id) || [, 'Tile'])[1]} tile`);
-    tileMenu.innerHTML = items.map((item, i) => item === 'sep' ? '<div class="menu-sep" role="separator"></div>'
-      : item.heading ? `<div class="menu-heading">${esc(item.heading)}</div>`
-      : `<button type="button" role="${item.checked === undefined ? 'menuitem' : 'menuitemradio'}" class="menu-item${item.checked ? ' checked' : ''}" data-i="${i}" ${item.checked === undefined ? '' : `aria-checked="${item.checked}"`} ${item.disabled ? 'disabled' : ''}>${tileCheck}<span>${esc(item.label)}</span>${item.shortcut ? `<kbd>${esc(key(item.shortcut))}</kbd>` : '<span></span>'}</button>`).join('');
+    tileMenu.innerHTML = items
+      .map((item, i) =>
+        item === 'sep'
+          ? '<div class="menu-sep" role="separator"></div>'
+          : item.heading
+            ? `<div class="menu-heading">${esc(item.heading)}</div>`
+            : `<button type="button" role="${item.checked === undefined ? 'menuitem' : 'menuitemradio'}" class="menu-item${item.checked ? ' checked' : ''}" data-i="${i}" ${item.checked === undefined ? '' : `aria-checked="${item.checked}"`} ${item.disabled ? 'disabled' : ''}>${tileCheck}<span>${esc(item.label)}</span>${item.shortcut ? `<kbd>${esc(key(item.shortcut))}</kbd>` : '<span></span>'}</button>`,
+      )
+      .join('');
     tileMenu._items = items;
     document.body.appendChild(tileMenu);
-    const w = tileMenu.offsetWidth, h = tileMenu.offsetHeight;
+    const w = tileMenu.offsetWidth,
+      h = tileMenu.offsetHeight;
     tileMenu.style.left = `${Math.max(6, Math.min(x, innerWidth - w - 6))}px`;
     tileMenu.style.top = `${Math.max(6, Math.min(y, innerHeight - h - 6))}px`;
     tileMenu.querySelector('.menu-item:not(:disabled)')?.focus();
@@ -513,9 +805,19 @@
   });
   $('#side-glance').addEventListener('keydown', event => {
     const tile = event.target.closest?.('.sg-tile');
-    if (tile && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) { event.preventDefault(); const r = tile.getBoundingClientRect(); openTileMenu(tile, r.left + 16, r.top + 24); }
+    if (tile && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
+      event.preventDefault();
+      const r = tile.getBoundingClientRect();
+      openTileMenu(tile, r.left + 16, r.top + 24);
+    }
   });
-  document.addEventListener('mousedown', event => { if (tileMenu && !event.target.closest('.tile-menu')) closeTileMenu(); }, true);
+  document.addEventListener(
+    'mousedown',
+    event => {
+      if (tileMenu && !event.target.closest('.tile-menu')) closeTileMenu();
+    },
+    true,
+  );
   document.addEventListener('click', event => {
     const button = event.target.closest('.tile-menu .menu-item');
     if (!button || button.disabled) return;
@@ -523,12 +825,23 @@
     closeTileMenu();
     item?.run?.();
   });
-  document.addEventListener('keydown', event => {
-    if (!tileMenu) return;
-    const list = [...tileMenu.querySelectorAll('.menu-item:not(:disabled)')], at = list.indexOf(document.activeElement);
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeTileMenu(); }
-    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); list[(at + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus(); }
-  }, true);
+  document.addEventListener(
+    'keydown',
+    event => {
+      if (!tileMenu) return;
+      const list = [...tileMenu.querySelectorAll('.menu-item:not(:disabled)')],
+        at = list.indexOf(document.activeElement);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeTileMenu();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        list[(at + (event.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus();
+      }
+    },
+    true,
+  );
   window.addEventListener('blur', closeTileMenu);
   window.addEventListener('resize', closeTileMenu);
 
@@ -544,15 +857,30 @@
     const left = `calc(var(--day-col) + var(--date-col) + var(--slot-w, var(--slot)) * ${slots.toFixed(3)})`;
     if (row) {
       let line = row.querySelector('.now-line');
-      if (!line) { line = document.createElement('i'); line.className = 'now-line'; line.setAttribute('aria-hidden', 'true'); row.appendChild(line); }
+      if (!line) {
+        line = document.createElement('i');
+        line.className = 'now-line';
+        line.setAttribute('aria-hidden', 'true');
+        row.appendChild(line);
+      }
       line.style.left = left;
     }
     if (head) {
       let pill = head.querySelector('.now-pill');
-      if (!row) { pill?.remove(); return; }
-      if (!pill) { pill = document.createElement('span'); pill.className = 'now-pill'; pill.setAttribute('aria-hidden', 'true'); head.appendChild(pill); }
+      if (!row) {
+        pill?.remove();
+        return;
+      }
+      if (!pill) {
+        pill = document.createElement('span');
+        pill.className = 'now-pill';
+        pill.setAttribute('aria-hidden', 'true');
+        head.appendChild(pill);
+      }
       pill.style.left = left;
-      pill.textContent = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).replace(/\s?([AP])M$/i, (_, p) => p.toLowerCase());
+      pill.textContent = now
+        .toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+        .replace(/\s?([AP])M$/i, (_, p) => p.toLowerCase());
       // An hour label the pill would cover (e.g. "Noon" around midday) steps aside.
       const box = pill.getBoundingClientRect();
       for (const label of head.querySelectorAll('.time-head.labeled span')) {
@@ -566,7 +894,10 @@
     const body = $('.grid-body');
     if (!body) return;
     // Edits repaint rows; put the marker back if a repaint removed it.
-    gridObserver = new MutationObserver(() => { const row = $('.grid-row.today'); if (row && !row.querySelector('.now-line')) requestAnimationFrame(placeNow); });
+    gridObserver = new MutationObserver(() => {
+      const row = $('.grid-row.today');
+      if (row && !row.querySelector('.now-line')) requestAnimationFrame(placeNow);
+    });
     gridObserver.observe(body, { childList: true, subtree: true });
   }
 
@@ -593,7 +924,7 @@
      but pages can cross them. Alt+↑/↓ moves the focused page. The order is kept
      in preferences.sidebarOrder; Ctrl+1…6 stay tied to their pages. */
   const nav = $('.side-nav');
-  const tokenOf = el => el.matches('.nav-button') ? el.dataset.view : `label:${el.textContent.trim()}`;
+  const tokenOf = el => (el.matches('.nav-button') ? el.dataset.view : `label:${el.textContent.trim()}`);
   const movable = () => [...nav.children].filter(el => el.matches('.nav-button, .side-label'));
   // Hidden pages and labels have no box, so drag geometry uses only what is on screen.
   const visibleMovable = () => movable().filter(el => !el.hidden && el.offsetHeight > 0);
@@ -601,7 +932,10 @@
     const order = appState()?.preferences?.sidebarOrder;
     if (!Array.isArray(order) || !order.length) return;
     const items = movable();
-    const rank = el => { const i = order.indexOf(tokenOf(el)); return i < 0 ? order.length + items.indexOf(el) : i; };
+    const rank = el => {
+      const i = order.indexOf(tokenOf(el));
+      return i < 0 ? order.length + items.indexOf(el) : i;
+    };
     const sorted = [...items].sort((a, b) => rank(a) - rank(b));
     if (sorted.every((el, i) => el === items[i])) return;
     sorted.forEach(el => nav.appendChild(el));
@@ -634,14 +968,21 @@
   nav.addEventListener('pointermove', event => {
     if (!reorder || event.pointerId !== reorder.pointerId) return;
     const dy = event.clientY - reorder.startY;
-    if (!reorder.started) { if (Math.abs(dy) < 4) return; beginReorder(); }
-    const items = reorder.items, me = items[reorder.from];
-    const minDy = items[0].top - me.top, maxDy = items.at(-1).top + items.at(-1).height - me.top - me.height;
+    if (!reorder.started) {
+      if (Math.abs(dy) < 4) return;
+      beginReorder();
+    }
+    const items = reorder.items,
+      me = items[reorder.from];
+    const minDy = items[0].top - me.top,
+      maxDy = items.at(-1).top + items.at(-1).height - me.top - me.height;
     const clamped = Math.max(minDy - 6, Math.min(maxDy + 6, dy));
     reorder.button.style.transform = `translateY(${clamped}px) scale(1.03)`;
     const center = me.top + clamped + me.height / 2;
     let to = 0;
-    items.forEach((item, i) => { if (i !== reorder.from && center > item.top + item.height / 2) to = i < reorder.from ? i + 1 : i; });
+    items.forEach((item, i) => {
+      if (i !== reorder.from && center > item.top + item.height / 2) to = i < reorder.from ? i + 1 : i;
+    });
     if (center < items[0].top + items[0].height / 2) to = 0;
     // Pages always sit under a section label, never above the first one.
     const floor = items[0].el.matches('.side-label') && reorder.from !== 0 ? 1 : 0;
@@ -659,7 +1000,8 @@
     reorder = null;
     if (!state?.started) return;
     nav.releasePointerCapture?.(state.pointerId);
-    const items = state.items, me = items[state.from];
+    const items = state.items,
+      me = items[state.from];
     const to = commit ? state.to : state.from;
     // Glide the lifted page into its slot, then commit the DOM order.
     let target = 0;
@@ -667,36 +1009,65 @@
     else if (to < state.from) target = items[to].top - me.top;
     state.button.style.transition = SETTLE;
     state.button.style.transform = `translateY(${target}px)`;
-    if (!commit) items.forEach(item => { if (item.el !== state.button) item.el.style.transform = ''; });
+    if (!commit)
+      items.forEach(item => {
+        if (item.el !== state.button) item.el.style.transform = '';
+      });
     setTimeout(() => {
-      for (const { el } of items) { el.style.transition = 'none'; el.style.transform = ''; }
+      for (const { el } of items) {
+        el.style.transition = 'none';
+        el.style.transform = '';
+      }
       state.button.classList.remove('lifted');
       // Move only the dragged page, next to its new visible neighbour, so hidden pages keep their places.
       if (to > state.from) items[to].el.after(state.button);
       else if (to < state.from) items[to].el.before(state.button);
       nav.classList.remove('reordering');
-      requestAnimationFrame(() => { for (const { el } of items) el.style.transition = ''; });
-      if (to !== state.from) saveOrder(); else moveSelection();
+      requestAnimationFrame(() => {
+        for (const { el } of items) el.style.transition = '';
+      });
+      if (to !== state.from) saveOrder();
+      else moveSelection();
     }, 230);
     // The release is not a click on the page that was moved.
-    const swallow = e => { e.stopPropagation(); e.preventDefault(); };
+    const swallow = e => {
+      e.stopPropagation();
+      e.preventDefault();
+    };
     document.addEventListener('click', swallow, { capture: true, once: true });
     setTimeout(() => document.removeEventListener('click', swallow, true), 60);
   }
-  nav.addEventListener('pointerup', event => { if (reorder && event.pointerId === reorder.pointerId) { if (reorder.started) finishReorder(true); else reorder = null; } });
+  nav.addEventListener('pointerup', event => {
+    if (reorder && event.pointerId === reorder.pointerId) {
+      if (reorder.started) finishReorder(true);
+      else reorder = null;
+    }
+  });
   nav.addEventListener('pointercancel', () => finishReorder(false));
-  document.addEventListener('keydown', event => {
-    if (reorder?.started && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finishReorder(false); return; }
-    const button = event.target instanceof Element ? event.target.closest('.side-nav .nav-button') : null;
-    if (!button || !event.altKey || !/^Arrow(Up|Down)$/.test(event.key)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const items = movable(), i = items.indexOf(button), j = event.key === 'ArrowUp' ? i - 1 : i + 1;
-    if (j < 0 || j >= items.length) return;
-    if (event.key === 'ArrowUp') nav.insertBefore(button, items[j]); else nav.insertBefore(items[j], button);
-    button.focus();
-    saveOrder();
-  }, true);
+  document.addEventListener(
+    'keydown',
+    event => {
+      if (reorder?.started && event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        finishReorder(false);
+        return;
+      }
+      const button = event.target instanceof Element ? event.target.closest('.side-nav .nav-button') : null;
+      if (!button || !event.altKey || !/^Arrow(Up|Down)$/.test(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const items = movable(),
+        i = items.indexOf(button),
+        j = event.key === 'ArrowUp' ? i - 1 : i + 1;
+      if (j < 0 || j >= items.length) return;
+      if (event.key === 'ArrowUp') nav.insertBefore(button, items[j]);
+      else nav.insertBefore(items[j], button);
+      button.focus();
+      saveOrder();
+    },
+    true,
+  );
 
   /* ---- wiring ---- */
   let queued = false;
@@ -718,17 +1089,34 @@
     });
   }
   new MutationObserver(update).observe($('#app'), { childList: true });
-  new MutationObserver(update).observe(document.body, { attributes: true, attributeFilter: ['data-page', 'data-compact-nav'] });
+  new MutationObserver(update).observe(document.body, {
+    attributes: true,
+    attributeFilter: ['data-page', 'data-compact-nav'],
+  });
   // Showing or hiding the activities pane (or the calendar) changes no markup, so
   // only the pane flag needs refreshing.
-  new MutationObserver(updateRailFlag).observe(document.body, { attributes: true, attributeFilter: ['data-activity-rail', 'class'] });
+  new MutationObserver(updateRailFlag).observe(document.body, {
+    attributes: true,
+    attributeFilter: ['data-activity-rail', 'class'],
+  });
   let glanceQueued = false;
   new MutationObserver(() => {
     if (glanceQueued) return;
     glanceQueued = true;
-    requestAnimationFrame(() => { glanceQueued = false; renderGlance(); });
+    requestAnimationFrame(() => {
+      glanceQueued = false;
+      renderGlance();
+    });
   }).observe($('#save-state'), { childList: true, characterData: true, subtree: true });
-  $('#sidebar').addEventListener('transitionend', event => { if (event.propertyName === 'width') { moveSelection(); window.dispatchEvent(new Event('resize')); } });
-  setInterval(() => { renderGlance(); placeNow(); }, 30000);
+  $('#sidebar').addEventListener('transitionend', event => {
+    if (event.propertyName === 'width') {
+      moveSelection();
+      window.dispatchEvent(new Event('resize'));
+    }
+  });
+  setInterval(() => {
+    renderGlance();
+    placeNow();
+  }, 30000);
   update();
 })();

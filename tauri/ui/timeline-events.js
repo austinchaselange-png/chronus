@@ -5,25 +5,38 @@
 // selects that time and opens the activity picker, so an event can be logged in
 // one step. Settings › Timeline › Cells › Show calendar events turns it off.
 (function () {
-  const esc = v => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+  const esc = v =>
+    String(v ?? '').replace(
+      /[&<>"']/g,
+      ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
+    );
   const appState = () => (typeof state !== 'undefined' && state?.days ? state : null);
   const GRID_VIEWS = ['tracker', 'monthly', 'range'];
-  const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const dayKey = d =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const time = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const asked = new Set();
 
   function enabled() {
     const s = appState();
-    return s && s.preferences.calendarOnTimeline !== false && window.ChronoCalendar?.connected?.() && GRID_VIEWS.includes(document.body.dataset.page);
+    return (
+      s &&
+      s.preferences.calendarOnTimeline !== false &&
+      window.ChronoCalendar?.connected?.() &&
+      GRID_VIEWS.includes(document.body.dataset.page)
+    );
   }
 
   // Timed events on one date, as half-hour ranges clipped to that day.
   function blocksFor(date, events) {
     const out = [];
-    const dayStart = new Date(`${date}T00:00:00`), dayEnd = new Date(dayStart); dayEnd.setDate(dayEnd.getDate() + 1);
+    const dayStart = new Date(`${date}T00:00:00`),
+      dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayEnd.getDate() + 1);
     for (const e of events) {
       if (e.allDay || e.declined) continue;
-      const s = new Date(e.start), en = new Date(e.end);
+      const s = new Date(e.start),
+        en = new Date(e.end);
       if (!(s < dayEnd && en > dayStart)) continue;
       if (en <= Date.now()) continue; // finished events disappear
       for (const { from, to } of window.ChronoCalendar.slotRanges(date, s, en)) {
@@ -40,7 +53,11 @@
     const rows = [...document.querySelectorAll('.grid-row[data-grid-date]')];
     if (!rows.length) return;
     // Make sure the months on screen are loaded.
-    for (const key of new Set(rows.map(r => r.dataset.gridDate.slice(0, 7)))) if (!asked.has(key)) { asked.add(key); window.ChronoCalendar.ensure?.(key); }
+    for (const key of new Set(rows.map(r => r.dataset.gridDate.slice(0, 7))))
+      if (!asked.has(key)) {
+        asked.add(key);
+        window.ChronoCalendar.ensure?.(key);
+      }
     const events = window.ChronoCalendar.events() || [];
     if (!events.length) return;
     for (const row of rows) {
@@ -52,7 +69,9 @@
         el.style.setProperty('--c', e.color || 'var(--t-blue)');
         el.style.left = `calc(var(--day-col) + var(--date-col) + var(--slot-w, var(--slot)) * ${from})`;
         el.style.width = `calc(var(--slot-w, var(--slot)) * ${to - from + 1})`;
-        el.dataset.date = date; el.dataset.from = from; el.dataset.to = to;
+        el.dataset.date = date;
+        el.dataset.from = from;
+        el.dataset.to = to;
         el.title = `${e.title}\n${time(s)} – ${time(en)}${e.location ? `\n${e.location}` : ''}\nClick to log this time`;
         el.setAttribute('aria-label', `${esc(e.title)}, ${time(s)} to ${time(en)}. Log this time.`);
         row.appendChild(el);
@@ -60,15 +79,24 @@
     }
   }
   let queued = false;
-  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(paint); } };
+  const queue = () => {
+    if (!queued) {
+      queued = true;
+      requestAnimationFrame(paint);
+    }
+  };
 
-  document.addEventListener('click', e => {
-    const b = e.target.closest('.cal-block');
-    if (!b) return;
-    e.preventDefault();
-    e.stopPropagation();
-    window.selectSlots?.(b.dataset.date, Number(b.dataset.from), Number(b.dataset.to), { pick: true });
-  }, true);
+  document.addEventListener(
+    'click',
+    e => {
+      const b = e.target.closest('.cal-block');
+      if (!b) return;
+      e.preventDefault();
+      e.stopPropagation();
+      window.selectSlots?.(b.dataset.date, Number(b.dataset.from), Number(b.dataset.to), { pick: true });
+    },
+    true,
+  );
   window.addEventListener('chrono:calendar', queue);
   const app = document.getElementById('app');
   if (app) new MutationObserver(queue).observe(app, { childList: true });
@@ -79,12 +107,16 @@
     const body = document.querySelector('.grid-body');
     if (body && bodyObserver?.target !== body) {
       bodyObserver?.disconnect();
-      const ob = new MutationObserver(m => { if (m.some(x => [...x.addedNodes].some(n => n.classList?.contains('grid-row')))) queue(); });
+      const ob = new MutationObserver(m => {
+        if (m.some(x => [...x.addedNodes].some(n => n.classList?.contains('grid-row')))) queue();
+      });
       ob.observe(body, { childList: true });
       bodyObserver = { target: body, disconnect: () => ob.disconnect() };
       queue();
     }
   }, 1000);
-  setInterval(() => { if (!document.hidden) queue(); }, 60000); // finished events drop off
+  setInterval(() => {
+    if (!document.hidden) queue();
+  }, 60000); // finished events drop off
   window.ChronoTimelineEvents = { refresh: queue };
 })();

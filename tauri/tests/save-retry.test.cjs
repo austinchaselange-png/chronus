@@ -8,10 +8,15 @@ const SaveRetry = require('../ui/save-retry.js');
 
 // A fake clock: timers run only when the test advances time.
 function clock() {
-  let now = 0, next = 1;
+  let now = 0,
+    next = 1;
   const timers = new Map();
   return {
-    setTimer: (fn, ms) => { const id = next++; timers.set(id, { at: now + ms, fn }); return id; },
+    setTimer: (fn, ms) => {
+      const id = next++;
+      timers.set(id, { at: now + ms, fn });
+      return id;
+    },
     clearTimer: id => timers.delete(id),
     async advance(ms) {
       const until = now + ms;
@@ -35,28 +40,38 @@ function harness(failures) {
   let remaining = failures;
   const retry = SaveRetry.create({
     isPending: () => page.pending,
-    onFirstFailure: () => { page.toasts += 1; },
-    setTimer: c.setTimer, clearTimer: c.clearTimer,
+    onFirstFailure: () => {
+      page.toasts += 1;
+    },
+    setTimer: c.setTimer,
+    clearTimer: c.clearTimer,
     retry: async () => persist(),
   });
   async function persist() {
     page.calls.push(c);
-    if (remaining > 0) { remaining -= 1; retry.failed(); return false; }
-    page.onDisk = true; page.pending = false; retry.succeeded(); return true;
+    if (remaining > 0) {
+      remaining -= 1;
+      retry.failed();
+      return false;
+    }
+    page.onDisk = true;
+    page.pending = false;
+    retry.succeeded();
+    return true;
   }
   return { c, page, retry, persist };
 }
 
 test('a save that is rejected twice then accepted lands without a further edit', async () => {
   const { c, page, persist } = harness(2);
-  await persist();                       // the edit's own save: fails
+  await persist(); // the edit's own save: fails
   assert.equal(page.onDisk, false);
   assert.equal(page.toasts, 1);
   assert.deepEqual(c.pending(), [2000]);
-  await c.advance(2000);                 // first retry: fails
+  await c.advance(2000); // first retry: fails
   assert.equal(page.onDisk, false);
   assert.deepEqual(c.pending(), [5000]);
-  await c.advance(5000);                 // second retry: succeeds
+  await c.advance(5000); // second retry: succeeds
   assert.equal(page.onDisk, true);
   assert.equal(page.pending, false);
   assert.equal(page.calls.length, 3);
@@ -68,14 +83,18 @@ test('backoff is 2 s, 5 s, 15 s, then every 30 s', async () => {
   const { c, persist } = harness(100);
   await persist();
   const seen = [];
-  for (let i = 0; i < 6; i++) { const [d] = c.pending(); seen.push(d); await c.advance(d); }
+  for (let i = 0; i < 6; i++) {
+    const [d] = c.pending();
+    seen.push(d);
+    await c.advance(d);
+  }
   assert.deepEqual(seen, [2000, 5000, 15000, 30000, 30000, 30000]);
 });
 
 test('no retry runs once the edit is saved some other way', async () => {
   const { c, page, persist } = harness(1);
   await persist();
-  page.pending = false;                  // e.g. the next edit's save carried it
+  page.pending = false; // e.g. the next edit's save carried it
   await c.advance(60000);
   assert.equal(page.calls.length, 1);
 });

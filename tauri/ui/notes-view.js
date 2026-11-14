@@ -33,7 +33,11 @@ function notesMatching(entries, query) {
   if (!q) return entries;
   return entries.filter(entry => {
     const activity = cat(entry.code)?.name || '';
-    return entry.note.toLowerCase().includes(q) || activity.toLowerCase().includes(q) || dateLabel(entry.date).toLowerCase().includes(q);
+    return (
+      entry.note.toLowerCase().includes(q) ||
+      activity.toLowerCase().includes(q) ||
+      dateLabel(entry.date).toLowerCase().includes(q)
+    );
   });
 }
 
@@ -43,7 +47,8 @@ function noteLength(entry) {
 }
 
 function noteRowHTML(entry, query) {
-  const c = cat(entry.code), color = c && entry.code !== 'X' ? uiColor(c.color) : null;
+  const c = cat(entry.code),
+    color = c && entry.code !== 'X' ? uiColor(c.color) : null;
   const name = entry.code === 'X' ? 'Not tracked' : c?.name || 'Unlogged';
   const time = `${slotLabels[entry.start]}–${slotLabels[entry.end + 1] || '12:00 AM'}`;
   return `<button type="button" class="nv-row" data-note-open="${esc(entry.date)}|${entry.start}" style="--note-tint:${color || 'var(--label-3)'}">
@@ -57,8 +62,11 @@ function noteRowHTML(entry, query) {
 function highlight(text, query) {
   const q = query.trim();
   if (!q) return esc(text);
-  const lower = text.toLowerCase(), needle = q.toLowerCase();
-  let out = '', at = 0, hit;
+  const lower = text.toLowerCase(),
+    needle = q.toLowerCase();
+  let out = '',
+    at = 0,
+    hit;
   while ((hit = lower.indexOf(needle, at)) >= 0) {
     out += esc(text.slice(at, hit)) + `<mark>${esc(text.slice(hit, hit + q.length))}</mark>`;
     at = hit + q.length;
@@ -67,12 +75,20 @@ function highlight(text, query) {
 }
 
 function notesListHTML() {
-  const all = collectNotes(), matches = notesMatching(all, notesQuery), shown = matches.slice(0, notesLimit);
+  const all = collectNotes(),
+    matches = notesMatching(all, notesQuery),
+    shown = matches.slice(0, notesLimit);
   if (!all.length) {
-    return emptyPageCard('No notes yet', `Select time on the Timeline, then press <kbd>${esc(shortcutLabel('Alt+N'))}</kbd> or right-click and choose Add Note. Notes you write show up here, searchable.`, '<button class="button primary" data-go-view="tracker">Open the Timeline</button>');
+    return emptyPageCard(
+      'No notes yet',
+      `Select time on the Timeline, then press <kbd>${esc(shortcutLabel('Alt+N'))}</kbd> or right-click and choose Add Note. Notes you write show up here, searchable.`,
+      '<button class="button primary" data-go-view="tracker">Open the Timeline</button>',
+    );
   }
-  if (!matches.length) return `<div class="nv-empty"><strong>No matches</strong><span>Nothing in your notes matches “${esc(notesQuery.trim())}”.</span></div>`;
-  let html = '', lastDate = null;
+  if (!matches.length)
+    return `<div class="nv-empty"><strong>No matches</strong><span>Nothing in your notes matches “${esc(notesQuery.trim())}”.</span></div>`;
+  let html = '',
+    lastDate = null;
   for (const entry of shown) {
     if (entry.date !== lastDate) {
       if (lastDate) html += '</div></section>';
@@ -83,27 +99,50 @@ function notesListHTML() {
     html += noteRowHTML(entry, notesQuery);
   }
   html += '</div></section>';
-  if (matches.length > shown.length) html += `<div class="nv-more"><button type="button" class="button" id="nv-more">Show ${Math.min(NOTES_STEP, matches.length - shown.length)} More</button></div>`;
+  if (matches.length > shown.length)
+    html += `<div class="nv-more"><button type="button" class="button" id="nv-more">Show ${Math.min(NOTES_STEP, matches.length - shown.length)} More</button></div>`;
   return html;
 }
 
 function renderNotesV3() {
-  const all = collectNotes(), days = new Set(all.map(e => e.date)).size;
-  const sub = all.length ? `${all.length} note${all.length === 1 ? '' : 's'} across ${days} day${days === 1 ? '' : 's'}` : 'What you wrote about your time';
+  const all = collectNotes(),
+    days = new Set(all.map(e => e.date)).size;
+  const sub = all.length
+    ? `${all.length} note${all.length === 1 ? '' : 's'} across ${days} day${days === 1 ? '' : 's'}`
+    : 'What you wrote about your time';
   return `<div class="page notes-page"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-tan)">${icon('notes', 18)}</span>Notes</h1><div class="page-sub">${esc(sub)}</div></div>
     <label class="search-field nv-search">${icon('search', 14)}<input id="nv-search" type="search" placeholder="Search notes" aria-label="Search notes" value="${esc(notesQuery)}"></label></header>
     <div id="nv-results">${notesListHTML()}</div></div>`;
 }
 
 function bindNotes() {
-  const search = document.getElementById('nv-search'), results = document.getElementById('nv-results');
+  const search = document.getElementById('nv-search'),
+    results = document.getElementById('nv-results');
   if (!search || !results) return;
   let timer = null;
   // Only the list redraws while typing, never the page around the search box.
-  search.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => { notesQuery = search.value; notesLimit = NOTES_STEP; results.innerHTML = notesListHTML(); }, 60); });
-  search.addEventListener('keydown', e => { if (e.key === 'Escape' && search.value) { e.stopPropagation(); search.value = ''; notesQuery = ''; results.innerHTML = notesListHTML(); } });
+  search.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      notesQuery = search.value;
+      notesLimit = NOTES_STEP;
+      results.innerHTML = notesListHTML();
+    }, 60);
+  });
+  search.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && search.value) {
+      e.stopPropagation();
+      search.value = '';
+      notesQuery = '';
+      results.innerHTML = notesListHTML();
+    }
+  });
   results.addEventListener('click', e => {
-    if (e.target.closest('#nv-more')) { notesLimit += NOTES_STEP; results.innerHTML = notesListHTML(); return; }
+    if (e.target.closest('#nv-more')) {
+      notesLimit += NOTES_STEP;
+      results.innerHTML = notesListHTML();
+      return;
+    }
     const row = e.target.closest('[data-note-open]');
     if (row) openNoteInTimeline(...row.dataset.noteOpen.split('|'));
   });
@@ -111,16 +150,21 @@ function bindNotes() {
 
 // Opens the Timeline at a note's first half-hour with that note's editor open.
 async function openNoteInTimeline(date, start) {
-  const days = trackerDays(), at = days.findIndex(d => d.date === date);
+  const days = trackerDays(),
+    at = days.findIndex(d => d.date === date);
   if (at < 0) {
-    if (timelineStart() && date < timelineStart()) toast(`That note is before your Timeline start date (${dateLabel(timelineStart())}). Change it in Settings › Timeline.`);
+    if (timelineStart() && date < timelineStart())
+      toast(
+        `That note is before your Timeline start date (${dateLabel(timelineStart())}). Change it in Settings › Timeline.`,
+      );
     return;
   }
   // Make sure the day is painted: the Timeline starts with recent days only.
   timelineWindow = Math.max(timelineWindow, days.length - at + 2);
   await switchView('tracker');
   if (currentView !== 'tracker') return;
-  const key = `${date}|${start}`, cell = cellByKey(key);
+  const key = `${date}|${start}`,
+    cell = cellByKey(key);
   if (!cell) return;
   cell.scrollIntoView({ block: 'center', inline: 'nearest' });
   selection = new Set([key]);

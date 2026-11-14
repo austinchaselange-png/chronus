@@ -10,7 +10,15 @@
   // Page functions are top-level declarations in classic scripts, so they are
   // properties of window; looked up at click time, never captured. (Not eval:
   // the app's content security policy blocks it, which left these menus dead.)
-  const call = (name, ...args) => { try { const fn = window[name]; if (typeof fn === 'function') return fn(...args); console.error(`Menu action ${name} is missing`); } catch (error) { console.error(error); } };
+  const call = (name, ...args) => {
+    try {
+      const fn = window[name];
+      if (typeof fn === 'function') return fn(...args);
+      console.error(`Menu action ${name} is missing`);
+    } catch (error) {
+      console.error(error);
+    }
+  };
   const appState = () => (typeof state !== 'undefined' && state && state.days ? state : null);
   const key = spec => (typeof shortcutLabel === 'function' ? shortcutLabel(spec) : spec);
   const page = () => document.body.dataset.page;
@@ -19,14 +27,25 @@
   const click = id => document.getElementById(id)?.click();
   const view = name => () => call('switchView', name);
 
-  const checkIcon = '<svg class="mi-check" viewBox="0 0 14 14" aria-hidden="true"><path d="m3 7.4 2.6 2.6L11 4.4"/></svg>';
+  const checkIcon =
+    '<svg class="mi-check" viewBox="0 0 14 14" aria-hidden="true"><path d="m3 7.4 2.6 2.6L11 4.4"/></svg>';
   const SEP = 'sep';
   const MENUS = {
     File: () => [
       { label: 'Export Backup…', run: () => call('exportBackup') },
       { label: 'Restore from Backup…', run: () => call('restoreBackup') },
       SEP,
-      { label: 'Create Recovery Point', run: async () => { try { await Storage.createRecoveryPoint(); call('toast', 'Protected recovery point created'); } catch (error) { call('toast', 'Could not create a recovery point'); } } },
+      {
+        label: 'Create Recovery Point',
+        run: async () => {
+          try {
+            await Storage.createRecoveryPoint();
+            call('toast', 'Protected recovery point created');
+          } catch (error) {
+            call('toast', 'Could not create a recovery point');
+          }
+        },
+      },
       { label: 'Open Recovery Folder', run: () => desktop.openRecoveryFolder && desktop.openRecoveryFolder() },
       SEP,
       { label: 'Settings…', shortcut: 'Mod+,', run: () => call('openSettings') },
@@ -38,12 +57,23 @@
       const hist = typeof editHistory !== 'undefined' ? editHistory : null;
       return [
         { label: 'Undo', shortcut: 'Mod+Z', disabled: !(hist && hist.undo.length), run: () => call('undoEdit') },
-        { label: 'Redo', shortcut: isMac ? 'Shift+Mod+Z' : 'Mod+Y', disabled: !(hist && hist.redo.length), run: () => call('redoEdit') },
+        {
+          label: 'Redo',
+          shortcut: isMac ? 'Shift+Mod+Z' : 'Mod+Y',
+          disabled: !(hist && hist.redo.length),
+          run: () => call('redoEdit'),
+        },
         SEP,
         { label: 'Copy Cells', shortcut: 'Mod+C', run: () => call('copySelection') },
         { label: 'Paste Cells', shortcut: 'Mod+V', run: () => call('pasteSelection') },
         SEP,
-        { label: 'Go to Today', run: () => { if (RAIL_PAGES.includes(page())) call('scrollToToday', 'smooth'); else view('tracker')(); } },
+        {
+          label: 'Go to Today',
+          run: () => {
+            if (RAIL_PAGES.includes(page())) call('scrollToToday', 'smooth');
+            else view('tracker')();
+          },
+        },
       ];
     },
     View: () => {
@@ -51,22 +81,81 @@
       const compact = document.body.dataset.compactNav === 'true';
       const railOn = !s || s.preferences.showActivityRail !== false;
       const calOn = document.body.classList.contains('cal-open');
-      const v = (label, name, n) => ({ label, shortcut: n ? `Mod+${n}` : '', checked: page() === name, run: view(name) });
-      const scale = delta => () => { const cur = Number(s?.preferences.textScale) || 100; call('setPreference', 'textScale', Math.max(80, Math.min(140, delta === 0 ? 100 : cur + delta)), { rerender: true }); };
+      const v = (label, name, n) => ({
+        label,
+        shortcut: n ? `Mod+${n}` : '',
+        checked: page() === name,
+        run: view(name),
+      });
+      const scale = delta => () => {
+        const cur = Number(s?.preferences.textScale) || 100;
+        call('setPreference', 'textScale', Math.max(80, Math.min(140, delta === 0 ? 100 : cur + delta)), {
+          rerender: true,
+        });
+      };
       return [
-        v('Timeline', 'tracker', 1), v('Month', 'monthly', 2), v('Range', 'range', 3), v('Upcoming', 'events', 6),
-        v('Overview', 'dashboard', 4), v('Insights', 'analysis', 5), v('Notes', 'notes', 7), v('Weekly Review', 'review', 8),
+        v('Timeline', 'tracker', 1),
+        v('Month', 'monthly', 2),
+        v('Range', 'range', 3),
+        v('Upcoming', 'events', 6),
+        v('Overview', 'dashboard', 4),
+        v('Insights', 'analysis', 5),
+        v('Notes', 'notes', 7),
+        v('Weekly Review', 'review', 8),
         SEP,
         { label: 'Sidebar', shortcut: 'Mod+\\', checked: !compact, run: () => click('sidebar-toggle') },
-        { label: 'Activities', checked: railOn && RAIL_PAGES.includes(page()) && !(document.body.dataset.railMode !== 'separate' && ['cal-open', 'things-open', 'macro-open'].some(c => document.body.classList.contains(c))), disabled: !RAIL_PAGES.includes(page()), run: () => click('toggle-activities') },
+        {
+          label: 'Activities',
+          checked:
+            railOn &&
+            RAIL_PAGES.includes(page()) &&
+            !(
+              document.body.dataset.railMode !== 'separate' &&
+              ['cal-open', 'things-open', 'macro-open'].some(c => document.body.classList.contains(c))
+            ),
+          disabled: !RAIL_PAGES.includes(page()),
+          run: () => click('toggle-activities'),
+        },
         { label: 'Calendar', shortcut: 'Ctrl+Alt+C', checked: calOn, run: () => click('toggle-calendar') },
-        ...(window.ChronoPanels?.isOn('things') ? [{ label: 'Things', shortcut: 'Ctrl+Alt+T', checked: document.body.classList.contains('things-open'), run: () => click('toggle-things') }] : []),
-        ...(window.ChronoPanels?.isOn('macrotrack') ? [{ label: 'MacroTrack', shortcut: 'Ctrl+Alt+M', checked: document.body.classList.contains('macro-open'), run: () => click('toggle-macro') }] : []),
+        ...(window.ChronoPanels?.isOn('things')
+          ? [
+              {
+                label: 'Things',
+                shortcut: 'Ctrl+Alt+T',
+                checked: document.body.classList.contains('things-open'),
+                run: () => click('toggle-things'),
+              },
+            ]
+          : []),
+        ...(window.ChronoPanels?.isOn('macrotrack')
+          ? [
+              {
+                label: 'MacroTrack',
+                shortcut: 'Ctrl+Alt+M',
+                checked: document.body.classList.contains('macro-open'),
+                run: () => click('toggle-macro'),
+              },
+            ]
+          : []),
         SEP,
-        { label: 'Larger Text', shortcut: 'Mod+=', run: scale(10) }, { label: 'Smaller Text', shortcut: 'Mod+-', run: scale(-10) }, { label: 'Actual Size', shortcut: 'Mod+0', run: scale(0) },
+        { label: 'Larger Text', shortcut: 'Mod+=', run: scale(10) },
+        { label: 'Smaller Text', shortcut: 'Mod+-', run: scale(-10) },
+        { label: 'Actual Size', shortcut: 'Mod+0', run: scale(0) },
         SEP,
-        { label: 'Full Screen', shortcut: 'F11', checked: !!window.chronoWindowState?.fullscreen, disabled: !desktop.windowControl, run: () => desktop.windowControl('fullscreen') },
-        { label: 'Keep on Top', shortcut: 'Ctrl+Alt+P', checked: !!window.chronoWindowState?.onTop, disabled: !desktop.windowControl, run: () => desktop.windowControl('on-top') },
+        {
+          label: 'Full Screen',
+          shortcut: 'F11',
+          checked: !!window.chronoWindowState?.fullscreen,
+          disabled: !desktop.windowControl,
+          run: () => desktop.windowControl('fullscreen'),
+        },
+        {
+          label: 'Keep on Top',
+          shortcut: 'Ctrl+Alt+P',
+          checked: !!window.chronoWindowState?.onTop,
+          disabled: !desktop.windowControl,
+          run: () => desktop.windowControl('on-top'),
+        },
         { label: 'Maximize / Restore', run: () => desktop.windowControl && desktop.windowControl('zoom') },
       ];
     },
@@ -74,32 +163,63 @@
       { label: 'Keyboard Shortcuts', shortcut: '?', run: () => call('showShortcuts') },
       { label: 'Google Drive Sync Settings', run: () => call('openSettings', 'sync') },
       SEP,
-      { label: 'About Chronus', run: async () => {
-        let version = ''; try { version = await desktop.getVersion(); } catch {}
-        call('showDialog', { title: 'Chronus', message: version ? `Version ${version}` : 'Chronus', detail: 'A private time tracker: half-hour cells, notes, moods and recovery points, kept on this computer and synced to your own Google Drive.' });
-      } },
+      {
+        label: 'About Chronus',
+        run: async () => {
+          let version = '';
+          try {
+            version = await desktop.getVersion();
+          } catch {}
+          call('showDialog', {
+            title: 'Chronus',
+            message: version ? `Version ${version}` : 'Chronus',
+            detail:
+              'A private time tracker: half-hour cells, notes, moods and recovery points, kept on this computer and synced to your own Google Drive.',
+          });
+        },
+      },
     ],
   };
 
   const bar = $('#menubar');
-  bar.innerHTML = Object.keys(MENUS).map(name => `<button type="button" class="menu-btn" data-menu="${name}" aria-haspopup="menu" aria-expanded="false">${name}</button>`).join('');
-  let pop = null, openName = null, entries = [];
+  bar.innerHTML = Object.keys(MENUS)
+    .map(
+      name =>
+        `<button type="button" class="menu-btn" data-menu="${name}" aria-haspopup="menu" aria-expanded="false">${name}</button>`,
+    )
+    .join('');
+  let pop = null,
+    openName = null,
+    entries = [];
 
   function close() {
-    pop?.remove(); pop = null;
-    if (openName) { const b = bar.querySelector(`[data-menu="${openName}"]`); b?.classList.remove('open'); b?.setAttribute('aria-expanded', 'false'); }
+    pop?.remove();
+    pop = null;
+    if (openName) {
+      const b = bar.querySelector(`[data-menu="${openName}"]`);
+      b?.classList.remove('open');
+      b?.setAttribute('aria-expanded', 'false');
+    }
     openName = null;
   }
   function open(name) {
     if (openName === name) return;
     close();
     const btn = bar.querySelector(`[data-menu="${name}"]`);
-    openName = name; btn.classList.add('open'); btn.setAttribute('aria-expanded', 'true');
+    openName = name;
+    btn.classList.add('open');
+    btn.setAttribute('aria-expanded', 'true');
     entries = MENUS[name]();
     pop = document.createElement('div');
-    pop.className = 'menu-pop'; pop.setAttribute('role', 'menu');
-    pop.innerHTML = entries.map((item, i) => item === SEP ? '<div class="menu-sep" role="separator"></div>'
-      : `<button type="button" role="menuitem" class="menu-item${item.checked ? ' checked' : ''}" data-i="${i}" ${item.disabled ? 'disabled' : ''}>${checkIcon}<span>${item.label}</span>${item.shortcut ? `<kbd>${key(item.shortcut)}</kbd>` : '<span></span>'}</button>`).join('');
+    pop.className = 'menu-pop';
+    pop.setAttribute('role', 'menu');
+    pop.innerHTML = entries
+      .map((item, i) =>
+        item === SEP
+          ? '<div class="menu-sep" role="separator"></div>'
+          : `<button type="button" role="menuitem" class="menu-item${item.checked ? ' checked' : ''}" data-i="${i}" ${item.disabled ? 'disabled' : ''}>${checkIcon}<span>${item.label}</span>${item.shortcut ? `<kbd>${key(item.shortcut)}</kbd>` : '<span></span>'}</button>`,
+      )
+      .join('');
     document.body.appendChild(pop);
     const r = btn.getBoundingClientRect();
     pop.style.left = `${Math.max(6, Math.min(r.left, innerWidth - pop.offsetWidth - 6))}px`;
@@ -107,39 +227,62 @@
   }
   const items = () => [...(pop?.querySelectorAll('.menu-item:not(:disabled)') || [])];
   function step(delta) {
-    const list = items(); if (!list.length) return;
+    const list = items();
+    if (!list.length) return;
     const at = list.findIndex(el => el.classList.contains('active'));
     list.forEach(el => el.classList.remove('active'));
     const next = list[at < 0 ? (delta > 0 ? 0 : list.length - 1) : (at + delta + list.length) % list.length];
-    next.classList.add('active'); next.scrollIntoView({ block: 'nearest' });
+    next.classList.add('active');
+    next.scrollIntoView({ block: 'nearest' });
   }
 
   bar.addEventListener('click', event => {
-    const btn = event.target.closest('.menu-btn'); if (!btn) return;
+    const btn = event.target.closest('.menu-btn');
+    if (!btn) return;
     openName === btn.dataset.menu ? close() : open(btn.dataset.menu);
   });
   bar.addEventListener('mouseover', event => {
     const btn = event.target.closest('.menu-btn');
     if (btn && openName && openName !== btn.dataset.menu) open(btn.dataset.menu);
   });
-  document.addEventListener('click', event => {
-    if (!pop) return;
-    const item = event.target.closest('.menu-item');
-    if (item && pop.contains(item)) {
-      if (item.disabled) return;
-      const entry = entries[Number(item.dataset.i)]; close(); entry?.run?.();
-    } else if (!event.target.closest('.menubar')) close();
-  }, true);
+  document.addEventListener(
+    'click',
+    event => {
+      if (!pop) return;
+      const item = event.target.closest('.menu-item');
+      if (item && pop.contains(item)) {
+        if (item.disabled) return;
+        const entry = entries[Number(item.dataset.i)];
+        close();
+        entry?.run?.();
+      } else if (!event.target.closest('.menubar')) close();
+    },
+    true,
+  );
   // Ctrl+Q quits (saving first); closing the window only hides Chronus to the tray.
   document.addEventListener('keydown', event => {
     const mod = isMac ? event.metaKey : event.ctrlKey;
     // Not while typing: a stray Ctrl+Q in a note or a name field shouldn't end the app.
     const typing = event.target?.closest?.('input, textarea, select, [contenteditable="true"]');
-    if (mod && !typing && !event.repeat && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'q' && desktop.windowControl) { event.preventDefault(); desktop.windowControl('quit'); }
+    if (
+      mod &&
+      !typing &&
+      !event.repeat &&
+      !event.altKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === 'q' &&
+      desktop.windowControl
+    ) {
+      event.preventDefault();
+      desktop.windowControl('quit');
+    }
   });
   // Window keys: F11 full screen, Ctrl+Alt+P keep on top, Ctrl+= / Ctrl+- / Ctrl+0 text size.
   document.addEventListener('keydown', event => {
-    if (event.repeat && event.key === 'F11') { event.preventDefault(); return; }
+    if (event.repeat && event.key === 'F11') {
+      event.preventDefault();
+      return;
+    }
     const mod = isMac ? event.metaKey : event.ctrlKey;
     if (event.key === 'F11' && !mod && !event.altKey && !event.shiftKey) {
       event.preventDefault();
@@ -151,33 +294,66 @@
       if (desktop.windowControl) desktop.windowControl('on-top');
       return;
     }
-    const sizeKey = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 }[event.code] ?? { '=': 1, '+': 1, '-': -1, '_': -1, '0': 0 }[event.key];
+    const sizeKey =
+      { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1, Digit0: 0, Numpad0: 0 }[event.code] ??
+      { '=': 1, '+': 1, '-': -1, _: -1, 0: 0 }[event.key];
     if (mod && !event.altKey && sizeKey !== undefined) {
       event.preventDefault();
       if (event.repeat && sizeKey === 0) return;
-      const s = appState(); if (!s) return;
+      const s = appState();
+      if (!s) return;
       const cur = Number(s.preferences.textScale) || 100;
       const next = sizeKey === 0 ? 100 : Math.max(80, Math.min(140, cur + sizeKey * 10));
-      if (next !== cur) { call('setPreference', 'textScale', next, { rerender: true }); call('toast', `Text size ${next}%`); }
+      if (next !== cur) {
+        call('setPreference', 'textScale', next, { rerender: true });
+        call('toast', `Text size ${next}%`);
+      }
     }
   });
-  document.addEventListener('keydown', event => {
-    if (!pop) {
-      // Alt+F / E / V / H open the menus, as in other Windows apps.
-      if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-        const name = { f: 'File', e: 'Edit', v: 'View', h: 'Help' }[event.key.toLowerCase()];
-        if (name) { event.preventDefault(); open(name); step(1); }
+  document.addEventListener(
+    'keydown',
+    event => {
+      if (!pop) {
+        // Alt+F / E / V / H open the menus, as in other Windows apps.
+        if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          const name = { f: 'File', e: 'Edit', v: 'View', h: 'Help' }[event.key.toLowerCase()];
+          if (name) {
+            event.preventDefault();
+            open(name);
+            step(1);
+          }
+        }
+        return;
       }
-      return;
-    }
-    const names = Object.keys(MENUS);
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-    else if (event.key === 'ArrowDown') { event.preventDefault(); step(1); }
-    else if (event.key === 'ArrowUp') { event.preventDefault(); step(-1); }
-    else if (event.key === 'ArrowRight') { event.preventDefault(); open(names[(names.indexOf(openName) + 1) % names.length]); step(1); }
-    else if (event.key === 'ArrowLeft') { event.preventDefault(); open(names[(names.indexOf(openName) + names.length - 1) % names.length]); step(1); }
-    else if (event.key === 'Enter' || event.key === ' ') { const el = pop.querySelector('.menu-item.active'); if (el) { event.preventDefault(); el.click(); } }
-  }, true);
+      const names = Object.keys(MENUS);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        step(1);
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        step(-1);
+      } else if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        open(names[(names.indexOf(openName) + 1) % names.length]);
+        step(1);
+      } else if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        open(names[(names.indexOf(openName) + names.length - 1) % names.length]);
+        step(1);
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        const el = pop.querySelector('.menu-item.active');
+        if (el) {
+          event.preventDefault();
+          el.click();
+        }
+      }
+    },
+    true,
+  );
   window.addEventListener('blur', close);
 
   /* ---- panel buttons ---- */
@@ -189,9 +365,13 @@
   const panelMode = () => document.body.dataset.railMode !== 'separate';
   const otherPanelOpen = () => ['cal-open', 'things-open', 'macro-open'].some(c => document.body.classList.contains(c));
   function toggleActivities() {
-    const s = appState(); if (!s || !RAIL_PAGES.includes(page())) return;
+    const s = appState();
+    if (!s || !RAIL_PAGES.includes(page())) return;
     // No room beside the timeline: the button floats the pane over it instead.
-    if (squeezed()) { setPeek(document.body.dataset.railPeek !== 'true'); return; }
+    if (squeezed()) {
+      setPeek(document.body.dataset.railPeek !== 'true');
+      return;
+    }
     const shown = s.preferences.showActivityRail !== false && !(panelMode() && otherPanelOpen());
     s.preferences.showActivityRail = !shown;
     // Opening it in the shared panel closes whichever panel is there.
@@ -205,44 +385,83 @@
   });
   function syncButtons() {
     const s = appState();
-    const btn = $('#toggle-activities'); if (!btn) return;
+    const btn = $('#toggle-activities');
+    if (!btn) return;
     const usable = RAIL_PAGES.includes(page());
-    const on = squeezed() ? document.body.dataset.railPeek === 'true' : (!s || s.preferences.showActivityRail !== false) && !(panelMode() && otherPanelOpen());
+    const on = squeezed()
+      ? document.body.dataset.railPeek === 'true'
+      : (!s || s.preferences.showActivityRail !== false) && !(panelMode() && otherPanelOpen());
     btn.disabled = !usable;
     btn.setAttribute('aria-pressed', String(usable && on));
     btn.title = usable ? (on ? 'Hide Activities' : 'Show Activities') : 'Activities (Timeline, Month and Range)';
-    const cal = $('#toggle-calendar'); if (cal) cal.setAttribute('aria-pressed', String(document.body.classList.contains('cal-open')));
-    const th = $('#toggle-things'); if (th) th.setAttribute('aria-pressed', String(document.body.classList.contains('things-open')));
-    const mt = $('#toggle-macro'); if (mt) mt.setAttribute('aria-pressed', String(document.body.classList.contains('macro-open')));
+    const cal = $('#toggle-calendar');
+    if (cal) cal.setAttribute('aria-pressed', String(document.body.classList.contains('cal-open')));
+    const th = $('#toggle-things');
+    if (th) th.setAttribute('aria-pressed', String(document.body.classList.contains('things-open')));
+    const mt = $('#toggle-macro');
+    if (mt) mt.setAttribute('aria-pressed', String(document.body.classList.contains('macro-open')));
   }
-  new MutationObserver(syncButtons).observe(document.body, { attributes: true, attributeFilter: ['data-page', 'class', 'data-compact-nav', 'data-activity-rail', 'data-rail-squeezed', 'data-rail-peek', 'data-rail-mode'] });
+  new MutationObserver(syncButtons).observe(document.body, {
+    attributes: true,
+    attributeFilter: [
+      'data-page',
+      'class',
+      'data-compact-nav',
+      'data-activity-rail',
+      'data-rail-squeezed',
+      'data-rail-peek',
+      'data-rail-mode',
+    ],
+  });
 
   /* ---- room for the timeline ----
      When the window (or the calendar) leaves the timeline too little room beside
      the activities pane, the pane folds away by itself; the setting is left
      alone, so it comes back as soon as there is room again. Meanwhile the
      Activities button opens it as a floating panel over the grid. */
-  const FOLD_BELOW = 480, UNFOLD_AT = 540;
+  const FOLD_BELOW = 480,
+    UNFOLD_AT = 540;
   const squeezed = () => document.body.dataset.railSqueezed === 'true';
   function setPeek(on) {
-    if (on) document.body.dataset.railPeek = 'true'; else delete document.body.dataset.railPeek;
+    if (on) document.body.dataset.railPeek = 'true';
+    else delete document.body.dataset.railPeek;
   }
   function checkRoom() {
-    const main = $('.main-col'); if (!main) return;
+    const main = $('.main-col');
+    if (!main) return;
     const rail = parseFloat(getComputedStyle(document.body).getPropertyValue('--chrono-rail-width')) || 240;
     // In panel mode the pane sits outside the sheet, so the sheet is already narrower while it shows.
     const inPanel = panelMode() && !otherPanelOpen() && document.body.dataset.activityRail !== 'hidden';
     const free = main.clientWidth - (inPanel && !squeezed() ? 0 : rail);
     const next = squeezed() ? free < UNFOLD_AT : free < FOLD_BELOW;
     if (next === squeezed()) return;
-    if (next) document.body.dataset.railSqueezed = 'true'; else { delete document.body.dataset.railSqueezed; setPeek(false); }
+    if (next) document.body.dataset.railSqueezed = 'true';
+    else {
+      delete document.body.dataset.railSqueezed;
+      setPeek(false);
+    }
     syncButtons();
   }
-  if ('ResizeObserver' in window && $('.main-col')) new ResizeObserver(() => requestAnimationFrame(checkRoom)).observe($('.main-col'));
-  new MutationObserver(() => requestAnimationFrame(checkRoom)).observe(document.body, { attributes: true, attributeFilter: ['style'] });
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && document.body.dataset.railPeek === 'true' && event.target.closest?.('.activity-rail')) { setPeek(false); event.stopPropagation(); }
-  }, true);
+  if ('ResizeObserver' in window && $('.main-col'))
+    new ResizeObserver(() => requestAnimationFrame(checkRoom)).observe($('.main-col'));
+  new MutationObserver(() => requestAnimationFrame(checkRoom)).observe(document.body, {
+    attributes: true,
+    attributeFilter: ['style'],
+  });
+  document.addEventListener(
+    'keydown',
+    event => {
+      if (
+        event.key === 'Escape' &&
+        document.body.dataset.railPeek === 'true' &&
+        event.target.closest?.('.activity-rail')
+      ) {
+        setPeek(false);
+        event.stopPropagation();
+      }
+    },
+    true,
+  );
   checkRoom();
   syncButtons();
 })();

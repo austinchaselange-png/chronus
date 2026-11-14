@@ -3,7 +3,7 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.ChronoEditorState = api;
 })(typeof globalThis === 'object' ? globalThis : window, function createEditorStateApi() {
-  const copyPoint = point => point ? { row: Number(point.row), slot: Number(point.slot) } : null;
+  const copyPoint = point => (point ? { row: Number(point.row), slot: Number(point.slot) } : null);
 
   function create() {
     return {
@@ -51,7 +51,10 @@
     const rowByDate = new Map((days || []).map((day, row) => [day.date, row]));
     // Accumulate bounds in one pass: spreading a multi-year selection into
     // Math.min/Math.max exceeds the engine's argument limit.
-    let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity;
+    let top = Infinity,
+      bottom = -Infinity,
+      left = Infinity,
+      right = -Infinity;
     for (const key of keys || []) {
       const [date, rawSlot] = String(key).split('|');
       const row = rowByDate.get(date);
@@ -84,8 +87,11 @@
         if (!next.anchorCell || !next.extentCell) {
           next.anchorCell = null;
           next.extentCell = null;
-          if (!['quick-entry', 'filling', 'resizing-rail', 'editing-note', 'context-menu'].includes(next.mode)) next.mode = 'idle';
-        } else if (!['selecting', 'quick-entry', 'filling', 'resizing-rail', 'editing-note', 'context-menu'].includes(next.mode)) {
+          if (!['quick-entry', 'filling', 'resizing-rail', 'editing-note', 'context-menu'].includes(next.mode))
+            next.mode = 'idle';
+        } else if (
+          !['selecting', 'quick-entry', 'filling', 'resizing-rail', 'editing-note', 'context-menu'].includes(next.mode)
+        ) {
           next.mode = 'selected';
         }
         if (next.anchorCell && next.extentCell) next.activeCell = copyPoint(next.extentCell);
@@ -210,14 +216,17 @@
   function resolveKey(event, { mode = 'idle', hasSelection = false, textEditing = false } = {}) {
     const key = event.key;
     const modified = Boolean(event.ctrlKey || event.metaKey);
-    const lower = key.toLowerCase(); const altLetter = /^Key[A-Z]$/.test(event.code || '') ? event.code.slice(3).toLowerCase() : lower; // Option+letter produces symbols on macOS layouts.
+    const lower = key.toLowerCase();
+    const altLetter = /^Key[A-Z]$/.test(event.code || '') ? event.code.slice(3).toLowerCase() : lower; // Option+letter produces symbols on macOS layouts.
     if (mode === 'quick-entry') {
       if (key === 'Escape') return { type: 'CANCEL_QUICK_ENTRY' };
       if (key === 'Enter') return { type: 'COMMIT_QUICK_ENTRY' };
       if (key === 'Tab') return { type: 'COMMIT_QUICK_ENTRY', move: event.shiftKey ? 'left' : 'right' };
       if (key === 'Backspace') return { type: 'QUICK_ENTRY_BACKSPACE' };
-      if (key === 'ArrowDown' || key === 'ArrowUp') return { type: 'QUICK_ENTRY_MOVE', delta: key === 'ArrowDown' ? 1 : -1 };
-      if (key.length === 1 && !modified && !event.altKey && /^[a-zA-Z0-9 +]$/.test(key)) return { type: 'APPEND_QUICK_ENTRY', value: key };
+      if (key === 'ArrowDown' || key === 'ArrowUp')
+        return { type: 'QUICK_ENTRY_MOVE', delta: key === 'ArrowDown' ? 1 : -1 };
+      if (key.length === 1 && !modified && !event.altKey && /^[a-zA-Z0-9 +]$/.test(key))
+        return { type: 'APPEND_QUICK_ENTRY', value: key };
       return null;
     }
     if (textEditing) return null;
@@ -231,7 +240,8 @@
     if (modified && lower === 'r' && hasSelection) return { type: 'FILL_RIGHT' };
     if (event.altKey && altLetter === 's' && hasSelection) return { type: 'OPEN_SECONDARY' };
     if (event.altKey && altLetter === 'r' && hasSelection) return { type: 'REPEAT_ASSIGNMENT' };
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return { type: 'MOVE_CURSOR', direction: key, extend: Boolean(event.shiftKey) };
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key))
+      return { type: 'MOVE_CURSOR', direction: key, extend: Boolean(event.shiftKey) };
     if ((key === 'Delete' || key === 'Backspace') && hasSelection) return { type: 'CLEAR_SELECTION' };
     if (event.altKey && altLetter === 'n' && hasSelection) return { type: 'OPEN_NOTE' };
     if (event.altKey && altLetter === 'm') return { type: 'OPEN_MOOD' };
