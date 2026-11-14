@@ -31,13 +31,15 @@ pub struct WindowState {
     current: Mutex<Option<Saved>>,
     last_write: Mutex<Option<Instant>>,
     mode_applied: AtomicBool,
+    /// The window was maximized when it went full screen, so leaving full screen maximizes it again.
+    max_before_fullscreen: AtomicBool,
 }
 
 impl WindowState {
     pub fn new(data_dir: &Path) -> Self {
         let path = data_dir.join("window-state.json");
         let current = fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Saved>(text.trim_start_matches('\u{feff}')).ok());
-        Self { path, current: Mutex::new(current), last_write: Mutex::new(None), mode_applied: AtomicBool::new(false) }
+        Self { path, current: Mutex::new(current), last_write: Mutex::new(None), mode_applied: AtomicBool::new(false), max_before_fullscreen: AtomicBool::new(false) }
     }
 
     pub fn saved(&self) -> Option<Saved> {
@@ -69,7 +71,7 @@ impl WindowState {
                 next.height = size.height;
             }
         }
-        next.maximized = maximized;
+        next.maximized = if fullscreen { self.max_before_fullscreen.load(Ordering::SeqCst) } else { maximized };
         next.fullscreen = fullscreen;
         next.on_top = on_top;
         if next.width == 0 || next.height == 0 {
@@ -127,10 +129,32 @@ impl WindowState {
             let _ = window.set_always_on_top(true);
         }
         if saved.fullscreen {
+            self.max_before_fullscreen.store(saved.maximized, Ordering::SeqCst);
             let _ = window.set_fullscreen(true);
         } else if saved.maximized {
             let _ = window.maximize();
         }
+    }
+}
+
+/// Full screen from a maximized window leaves the page at the maximized height on
+/// Windows (a black bar where the taskbar was), so it is un-maximized first and
+/// maximized again when full screen ends.
+pub fn enter_fullscreen(ws: Option<&WindowState>, window: &WebviewWindow) {
+    let maximized = window.is_maximized().unwrap_or(false);
+    if let Some(ws) = ws {
+        ws.max_before_fullscreen.store(maximized, Ordering::SeqCst);
+    }
+    if maximized {
+        let _ = window.unmaximize();
+    }
+    let _ = window.set_fullscreen(true);
+}
+
+pub fn exit_fullscreen(ws: Option<&WindowState>, window: &WebviewWindow) {
+    let _ = window.set_fullscreen(false);
+    if ws.map(|ws| ws.max_before_fullscreen.swap(false, Ordering::SeqCst)).unwrap_or(false) {
+        let _ = window.maximize();
     }
 }
 

@@ -521,6 +521,8 @@ fn send_window_state(window: &tauri::Window) {
 
 #[tauri::command]
 fn window_control(window: WebviewWindow, action: String) {
+    let ws_state = window.app_handle().try_state::<Arc<window_state::WindowState>>();
+    let ws = ws_state.as_ref().map(|s| s.inner().as_ref());
     match action.as_str() {
         // The close button hides the window to the tray (see CloseRequested).
         "close" => {
@@ -533,7 +535,7 @@ fn window_control(window: WebviewWindow, action: String) {
         }
         "zoom" => {
             if window.is_fullscreen().unwrap_or(false) {
-                let _ = window.set_fullscreen(false);
+                window_state::exit_fullscreen(ws, &window);
             } else if window.is_maximized().unwrap_or(false) {
                 let _ = window.unmaximize();
             } else {
@@ -542,12 +544,13 @@ fn window_control(window: WebviewWindow, action: String) {
         }
         // View › Full Screen (F11): fills the monitor the window is on, no taskbar.
         "fullscreen" => {
-            let on = window.is_fullscreen().unwrap_or(false);
-            let _ = window.set_fullscreen(!on);
+            if window.is_fullscreen().unwrap_or(false) {
+                window_state::exit_fullscreen(ws, &window);
+            } else {
+                window_state::enter_fullscreen(ws, &window);
+            }
         }
-        "exit-fullscreen" => {
-            let _ = window.set_fullscreen(false);
-        }
+        "exit-fullscreen" => window_state::exit_fullscreen(ws, &window),
         // View › Keep on Top: stays above other windows (handy on a second monitor).
         "on-top" => {
             let on = window.is_always_on_top().unwrap_or(false);
@@ -555,7 +558,7 @@ fn window_control(window: WebviewWindow, action: String) {
         }
         _ => return,
     }
-    if let Some(ws) = window.app_handle().try_state::<Arc<window_state::WindowState>>() {
+    if let Some(ws) = ws {
         ws.capture_and_write(&window);
     }
     send_window_state(&window.as_ref().window());
