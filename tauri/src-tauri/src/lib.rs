@@ -9,10 +9,10 @@ pub mod activity_sense;
 pub mod drive;
 pub mod folder_sync;
 pub mod gcal;
-pub mod merge;
 pub mod integrity;
 pub mod jsjson;
 pub mod macrotrack;
+pub mod merge;
 pub mod platform;
 pub mod repository;
 pub mod session_end;
@@ -66,7 +66,11 @@ impl App {
         App {
             data_dir: dir.clone(),
             isolated: true,
-            repo: Arc::new(Mutex::new(Repository::new(dir.join("time-tracker.json"), dir.join("backups"), "test".into()))),
+            repo: Arc::new(Mutex::new(Repository::new(
+                dir.join("time-tracker.json"),
+                dir.join("backups"),
+                "test".into(),
+            ))),
             generation: AtomicU64::new(0),
             drive: OnceLock::new(),
             close_approved: AtomicBool::new(false),
@@ -139,7 +143,8 @@ fn initial_payload() -> Res<Value> {
 #[tauri::command]
 async fn store_load(app: Shared<'_>) -> Res<Option<Value>> {
     let repo = app.repo.clone();
-    blocking(move || Ok(repo.lock().unwrap().load()?.map(|payload| trim_days_before(&payload, &load_from_today())))).await
+    blocking(move || Ok(repo.lock().unwrap().load()?.map(|payload| trim_days_before(&payload, &load_from_today()))))
+        .await
 }
 
 fn load_from_today() -> String {
@@ -202,7 +207,8 @@ async fn store_save_raw(handle: AppHandle, app: Shared<'_>, request: tauri::ipc:
         .unwrap_or(Value::Null);
     let app = app.inner().clone();
     blocking(move || {
-        let payload: Value = serde_json::from_slice(&bytes).map_err(|error| format!("Refusing to save unreadable tracker data: {error}"))?;
+        let payload: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Refusing to save unreadable tracker data: {error}"))?;
         save_payload(&handle, &app, payload, metadata)
     })
     .await
@@ -228,10 +234,19 @@ fn activity_moves(before: &Value, after: &Value) -> String {
         .take(6)
         .map(|a| {
             let delta = a["delta"].as_i64().unwrap_or(0) as f64 / 2.0;
-            format!("{} {}{} h", a["name"].as_str().unwrap_or("?"), if delta > 0.0 { "+" } else { "−" }, jsjson::float_to_string(delta.abs()))
+            format!(
+                "{} {}{} h",
+                a["name"].as_str().unwrap_or("?"),
+                if delta > 0.0 { "+" } else { "−" },
+                jsjson::float_to_string(delta.abs())
+            )
         })
         .collect();
-    if list.is_empty() { String::new() } else { format!("\n\n{}", list.join(", ")) }
+    if list.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n{}", list.join(", "))
+    }
 }
 
 fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Value) -> Res<Value> {
@@ -252,10 +267,12 @@ fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Va
                     Some(v) if jsjson::truthy(Some(v)) => jsjson::to_number(Some(v)),
                     _ => 1.0,
                 };
-                let upgrade = schema_of(current) < CURRENT_SCHEMA as f64 && schema_of(&payload) >= CURRENT_SCHEMA as f64;
+                let upgrade =
+                    schema_of(current) < CURRENT_SCHEMA as f64 && schema_of(&payload) >= CURRENT_SCHEMA as f64;
                 let comparison = compare_payloads(current, &payload);
                 // For the confirmation: which activities gain or lose time, in hours.
-                let moves = if comparison.requires_confirmation { activity_moves(current, &payload) } else { String::new() };
+                let moves =
+                    if comparison.requires_confirmation { activity_moves(current, &payload) } else { String::new() };
                 (comparison, upgrade, moves)
             })
         };
@@ -265,7 +282,9 @@ fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Va
         }
         if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
             if generation != app.generation.load(Ordering::SeqCst) {
-                return Ok(json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }));
+                return Ok(
+                    json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }),
+                );
             }
         }
         let source = match metadata.get("source").and_then(Value::as_str) {
@@ -278,13 +297,32 @@ fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Va
         };
         if source == "save" && comparison.is_some_and(|c| c.requires_confirmation) {
             let window = main_window(handle);
-            let detail = format!("{}{}\n\nChronus will create a protected recovery point before saving. Continue?", comparison.unwrap().warnings.join("\n"), moves);
-            let response = platform::message_box(hwnd(window.as_ref()), Kind::Warning, "Confirm large tracker change", "This edit affects an unusually large amount of tracker data.", &detail, &["Save this edit", "Cancel edit"], 1, 1);
+            let detail = format!(
+                "{}{}\n\nChronus will create a protected recovery point before saving. Continue?",
+                comparison.unwrap().warnings.join("\n"),
+                moves
+            );
+            let response = platform::message_box(
+                hwnd(window.as_ref()),
+                Kind::Warning,
+                "Confirm large tracker change",
+                "This edit affects an unusually large amount of tracker data.",
+                &detail,
+                &["Save this edit", "Cancel edit"],
+                1,
+                1,
+            );
             if response != 0 {
-                return Ok(json!({ "cancelled": true, "message": "Large edit canceled. Your saved tracker was reloaded." }));
+                return Ok(
+                    json!({ "cancelled": true, "message": "Large edit canceled. Your saved tracker was reloaded." }),
+                );
             }
         }
-        let protect = source == "import" || schema_upgrade || comparison.is_some_and(|c| c.requires_confirmation || c.category_changes || c.changed_values > 1 || c.affected_dates > 1);
+        let protect = source == "import"
+            || schema_upgrade
+            || comparison.is_some_and(|c| {
+                c.requires_confirmation || c.category_changes || c.changed_values > 1 || c.affected_dates > 1
+            });
         let reason = if source == "import" {
             "import"
         } else if schema_upgrade {
@@ -304,7 +342,9 @@ fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Va
         // or while the confirmation dialog above was open.
         if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
             if generation != app.generation.load(Ordering::SeqCst) {
-                return Ok(json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }));
+                return Ok(
+                    json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }),
+                );
             }
         }
         let started = std::time::Instant::now();
@@ -390,7 +430,10 @@ async fn recovery_stats(app: Shared<'_>) -> Res<Value> {
 async fn recovery_cleanup(app: Shared<'_>) -> Res<Value> {
     let repo = app.repo.clone();
     blocking(move || {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
         let mut repo = repo.lock().unwrap();
         let removed = repo.clean_up(now);
         let (count, bytes) = repo.backup_stats();
@@ -409,7 +452,10 @@ async fn recovery_protect(app: Shared<'_>, revision_id: String, is_protected: bo
 async fn recovery_export_revision(handle: AppHandle, app: Shared<'_>, revision_id: String) -> Res<Value> {
     let repo = app.repo.clone();
     blocking(move || {
-        let mut dialog = rfd::FileDialog::new().set_title("Export recovery point").set_file_name(format!("chronus-recovery-{}.json", today_local())).add_filter("Chronus tracker backup", &["json"]);
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Export recovery point")
+            .set_file_name(format!("chronus-recovery-{}.json", today_local()))
+            .add_filter("Chronus tracker backup", &["json"]);
         if let Some(window) = main_window(&handle) {
             dialog = dialog.set_parent(&window);
         }
@@ -466,7 +512,10 @@ async fn file_export(handle: AppHandle, app: Shared<'_>, payload: Value) -> Res<
         if !validation.valid {
             return Err(format!("Cannot export invalid tracker data: {}", validation.errors.join(" ")));
         }
-        let mut dialog = rfd::FileDialog::new().set_title("Export time tracker backup").set_file_name(format!("time-tracker-{}.json", today_local())).add_filter("Time Tracker backup", &["json"]);
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Export time tracker backup")
+            .set_file_name(format!("time-tracker-{}.json", today_local()))
+            .add_filter("Time Tracker backup", &["json"]);
         if let Some(window) = main_window(&handle) {
             dialog = dialog.set_parent(&window);
         }
@@ -615,9 +664,14 @@ fn renderer_log(app: Shared<'_>, message: String) {
 
 type CalState<'a> = tauri::State<'a, Arc<gcal::GCal>>;
 
-async fn cal_blocking<T: Send + 'static>(c: &CalState<'_>, f: impl FnOnce(&gcal::GCal) -> gcal::Res<T> + Send + 'static) -> gcal::Res<T> {
+async fn cal_blocking<T: Send + 'static>(
+    c: &CalState<'_>,
+    f: impl FnOnce(&gcal::GCal) -> gcal::Res<T> + Send + 'static,
+) -> gcal::Res<T> {
     let c = Arc::clone(c.inner());
-    tauri::async_runtime::spawn_blocking(move || f(&c)).await.unwrap_or_else(|e| Err(json!({ "code": "storage", "message": format!("internal error: {e}") })))
+    tauri::async_runtime::spawn_blocking(move || f(&c))
+        .await
+        .unwrap_or_else(|e| Err(json!({ "code": "storage", "message": format!("internal error: {e}") })))
 }
 
 #[tauri::command]
@@ -665,9 +719,14 @@ async fn gcal_events(cal: CalState<'_>, time_min: String, time_max: String) -> g
 
 type ThingsState<'a> = tauri::State<'a, Arc<things::Things>>;
 
-async fn things_blocking<T: Send + 'static>(t: &ThingsState<'_>, f: impl FnOnce(&things::Things) -> things::Res<T> + Send + 'static) -> things::Res<T> {
+async fn things_blocking<T: Send + 'static>(
+    t: &ThingsState<'_>,
+    f: impl FnOnce(&things::Things) -> things::Res<T> + Send + 'static,
+) -> things::Res<T> {
     let t = Arc::clone(t.inner());
-    tauri::async_runtime::spawn_blocking(move || f(&t)).await.unwrap_or_else(|e| Err(json!({ "code": "storage", "message": format!("internal error: {e}") })))
+    tauri::async_runtime::spawn_blocking(move || f(&t))
+        .await
+        .unwrap_or_else(|e| Err(json!({ "code": "storage", "message": format!("internal error: {e}") })))
 }
 
 #[tauri::command]
@@ -701,39 +760,77 @@ async fn things_refresh(t: ThingsState<'_>) -> things::Res<things::ThingsView> {
 }
 
 #[tauri::command]
-async fn things_set_done(t: ThingsState<'_>, id: String, done: bool, base_rev: Option<u64>) -> things::Res<things::ThingsView> {
+async fn things_set_done(
+    t: ThingsState<'_>,
+    id: String,
+    done: bool,
+    base_rev: Option<u64>,
+) -> things::Res<things::ThingsView> {
     things_blocking(&t, move |t| t.set_done(id, done, base_rev)).await
 }
 
 #[tauri::command]
-async fn things_set_checklist(t: ThingsState<'_>, id: String, done: bool, base_rev: Option<u64>) -> things::Res<things::ThingsView> {
+async fn things_set_checklist(
+    t: ThingsState<'_>,
+    id: String,
+    done: bool,
+    base_rev: Option<u64>,
+) -> things::Res<things::ThingsView> {
     things_blocking(&t, move |t| t.set_checklist(id, done, base_rev)).await
 }
 
 #[tauri::command]
-async fn things_schedule(t: ThingsState<'_>, id: String, when: String, base_rev: Option<u64>) -> things::Res<things::ThingsView> {
+async fn things_schedule(
+    t: ThingsState<'_>,
+    id: String,
+    when: String,
+    base_rev: Option<u64>,
+) -> things::Res<things::ThingsView> {
     things_blocking(&t, move |t| t.schedule(id, when, base_rev)).await
 }
 
 #[tauri::command]
-async fn things_create(t: ThingsState<'_>, title: String, evening: bool, when: Option<String>, notes: Option<String>) -> things::Res<things::ThingsView> {
+async fn things_create(
+    t: ThingsState<'_>,
+    title: String,
+    evening: bool,
+    when: Option<String>,
+    notes: Option<String>,
+) -> things::Res<things::ThingsView> {
     things_blocking(&t, move |t| t.create(title, evening, when, notes)).await
 }
 
 /// `deadline`: left out keeps it, null clears it, "YYYY-MM-DD" sets it.
 #[tauri::command]
-async fn things_update(t: ThingsState<'_>, id: String, base_rev: Option<u64>, title: Option<String>, notes: Option<String>, deadline: Option<Value>) -> things::Res<things::ThingsView> {
+async fn things_update(
+    t: ThingsState<'_>,
+    id: String,
+    base_rev: Option<u64>,
+    title: Option<String>,
+    notes: Option<String>,
+    deadline: Option<Value>,
+) -> things::Res<things::ThingsView> {
     let deadline = deadline.map(|d| d.as_str().map(str::to_string));
     things_blocking(&t, move |t| t.update(id, base_rev, title, notes, deadline)).await
 }
 
 #[tauri::command]
-async fn things_set_trashed(t: ThingsState<'_>, id: String, trashed: bool, base_rev: Option<u64>) -> things::Res<things::ThingsView> {
+async fn things_set_trashed(
+    t: ThingsState<'_>,
+    id: String,
+    trashed: bool,
+    base_rev: Option<u64>,
+) -> things::Res<things::ThingsView> {
     things_blocking(&t, move |t| t.set_trashed(id, trashed, base_rev)).await
 }
 
 #[tauri::command]
-async fn things_set_canceled(t: ThingsState<'_>, id: String, canceled: bool, base_rev: Option<u64>) -> things::Res<things::ThingsView> {
+async fn things_set_canceled(
+    t: ThingsState<'_>,
+    id: String,
+    canceled: bool,
+    base_rev: Option<u64>,
+) -> things::Res<things::ThingsView> {
     things_blocking(&t, move |t| t.set_canceled(id, canceled, base_rev)).await
 }
 
@@ -752,7 +849,10 @@ async fn save_png(handle: AppHandle, name: String, data: String) -> Res<bool> {
     }
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(80).collect();
     blocking(move || {
-        let mut dialog = rfd::FileDialog::new().set_title("Save weekly review").set_file_name(&name).add_filter("PNG image", &["png"]);
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Save weekly review")
+            .set_file_name(&name)
+            .add_filter("PNG image", &["png"]);
         if let Some(window) = main_window(&handle) {
             dialog = dialog.set_parent(&window);
         }
@@ -803,7 +903,16 @@ async fn app_close_ready(handle: AppHandle, app: Shared<'_>, result: Option<Valu
     }
     let parent = hwnd(Some(&window));
     let choice = blocking(move || {
-        Ok(platform::message_box(parent, Kind::Error, "Chronus could not finish saving", "Your latest changes may not be saved.", "Keep Chronus open to retry the save, or close without saving those changes.", &["Keep Chronus open", "Close without saving"], 0, 0))
+        Ok(platform::message_box(
+            parent,
+            Kind::Error,
+            "Chronus could not finish saving",
+            "Your latest changes may not be saved.",
+            "Keep Chronus open to retry the save, or close without saving those changes.",
+            &["Keep Chronus open", "Close without saving"],
+            0,
+            0,
+        ))
     })
     .await?;
     if choice == 1 {
@@ -893,7 +1002,9 @@ async fn folder_sync_pick(handle: AppHandle, folder: FolderState<'_>) -> Res<Val
     let folder = Arc::clone(folder.inner());
     blocking(move || {
         let mut dialog = rfd::FileDialog::new().set_title("Choose the folder to sync Chronus through");
-        if let Some(start) = folder_sync::suggest().and_then(|s| std::path::Path::new(&s).parent().map(|p| p.to_path_buf())) {
+        if let Some(start) =
+            folder_sync::suggest().and_then(|s| std::path::Path::new(&s).parent().map(|p| p.to_path_buf()))
+        {
             dialog = dialog.set_directory(start);
         }
         if let Some(window) = main_window(&handle) {
@@ -910,7 +1021,11 @@ async fn folder_sync_pick(handle: AppHandle, folder: FolderState<'_>) -> Res<Val
 #[tauri::command]
 async fn folder_sync_run(folder: FolderState<'_>, options: Option<Value>) -> Res<Value> {
     let options = options.unwrap_or(Value::Null);
-    let (interactive, push_only, merge) = (jsjson::truthy(options.get("interactive")), jsjson::truthy(options.get("pushOnly")), jsjson::truthy(options.get("merge")));
+    let (interactive, push_only, merge) = (
+        jsjson::truthy(options.get("interactive")),
+        jsjson::truthy(options.get("pushOnly")),
+        jsjson::truthy(options.get("merge")),
+    );
     let folder = Arc::clone(folder.inner());
     blocking(move || Ok(folder.sync(interactive, push_only, merge))).await
 }
@@ -979,7 +1094,16 @@ impl drive::Host for DriveHost {
     }
     fn ask_conflict(&self, message: String, detail: String) -> usize {
         let window = main_window(&self.handle);
-        platform::message_box(hwnd(window.as_ref()), Kind::Question, "Google Drive sync", &message, &detail, &["Use Google Drive version", "Keep this computer’s version", "Decide later"], 0, 2)
+        platform::message_box(
+            hwnd(window.as_ref()),
+            Kind::Question,
+            "Google Drive sync",
+            &message,
+            &detail,
+            &["Use Google Drive version", "Keep this computer’s version", "Decide later"],
+            0,
+            2,
+        )
     }
     fn focus_window(&self) {
         if let Some(window) = main_window(&self.handle) {
@@ -1040,7 +1164,10 @@ fn migrate_legacy_store(app: &App) -> Res<()> {
         return Ok(());
     }
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
-    let source = ["Time Tracker", "time-tracker-desktop", "com.chasecoyne.timetracker"].iter().map(|name| base.join(name).join("time-tracker.json")).find(|candidate| *candidate != app.store_path() && candidate.exists());
+    let source = ["Time Tracker", "time-tracker-desktop", "com.chasecoyne.timetracker"]
+        .iter()
+        .map(|name| base.join(name).join("time-tracker.json"))
+        .find(|candidate| *candidate != app.store_path() && candidate.exists());
     if let Some(source) = source {
         app.repo.lock().unwrap().migrate_from(&source)?;
     }
@@ -1049,10 +1176,20 @@ fn migrate_legacy_store(app: &App) -> Res<()> {
 
 fn prompt_for_recovery(app: &App, load_error: &str) -> Res<bool> {
     let mut repo = app.repo.lock().unwrap();
-    let available: Vec<Value> = repo.list_revisions(usize::MAX).into_iter().filter(|r| r["valid"] == json!(true)).collect();
+    let available: Vec<Value> =
+        repo.list_revisions(usize::MAX).into_iter().filter(|r| r["valid"] == json!(true)).collect();
     let backups = app.backups_path();
     let Some(latest) = available.first() else {
-        let choice = platform::message_box(0, Kind::Error, "Chronus could not safely open your tracker", "Chronus found a tracker file it could not validate. It has left that file untouched.", &format!("{load_error}\n\nThe backup folder is: {}", backups.display()), &["Open recovery folder", "Exit"], 0, 1);
+        let choice = platform::message_box(
+            0,
+            Kind::Error,
+            "Chronus could not safely open your tracker",
+            "Chronus found a tracker file it could not validate. It has left that file untouched.",
+            &format!("{load_error}\n\nThe backup folder is: {}", backups.display()),
+            &["Open recovery folder", "Exit"],
+            0,
+            1,
+        );
         if choice == 0 {
             let _ = platform::open_path(&backups);
         }
@@ -1061,7 +1198,16 @@ fn prompt_for_recovery(app: &App, load_error: &str) -> Res<bool> {
     let when = drive::locale_datetime(latest["timestamp"].as_str().unwrap_or(""));
     let blocks = latest["summary"]["assignedBlocks"].as_u64().unwrap_or(0);
     let detail = format!("{load_error}\n\nThe newest valid recovery point is {when} with {blocks} logged half-hours. You can restore it now; the damaged current file will be kept in the recovery folder first.");
-    let choice = platform::message_box(0, Kind::Warning, "Chronus could not safely open your tracker", "The current tracker file failed validation. Chronus has not overwritten it.", &detail, &["Restore newest valid recovery point", "Open recovery folder", "Exit"], 1, 2);
+    let choice = platform::message_box(
+        0,
+        Kind::Warning,
+        "Chronus could not safely open your tracker",
+        "The current tracker file failed validation. Chronus has not overwritten it.",
+        &detail,
+        &["Restore newest valid recovery point", "Open recovery folder", "Exit"],
+        1,
+        2,
+    );
     match choice {
         0 => {
             let id = latest["revisionId"].as_str().unwrap_or("").to_string();
@@ -1089,7 +1235,13 @@ fn trim_log_to_launch(path: &std::path::Path, pid: u32) {
 }
 
 fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWindow> {
-    let test_size = |key: &str, fallback: f64, min: f64| if app.isolated { std::env::var(key).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(fallback).max(min) } else { fallback };
+    let test_size = |key: &str, fallback: f64, min: f64| {
+        if app.isolated {
+            std::env::var(key).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(fallback).max(min)
+        } else {
+            fallback
+        }
+    };
     let mut builder = WebviewWindowBuilder::new(handle, "main", WebviewUrl::App("index.html".into()))
         .title("Chronus")
         .inner_size(test_size("CHRONO_TEST_WIDTH", 1680.0, 720.0), test_size("CHRONO_TEST_HEIGHT", 980.0, 600.0))
@@ -1153,9 +1305,14 @@ pub fn run() {
         session_done: AtomicBool::new(false),
         log_path,
     });
-    app.log(&format!("launch pid={} chrono={version} argv={:?}", std::process::id(), std::env::args().skip(1).collect::<Vec<_>>()));
+    app.log(&format!(
+        "launch pid={} chrono={version} argv={:?}",
+        std::process::id(),
+        std::env::args().skip(1).collect::<Vec<_>>()
+    ));
     // Copies kept by failed saves (F-01): diagnostic for a day, then they only take space.
-    let removed = integrity::remove_stale_failed_temps(&dir.join("time-tracker.json"), std::time::Duration::from_secs(24 * 3600));
+    let removed =
+        integrity::remove_stale_failed_temps(&dir.join("time-tracker.json"), std::time::Duration::from_secs(24 * 3600));
     if removed > 0 {
         app.log(&format!("removed {removed} failed save copies older than a day"));
     }
@@ -1164,7 +1321,16 @@ pub fn run() {
 
     if legacy_chrono_running(&dir) {
         app.log("Chrono 1.x is running; quitting");
-        platform::message_box(0, Kind::Warning, "Chronus", "The previous version (Chrono 1.x) is still open.", "Close it first, then open Chronus again. Running both at once could undo your edits.", &["OK"], 0, 0);
+        platform::message_box(
+            0,
+            Kind::Warning,
+            "Chronus",
+            "The previous version (Chrono 1.x) is still open.",
+            "Close it first, then open Chronus again. Running both at once could undo your edits.",
+            &["OK"],
+            0,
+            0,
+        );
         return;
     }
 
@@ -1173,8 +1339,7 @@ pub fn run() {
     // A test profile (CHRONO_TEST_USER_DATA) runs beside the real Chronus, so it skips the one-copy rule.
     let mut builder = tauri::Builder::default();
     if !app.isolated {
-        builder = builder
-        .plugin(tauri_plugin_single_instance::init(|handle, args, _cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|handle, args, _cwd| {
             // `Chrono.exe --quit` (install.ps1) asks the running copy to save and quit.
             if args.iter().any(|arg| arg == "--quit") {
                 request_quit(handle);
@@ -1205,7 +1370,8 @@ pub fn run() {
                             let _ = window.emit("chrono:quick-log", ());
                         }
                     }
-                }).build(),
+                })
+                .build(),
         )
         .manage(app.clone())
         .manage(Arc::new(gcal::GCal::new(app.data_dir.clone())))
@@ -1225,8 +1391,14 @@ pub fn run() {
                 Err(e) => app.log(&format!("tray icon unavailable, so closing the window quits: {e}")),
             }
             let host = Arc::new(DriveHost { handle: tauri_app.handle().clone(), app: app.clone() });
-            let bundled = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("google-oauth.json")));
-            let _ = app.drive.set(Arc::new(drive::DriveSync::new(app.data_dir.clone(), bundled, env!("CARGO_PKG_VERSION").to_string(), host)));
+            let bundled =
+                std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("google-oauth.json")));
+            let _ = app.drive.set(Arc::new(drive::DriveSync::new(
+                app.data_dir.clone(),
+                bundled,
+                env!("CARGO_PKG_VERSION").to_string(),
+                host,
+            )));
             let folder_host = Arc::new(DriveHost { handle: tauri_app.handle().clone(), app: app.clone() });
             tauri_app.manage(Arc::new(folder_sync::FolderSync::new(&app.data_dir, folder_host)));
             tauri_app.manage(activity_sense::Sense::start(app.data_dir.clone(), app.isolated));
@@ -1239,7 +1411,16 @@ pub fn run() {
                         return Ok(());
                     }
                     Err(recovery_error) => {
-                        platform::message_box(0, Kind::Error, "Chronus could not restore a recovery point", &recovery_error, "", &["OK"], 0, 0);
+                        platform::message_box(
+                            0,
+                            Kind::Error,
+                            "Chronus could not restore a recovery point",
+                            &recovery_error,
+                            "",
+                            &["OK"],
+                            0,
+                            0,
+                        );
                         tauri_app.handle().exit(0);
                         return Ok(());
                     }
@@ -1263,7 +1444,12 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_millis(20));
                     let started = std::time::Instant::now();
                     let (tx, rx) = std::sync::mpsc::channel();
-                    if handle.run_on_main_thread(move || { let _ = tx.send(()); }).is_err() {
+                    if handle
+                        .run_on_main_thread(move || {
+                            let _ = tx.send(());
+                        })
+                        .is_err()
+                    {
                         break;
                     }
                     let _ = rx.recv();
@@ -1277,7 +1463,9 @@ pub fn run() {
         })
         .on_window_event(move |window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {
-                if let (Some(ws), Some(w)) = (window.try_state::<Arc<window_state::WindowState>>(), window.get_webview_window(window.label())) {
+                if let (Some(ws), Some(w)) =
+                    (window.try_state::<Arc<window_state::WindowState>>(), window.get_webview_window(window.label()))
+                {
                     ws.capture_and_write(&w);
                 }
                 if event_app.close_approved.load(Ordering::SeqCst) || !event_app.page_ready.load(Ordering::SeqCst) {
@@ -1298,10 +1486,15 @@ pub fn run() {
                     });
                     return;
                 }
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_millis() as u64)
+                    .unwrap_or(0);
                 // Already asked: wait for the page, unless it never answered (Windows can
                 // suspend a background page), then ask again rather than ignore every close.
-                if event_app.close_pending.swap(true, Ordering::SeqCst) && now.saturating_sub(event_app.close_asked_at.load(Ordering::SeqCst)) < 6000 {
+                if event_app.close_pending.swap(true, Ordering::SeqCst)
+                    && now.saturating_sub(event_app.close_asked_at.load(Ordering::SeqCst)) < 6000
+                {
                     return;
                 }
                 event_app.close_asked_at.store(now, Ordering::SeqCst);
@@ -1309,7 +1502,10 @@ pub fn run() {
             }
             WindowEvent::Focused(_) | WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
                 if !matches!(event, WindowEvent::Focused(_)) {
-                    if let (Some(ws), Some(w)) = (window.try_state::<Arc<window_state::WindowState>>(), window.get_webview_window(window.label())) {
+                    if let (Some(ws), Some(w)) = (
+                        window.try_state::<Arc<window_state::WindowState>>(),
+                        window.get_webview_window(window.label()),
+                    ) {
                         ws.capture_throttled(&w);
                     }
                 }
@@ -1416,7 +1612,10 @@ pub fn run() {
         // Chronus is being ended some way other than Quit (F-02): run the same
         // save-before-close handshake first. Quit, and a close the page approved, pass.
         if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
-            if exit_app.page_ready.load(Ordering::SeqCst) && !exit_app.close_approved.load(Ordering::SeqCst) && !exit_app.session_ending.load(Ordering::SeqCst) {
+            if exit_app.page_ready.load(Ordering::SeqCst)
+                && !exit_app.close_approved.load(Ordering::SeqCst)
+                && !exit_app.session_ending.load(Ordering::SeqCst)
+            {
                 api.prevent_exit();
                 exit_app.log(&format!("exit requested (code {code:?}): saving first"));
                 request_quit(handle);
@@ -1443,13 +1642,25 @@ fn idle_seconds() -> u64 {
 /// Save text (CSV export, phone summary) where the user picks. Only csv/html/txt.
 #[tauri::command]
 async fn save_text(handle: AppHandle, name: String, kind: String, text: String) -> Res<bool> {
-    let ext = match kind.as_str() { "csv" => "csv", "html" => "html", _ => "txt" };
-    if text.len() > 50_000_000 { return Err("That's too large to save.".into()); }
+    let ext = match kind.as_str() {
+        "csv" => "csv",
+        "html" => "html",
+        _ => "txt",
+    };
+    if text.len() > 50_000_000 {
+        return Err("That's too large to save.".into());
+    }
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(80).collect();
     blocking(move || {
-        let label = match ext { "csv" => "CSV spreadsheet", "html" => "Web page", _ => "Text" };
+        let label = match ext {
+            "csv" => "CSV spreadsheet",
+            "html" => "Web page",
+            _ => "Text",
+        };
         let mut dialog = rfd::FileDialog::new().set_title("Save").set_file_name(&name).add_filter(label, &[ext]);
-        if let Some(window) = main_window(&handle) { dialog = dialog.set_parent(&window); }
+        if let Some(window) = main_window(&handle) {
+            dialog = dialog.set_parent(&window);
+        }
         let Some(path) = dialog.save_file() else { return Ok(false) };
         integrity::write_file_atomic(&path, text.as_bytes())?;
         Ok(true)
@@ -1462,10 +1673,14 @@ async fn save_text(handle: AppHandle, name: String, kind: String, text: String) 
 async fn open_text(handle: AppHandle) -> Res<Option<String>> {
     blocking(move || {
         let mut dialog = rfd::FileDialog::new().set_title("Import CSV").add_filter("CSV spreadsheet", &["csv"]);
-        if let Some(window) = main_window(&handle) { dialog = dialog.set_parent(&window); }
+        if let Some(window) = main_window(&handle) {
+            dialog = dialog.set_parent(&window);
+        }
         let Some(path) = dialog.pick_file() else { return Ok(None) };
         let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-        if meta.len() > 50_000_000 { return Err("That file is too large.".into()); }
+        if meta.len() > 50_000_000 {
+            return Err("That file is too large.".into());
+        }
         let bytes = fs::read(&path).map_err(|e| e.to_string())?;
         Ok(Some(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string()))
     })
@@ -1496,7 +1711,9 @@ fn set_app_icon(handle: AppHandle, png: String) -> Res<()> {
 fn set_quick_log_hotkey(handle: AppHandle, app: Shared<'_>, enabled: bool) -> Res<bool> {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
     // Test windows must never register a system-wide shortcut beside the real app.
-    if app.isolated || TEST_PROFILE.is_some() { return Ok(false); }
+    if app.isolated || TEST_PROFILE.is_some() {
+        return Ok(false);
+    }
     let gs = handle.global_shortcut();
     let on = gs.is_registered("ctrl+alt+l");
     if enabled && !on {

@@ -105,7 +105,9 @@ fn status_error(resp: &Response) -> CloudError {
     let things_response = resp.headers().get("Things-Response").and_then(|v| v.to_str().ok()).map(str::to_string);
     match resp.status() {
         StatusCode::UNAUTHORIZED => CloudError::Unauthorized,
-        StatusCode::TOO_MANY_REQUESTS if things_response.as_deref() == Some("AbusePrevention") => CloudError::AbusePrevention,
+        StatusCode::TOO_MANY_REQUESTS if things_response.as_deref() == Some("AbusePrevention") => {
+            CloudError::AbusePrevention
+        }
         s => CloudError::Http { status: s.as_u16(), things_response },
     }
 }
@@ -173,7 +175,12 @@ impl Transport for HttpTransport {
         for entry in raw {
             entries.push(parse_entry(entry).map_err(CloudError::Decode)?);
         }
-        let page = ItemsPage { start_index, entries, current_item_index: as_index(&v, "current-item-index")?, schema: schema_of(&v) };
+        let page = ItemsPage {
+            start_index,
+            entries,
+            current_item_index: as_index(&v, "current-item-index")?,
+            schema: schema_of(&v),
+        };
         validate_page(&page)?;
         Ok(page)
     }
@@ -210,7 +217,8 @@ impl Transport for HttpTransport {
             return Err(CommitError::Rejected(status_error(&resp)));
         }
         let bytes = resp.bytes().map_err(|e| CommitError::Uncertain(network_error(e).to_string()))?;
-        let v: Value = serde_json::from_slice(&bytes).map_err(|e| CommitError::Uncertain(format!("unreadable commit response: {e}")))?;
+        let v: Value = serde_json::from_slice(&bytes)
+            .map_err(|e| CommitError::Uncertain(format!("unreadable commit response: {e}")))?;
         v.get("server-head-index")
             .and_then(Value::as_u64)
             .ok_or_else(|| CommitError::Uncertain("commit response has no server-head-index".into()))
@@ -248,7 +256,10 @@ mod tests {
         assert_eq!(acct.history_key.expose(), "HK");
 
         server.mock("GET", "/version/1/account/bad@example.com").with_status(401).create();
-        assert_eq!(transport(&server).verify("bad@example.com", &Secret::new("x")).unwrap_err(), CloudError::Unauthorized);
+        assert_eq!(
+            transport(&server).verify("bad@example.com", &Secret::new("x")).unwrap_err(),
+            CloudError::Unauthorized
+        );
     }
 
     #[test]
@@ -336,7 +347,8 @@ mod tests {
         drop(closed);
         // Windows retries refused connections for ~2 s, so allow longer than
         // that; a timeout here would (correctly, conservatively) be "uncertain".
-        let t = HttpTransport::with_endpoint(&format!("http://{addr}"), Duration::ZERO, Duration::from_secs(10)).unwrap();
+        let t =
+            HttpTransport::with_endpoint(&format!("http://{addr}"), Duration::ZERO, Duration::from_secs(10)).unwrap();
         match t.commit(&key(), 0, &item) {
             Err(CommitError::Rejected(CloudError::Network(msg))) => assert!(!msg.contains(KEY), "{msg}"),
             other => panic!("unexpected {other:?}"),
@@ -349,7 +361,8 @@ mod tests {
             let (_s, _) = hang.accept().unwrap();
             std::thread::sleep(Duration::from_secs(3));
         });
-        let t = HttpTransport::with_endpoint(&format!("http://{addr}"), Duration::ZERO, Duration::from_millis(500)).unwrap();
+        let t = HttpTransport::with_endpoint(&format!("http://{addr}"), Duration::ZERO, Duration::from_millis(500))
+            .unwrap();
         match t.commit(&key(), 0, &item) {
             Err(CommitError::Uncertain(msg)) => assert!(!msg.contains(KEY), "history key leaked: {msg}"),
             other => panic!("unexpected {other:?}"),

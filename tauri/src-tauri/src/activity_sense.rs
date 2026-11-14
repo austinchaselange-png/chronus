@@ -39,7 +39,9 @@ pub struct Foreground {
 #[cfg(windows)]
 fn foreground() -> Option<Foreground> {
     use windows_sys::Win32::Foundation::CloseHandle;
-    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId};
     // SAFETY: plain Win32 queries with buffers that outlive each call; the process handle is closed.
     unsafe {
@@ -60,7 +62,10 @@ fn foreground() -> Option<Foreground> {
                 let mut size = buffer.len() as u32;
                 if QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut size) != 0 {
                     let full = String::from_utf16_lossy(&buffer[..size as usize]);
-                    app = std::path::Path::new(&full).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    app = std::path::Path::new(&full)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
                 }
                 CloseHandle(process);
             }
@@ -106,7 +111,12 @@ impl Sense {
     pub fn start(data_dir: PathBuf, isolated: bool) -> Arc<Sense> {
         let path = data_dir.join("app-activity.dat");
         let store = Self::read(&path).unwrap_or_default();
-        let sense = Arc::new(Sense { path, enabled: AtomicBool::new(false), store: Mutex::new(store), dirty: AtomicBool::new(false) });
+        let sense = Arc::new(Sense {
+            path,
+            enabled: AtomicBool::new(false),
+            store: Mutex::new(store),
+            dirty: AtomicBool::new(false),
+        });
         // Test profiles never watch the real desktop.
         if !isolated {
             let worker = sense.clone();
@@ -138,7 +148,12 @@ impl Sense {
             let mut day = BTreeMap::new();
             for (slot, apps) in slots.as_object().into_iter().flatten() {
                 let Ok(slot) = slot.parse::<u8>() else { continue };
-                let apps: BTreeMap<String, u32> = apps.as_object().into_iter().flatten().filter_map(|(k, v)| v.as_u64().map(|s| (k.clone(), s as u32))).collect();
+                let apps: BTreeMap<String, u32> = apps
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(k, v)| v.as_u64().map(|s| (k.clone(), s as u32)))
+                    .collect();
                 day.insert(slot, apps);
             }
             store.insert(date.clone(), day);
@@ -149,7 +164,8 @@ impl Sense {
     fn save(&self) {
         let value = {
             let mut store = self.store.lock().unwrap();
-            let cutoff = (chrono::Local::now().date_naive() - chrono::Duration::days(KEEP_DAYS)).format("%Y-%m-%d").to_string();
+            let cutoff =
+                (chrono::Local::now().date_naive() - chrono::Duration::days(KEEP_DAYS)).format("%Y-%m-%d").to_string();
             store.retain(|date, _| *date >= cutoff);
             Self::to_value(&store, None, None)
         };

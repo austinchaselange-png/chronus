@@ -65,10 +65,15 @@ fn valid_color(value: &Value) -> bool {
 pub fn valid_date(value: Option<&Value>) -> bool {
     let Some(Value::String(s)) = value else { return false };
     let b = s.as_bytes();
-    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' || !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+    if b.len() != 10
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+    {
         return false;
     }
-    let (y, m, d) = (s[0..4].parse::<i32>().unwrap(), s[5..7].parse::<u32>().unwrap(), s[8..10].parse::<u32>().unwrap());
+    let (y, m, d) =
+        (s[0..4].parse::<i32>().unwrap(), s[5..7].parse::<u32>().unwrap(), s[8..10].parse::<u32>().unwrap());
     chrono::NaiveDate::from_ymd_opt(y, m, d).is_some()
 }
 
@@ -134,7 +139,8 @@ pub fn summarize(payload: Option<&Value>) -> Summary {
         secondary_category_counts: Map::new(),
     };
     for day in days.into_iter().flatten() {
-        let (slots, secondary, notes, planned) = (day.get("slots"), day.get("secondarySlots"), day.get("notes"), day.get("planned"));
+        let (slots, secondary, notes, planned) =
+            (day.get("slots"), day.get("secondarySlots"), day.get("notes"), day.get("planned"));
         for i in 0..SLOT_COUNT {
             if let Some(code) = index(slots, i).filter(|v| !v.is_null()) {
                 let code = js_string(code);
@@ -175,7 +181,12 @@ pub fn validate_payload(payload: &Value) -> Validation {
     let mut errors: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let Value::Object(root) = payload else {
-        return Validation { valid: false, errors: vec!["The tracker must be a JSON object.".into()], warnings, summary: summarize(None) };
+        return Validation {
+            valid: false,
+            errors: vec!["The tracker must be a JSON object.".into()],
+            warnings,
+            summary: summarize(None),
+        };
     };
     // inspectSerializable can only fail for values JSON cannot hold (undefined,
     // NaN, class instances, cycles), so parsed JSON always passes it.
@@ -187,7 +198,10 @@ pub fn validate_payload(payload: &Value) -> Validation {
     if !(schema.is_finite() && schema.fract() == 0.0) || schema < 1.0 {
         errors.push("The tracker schema version is invalid.".into());
     } else if schema > CURRENT_SCHEMA as f64 {
-        errors.push(format!("Schema version {} is newer than this Chronus build supports.", jsjson::float_to_string(schema)));
+        errors.push(format!(
+            "Schema version {} is newer than this Chronus build supports.",
+            jsjson::float_to_string(schema)
+        ));
     }
 
     let categories = match root.get("categories") {
@@ -209,7 +223,8 @@ pub fn validate_payload(payload: &Value) -> Validation {
     let mut groups: HashSet<String> = HashSet::new();
     for (i, category) in categories.into_iter().flatten().enumerate() {
         let code = category.get("code");
-        let code_ok = matches!(code, Some(Value::String(_)) | Some(Value::Number(_))) && !js_trim(&js_string(code.unwrap())).is_empty();
+        let code_ok = matches!(code, Some(Value::String(_)) | Some(Value::Number(_)))
+            && !js_trim(&js_string(code.unwrap())).is_empty();
         if !code_ok {
             errors.push(format!("Activity {} has no valid code.", i + 1));
             continue;
@@ -254,11 +269,14 @@ pub fn validate_payload(payload: &Value) -> Validation {
             errors.push(format!("Day {} is invalid.", day_index + 1));
             continue;
         };
-        let label = if truthy(day_map.get("date")) { js_string(&day_map["date"]) } else { format!("Day {}", day_index + 1) };
+        let label =
+            if truthy(day_map.get("date")) { js_string(&day_map["date"]) } else { format!("Day {}", day_index + 1) };
         for key in ["slots", "secondarySlots", "notes", "planned"] {
             match day_map.get(key) {
                 None => {}
-                Some(Value::Array(list)) if list.len() > SLOT_COUNT => errors.push(format!("{label} has more than 48 {key}.")),
+                Some(Value::Array(list)) if list.len() > SLOT_COUNT => {
+                    errors.push(format!("{label} has more than 48 {key}."))
+                }
                 Some(Value::Array(_)) => {}
                 Some(_) => errors.push(format!("{label} has an invalid {key} list.")),
             }
@@ -350,7 +368,11 @@ pub fn validate_payload(payload: &Value) -> Validation {
                 for goal in targets {
                     let group = goal.get("group");
                     let hours = to_number(goal.get("weeklyHours"));
-                    if !truthy(Some(goal)) || !matches!(group, Some(Value::String(_))) || !hours.is_finite() || hours < 0.0 {
+                    if !truthy(Some(goal))
+                        || !matches!(group, Some(Value::String(_)))
+                        || !hours.is_finite()
+                        || hours < 0.0
+                    {
                         errors.push("A group goal is invalid.".into());
                     } else {
                         let group = group.and_then(Value::as_str).unwrap();
@@ -564,7 +586,12 @@ pub fn compare_payloads(before: &Value, after: &Value) -> Comparison {
 pub fn describe_changes(before: &Value, after: &Value) -> Value {
     let comparison = compare_payloads(before, after);
     let days = |p: &Value| -> HashMap<String, Value> {
-        p.get("days").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.get("date").and_then(Value::as_str).map(|k| (k.to_string(), d.clone()))).collect()
+        p.get("days")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d.get("date").and_then(Value::as_str).map(|k| (k.to_string(), d.clone())))
+            .collect()
     };
     let (old, new) = (days(before), days(after));
     let null = Value::Null;
@@ -599,7 +626,9 @@ pub fn describe_changes(before: &Value, after: &Value) -> Value {
                 _ => {}
             }
         }
-        if a.get("mood") != b.get("mood") && !(a.get("mood").is_none_or(Value::is_null) && b.get("mood").is_none_or(Value::is_null)) {
+        if a.get("mood") != b.get("mood")
+            && !(a.get("mood").is_none_or(Value::is_null) && b.get("mood").is_none_or(Value::is_null))
+        {
             moods += 1;
         }
         if changed > 0 {
@@ -627,12 +656,27 @@ pub fn describe_changes(before: &Value, after: &Value) -> Value {
         .collect();
     activities.sort_by_key(|a| -a["delta"].as_i64().unwrap_or(0).abs());
     // Activity definitions: added, removed, renamed or regrouped.
-    let defs = |p: &Value| -> Vec<(String, Value)> { p.get("categories").and_then(Value::as_array).into_iter().flatten().filter_map(|c| Some((c.get("code").map(js_string)?, c.clone()))).collect() };
+    let defs = |p: &Value| -> Vec<(String, Value)> {
+        p.get("categories")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|c| Some((c.get("code").map(js_string)?, c.clone())))
+            .collect()
+    };
     let (da, db) = (defs(before), defs(after));
     let find = |list: &[(String, Value)], k: &str| list.iter().find(|(c, _)| c == k).map(|(_, v)| v.clone());
     let pick = |c: &Value| json!({ "name": c.get("name"), "group": c.get("group"), "color": c.get("color"), "active": c.get("active") });
-    let added: Vec<Value> = db.iter().filter(|(k, _)| find(&da, k).is_none()).map(|(k, c)| json!({ "code": k, "name": c.get("name") })).collect();
-    let removed: Vec<Value> = da.iter().filter(|(k, _)| find(&db, k).is_none()).map(|(k, c)| json!({ "code": k, "name": c.get("name") })).collect();
+    let added: Vec<Value> = db
+        .iter()
+        .filter(|(k, _)| find(&da, k).is_none())
+        .map(|(k, c)| json!({ "code": k, "name": c.get("name") }))
+        .collect();
+    let removed: Vec<Value> = da
+        .iter()
+        .filter(|(k, _)| find(&db, k).is_none())
+        .map(|(k, c)| json!({ "code": k, "name": c.get("name") }))
+        .collect();
     let changed: Vec<Value> = da
         .iter()
         .filter_map(|(k, c)| {
@@ -676,9 +720,18 @@ pub fn parse_timestamp_ms(value: &str) -> Option<i64> {
 pub fn retention_bucket(revision: &RevisionTime, now: i64) -> Option<(i64, i64)> {
     let hour = 60 * 60 * 1000i64;
     let day = 24 * hour;
-    let timestamp = parse_timestamp_ms(revision.timestamp).filter(|t| !(revision.protected || *t > now || now - *t <= hour))?;
+    let timestamp =
+        parse_timestamp_ms(revision.timestamp).filter(|t| !(revision.protected || *t > now || now - *t <= hour))?;
     let age = now - timestamp;
-    let interval = if age <= day { 15 * 60 * 1000 } else if age <= 7 * day { hour } else if age <= 365 * day { day } else { 30 * day };
+    let interval = if age <= day {
+        15 * 60 * 1000
+    } else if age <= 7 * day {
+        hour
+    } else if age <= 365 * day {
+        day
+    } else {
+        30 * day
+    };
     Some((interval, timestamp.div_euclid(interval)))
 }
 
@@ -734,7 +787,11 @@ pub fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| format!("Could not create {}: {e}", file_name(path)))?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("Could not create {}: {e}", file_name(path)))?;
     file.write_all(bytes).map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())?;
     Ok(())
@@ -809,7 +866,8 @@ pub fn atomic_write_verified(path: &Path, payload: &Value) -> Result<WriteResult
     // Validated once, on the bytes that will be written (a JSON round trip of a valid
     // tracker is the same tracker, so checking the payload first as well only cost time).
     let bytes = pretty_bytes(payload);
-    let reparsed: Value = serde_json::from_slice(&bytes).map_err(|e| format!("Serialized tracker data failed validation: {e}"))?;
+    let reparsed: Value =
+        serde_json::from_slice(&bytes).map_err(|e| format!("Serialized tracker data failed validation: {e}"))?;
     let serialized_validation = validate_payload(&reparsed);
     if !serialized_validation.valid {
         return Err(format!("Refusing to save invalid tracker data: {}", serialized_validation.errors.join(" ")));

@@ -91,7 +91,19 @@ pub fn is_unvalidated_kind(kind: &str) -> bool {
 /// Kinds from before the Base58 identifier migration; their ids and
 /// references are normalised with [`crate::id::legacy`].
 pub fn is_legacy_kind(kind: &str) -> bool {
-    matches!(kind, "Task4" | "Task3" | "Task" | "ChecklistItem2" | "ChecklistItem" | "Area2" | "Area" | "Tag3" | "Tag" | "Tombstone")
+    matches!(
+        kind,
+        "Task4"
+            | "Task3"
+            | "Task"
+            | "ChecklistItem2"
+            | "ChecklistItem"
+            | "Area2"
+            | "Area"
+            | "Tag3"
+            | "Tag"
+            | "Tombstone"
+    )
 }
 
 fn is_settings(kind: &str) -> bool {
@@ -136,7 +148,12 @@ pub const UNREADABLE_KIND: &str = "(unreadable)";
 /// is skipped and reported later, so the sync cursor can move past it.
 pub fn parse_entry(entry: &Value) -> Result<Vec<Item>, String> {
     let Some(map) = entry.as_object() else {
-        return Ok(vec![Item { uuid: String::new(), kind: UNREADABLE_KIND.into(), action: u8::MAX, payload: Value::Null }]);
+        return Ok(vec![Item {
+            uuid: String::new(),
+            kind: UNREADABLE_KIND.into(),
+            action: u8::MAX,
+            payload: Value::Null,
+        }]);
     };
     let mut items = Vec::with_capacity(map.len());
     for (uuid, env) in map {
@@ -169,7 +186,8 @@ mod tests {
 
     #[test]
     fn odd_envelopes_become_skippable_items() {
-        let items = parse_entry(&json!({"A":{"t":0,"e":"Task6","p":{}},"B":{"t":900,"e":"Task6"},"C":{"x":1}})).unwrap();
+        let items =
+            parse_entry(&json!({"A":{"t":0,"e":"Task6","p":{}},"B":{"t":900,"e":"Task6"},"C":{"x":1}})).unwrap();
         assert_eq!(items.len(), 3);
         assert_eq!((items[1].kind.as_str(), items[1].action), ("Task6", u8::MAX));
         assert_eq!(items[2].kind, UNREADABLE_KIND);

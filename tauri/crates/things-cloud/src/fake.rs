@@ -61,8 +61,10 @@ impl FakeCloud {
             let _ = std::fs::create_dir_all(dir);
         }
         let fake = FakeCloud::new("demo@tings3.local", "demo");
-        let history =
-            std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Vec<Vec<Item>>>(&bytes).ok()).unwrap_or_else(seed);
+        let history = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<Vec<Item>>>(&bytes).ok())
+            .unwrap_or_else(seed);
         {
             let mut inner = fake.inner.lock().unwrap();
             inner.history = history;
@@ -160,7 +162,12 @@ impl Transport for FakeCloud {
         }
         let start = start_index as usize;
         let end = (start + inner.page_size).min(inner.history.len());
-        Ok(ItemsPage { start_index, entries: inner.history[start..end].to_vec(), current_item_index: head, schema: inner.schema })
+        Ok(ItemsPage {
+            start_index,
+            entries: inner.history[start..end].to_vec(),
+            current_item_index: head,
+            schema: inner.schema,
+        })
     }
 
     fn commit(&self, key: &Secret, ancestor_index: u64, items: &[Item]) -> Result<u64, CommitError> {
@@ -176,7 +183,9 @@ impl Transport for FakeCloud {
             }
             match inner.fail_next_commit.take() {
                 Some(FailMode::Reject(e)) => return Err(CommitError::Rejected(e)),
-                Some(FailMode::UncertainNotApplied) => return Err(CommitError::Uncertain("connection reset (simulated)".into())),
+                Some(FailMode::UncertainNotApplied) => {
+                    return Err(CommitError::Uncertain("connection reset (simulated)".into()))
+                }
                 Some(FailMode::UncertainApplied) => {
                     inner.history.push(items.to_vec());
                     Err(CommitError::Uncertain("timed out waiting for response (simulated)".into()))

@@ -6,7 +6,9 @@ use base64::Engine;
 mod imp {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::LocalFree;
-    use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN};
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -22,7 +24,15 @@ mod imp {
             if protect {
                 CryptProtectData(&data_in, null(), extra_ptr, null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut data_out)
             } else {
-                CryptUnprotectData(&data_in, null_mut(), extra_ptr, null(), null(), CRYPTPROTECT_UI_FORBIDDEN, &mut data_out)
+                CryptUnprotectData(
+                    &data_in,
+                    null_mut(),
+                    extra_ptr,
+                    null(),
+                    null(),
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut data_out,
+                )
             }
         };
         if ok == 0 {
@@ -50,15 +60,34 @@ mod imp {
     /// default button and a cancel button (Esc and the close box). Loaded at
     /// run time so a process without the Common Controls 6 manifest still works.
     #[allow(clippy::too_many_arguments)]
-    pub fn message_box(parent: isize, kind: super::Kind, title: &str, message: &str, detail: &str, buttons: &[&str], default_id: usize, cancel_id: usize) -> usize {
+    pub fn message_box(
+        parent: isize,
+        kind: super::Kind,
+        title: &str,
+        message: &str,
+        detail: &str,
+        buttons: &[&str],
+        default_id: usize,
+        cancel_id: usize,
+    ) -> usize {
         use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-        use windows_sys::Win32::UI::Controls::{TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW, TD_ERROR_ICON, TD_INFORMATION_ICON, TD_WARNING_ICON};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDCANCEL, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK};
-        type TaskDialogIndirect = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut i32) -> i32;
+        use windows_sys::Win32::UI::Controls::{
+            TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW,
+            TD_ERROR_ICON, TD_INFORMATION_ICON, TD_WARNING_ICON,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            MessageBoxW, IDCANCEL, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
+        };
+        type TaskDialogIndirect =
+            unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut i32) -> i32;
 
         let (title_w, message_w, detail_w) = (wide(title), wide(message), wide(detail));
         let labels: Vec<Vec<u16>> = buttons.iter().map(|b| wide(b)).collect();
-        let button_defs: Vec<TASKDIALOG_BUTTON> = labels.iter().enumerate().map(|(i, l)| TASKDIALOG_BUTTON { nButtonID: 100 + i as i32, pszButtonText: l.as_ptr() }).collect();
+        let button_defs: Vec<TASKDIALOG_BUTTON> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, l)| TASKDIALOG_BUTTON { nButtonID: 100 + i as i32, pszButtonText: l.as_ptr() })
+            .collect();
         let icon = match kind {
             super::Kind::Error => TD_ERROR_ICON,
             super::Kind::Warning => TD_WARNING_ICON,
@@ -68,13 +97,15 @@ mod imp {
         // every pointer in the config outlives the call.
         unsafe {
             let library = LoadLibraryW(wide("comctl32.dll").as_ptr());
-            let proc = if library.is_null() { None } else { GetProcAddress(library, c"TaskDialogIndirect".as_ptr().cast()) };
+            let proc =
+                if library.is_null() { None } else { GetProcAddress(library, c"TaskDialogIndirect".as_ptr().cast()) };
             if let Some(proc) = proc {
                 let task_dialog: TaskDialogIndirect = std::mem::transmute(proc);
                 let mut config: TASKDIALOGCONFIG = std::mem::zeroed();
                 config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
                 config.hwndParent = parent as _;
-                config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | if parent != 0 { TDF_POSITION_RELATIVE_TO_WINDOW } else { 0 };
+                config.dwFlags =
+                    TDF_ALLOW_DIALOG_CANCELLATION | if parent != 0 { TDF_POSITION_RELATIVE_TO_WINDOW } else { 0 };
                 config.pszWindowTitle = title_w.as_ptr();
                 config.Anonymous1.pszMainIcon = icon;
                 config.pszMainInstruction = message_w.as_ptr();
@@ -86,15 +117,22 @@ mod imp {
                 config.nDefaultButton = 100 + default_id as i32;
                 let mut pressed = 0i32;
                 if task_dialog(&config, &mut pressed, null_mut(), null_mut()) == 0 {
-                    return if pressed == IDCANCEL { cancel_id } else if pressed >= 100 { (pressed - 100) as usize } else { cancel_id };
+                    return if pressed == IDCANCEL {
+                        cancel_id
+                    } else if pressed >= 100 {
+                        (pressed - 100) as usize
+                    } else {
+                        cancel_id
+                    };
                 }
             }
             let text = wide(&if detail.is_empty() { message.to_string() } else { format!("{message}\n\n{detail}") });
-            let flags = MB_OK | match kind {
-                super::Kind::Error => MB_ICONERROR,
-                super::Kind::Warning => MB_ICONWARNING,
-                _ => MB_ICONINFORMATION,
-            };
+            let flags = MB_OK
+                | match kind {
+                    super::Kind::Error => MB_ICONERROR,
+                    super::Kind::Warning => MB_ICONWARNING,
+                    _ => MB_ICONINFORMATION,
+                };
             MessageBoxW(parent as _, text.as_ptr(), title_w.as_ptr(), flags);
             cancel_id
         }
@@ -122,13 +160,31 @@ pub enum Kind {
 
 /// Shows a modal message box and returns the index of the button pressed.
 #[allow(clippy::too_many_arguments)]
-pub fn message_box(parent: isize, kind: Kind, title: &str, message: &str, detail: &str, buttons: &[&str], default_id: usize, cancel_id: usize) -> usize {
+pub fn message_box(
+    parent: isize,
+    kind: Kind,
+    title: &str,
+    message: &str,
+    detail: &str,
+    buttons: &[&str],
+    default_id: usize,
+    cancel_id: usize,
+) -> usize {
     imp::message_box(parent, kind, title, message, detail, buttons, default_id, cancel_id)
 }
 
 #[cfg(not(windows))]
 mod imp {
-    pub fn message_box(_: isize, _: super::Kind, _: &str, _: &str, _: &str, _: &[&str], _: usize, cancel_id: usize) -> usize {
+    pub fn message_box(
+        _: isize,
+        _: super::Kind,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &[&str],
+        _: usize,
+        cancel_id: usize,
+    ) -> usize {
         cancel_id
     }
     pub fn protect(_: &[u8], _: Option<&[u8]>) -> Result<Vec<u8>, String> {
@@ -138,7 +194,11 @@ mod imp {
         Err("This computer cannot encrypt the Google sign-in, so Chronus will not store it.".into())
     }
     pub fn shell_open(target: &str) -> Result<(), String> {
-        std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(target).spawn().map(|_| ()).map_err(|e| e.to_string())
+        std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
+            .arg(target)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -175,7 +235,8 @@ pub fn encrypt_bytes(value: &[u8]) -> Result<Vec<u8>, String> {
 pub fn decrypt_bytes(value: &[u8]) -> Result<Vec<u8>, String> {
     match value.strip_prefix(PREFIX2.as_bytes()) {
         Some(encoded) => {
-            let bytes = base64::engine::general_purpose::STANDARD.decode(encoded.trim_ascii()).map_err(|e| e.to_string())?;
+            let bytes =
+                base64::engine::general_purpose::STANDARD.decode(encoded.trim_ascii()).map_err(|e| e.to_string())?;
             imp::unprotect(&bytes, Some(ENTROPY))
         }
         None => Ok(value.to_vec()),

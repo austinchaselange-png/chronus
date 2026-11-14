@@ -124,7 +124,12 @@ pub struct Engine {
 impl Engine {
     /// Opens the engine on a cache, replaying the stored event log so the
     /// UI can show data before any network access.
-    pub fn open(transport: Arc<dyn Transport>, key: Secret, mut cache: Cache, default_policy: WritePolicy) -> Result<Engine, EngineError> {
+    pub fn open(
+        transport: Arc<dyn Transport>,
+        key: Secret,
+        mut cache: Cache,
+        default_policy: WritePolicy,
+    ) -> Result<Engine, EngineError> {
         let digest = key.digest_hex();
         if cache.meta("history")?.as_deref() != Some(digest.as_str()) {
             cache.reset_history()?;
@@ -147,7 +152,11 @@ impl Engine {
         // A write recorded as "sending" means the app stopped mid-commit.
         for entry in cache.journal_open()? {
             if entry.status == JournalStatus::Sending {
-                cache.journal_set(entry.id, JournalStatus::Uncertain, Some("The app closed while this change was being sent."))?;
+                cache.journal_set(
+                    entry.id,
+                    JournalStatus::Uncertain,
+                    Some("The app closed while this change was being sent."),
+                )?;
             }
         }
         Ok(Engine { transport, key, cache, state, policy, server_schema: 0 })
@@ -193,8 +202,10 @@ impl Engine {
     /// User-initiated: dismiss an unresolved write and apply it again as a
     /// brand-new change (fresh timestamps), through the normal pipeline.
     pub fn reapply_issue(&mut self, journal_id: i64, ctx: &Ctx) -> Result<WriteReport, WriteError> {
-        let entry = self.cache.journal_get(journal_id)?.ok_or(WriteError::NotFound { message: "change not found".into() })?;
-        let m: Mutation = serde_json::from_str(&entry.mutation).map_err(|e| WriteError::Invalid { message: e.to_string() })?;
+        let entry =
+            self.cache.journal_get(journal_id)?.ok_or(WriteError::NotFound { message: "change not found".into() })?;
+        let m: Mutation =
+            serde_json::from_str(&entry.mutation).map_err(|e| WriteError::Invalid { message: e.to_string() })?;
         self.cache.journal_set(journal_id, JournalStatus::Dismissed, Some("Re-applied by the user"))?;
         self.apply(&m, false, ctx)
     }
@@ -226,7 +237,9 @@ impl Engine {
                 self.cache.journal_set(
                     entry.id,
                     JournalStatus::Missing,
-                    Some("This change was not found in Things Cloud after a full sync, so it was most likely not saved."),
+                    Some(
+                        "This change was not found in Things Cloud after a full sync, so it was most likely not saved.",
+                    ),
                 )?;
                 report.missing.push(entry.id);
             }
@@ -235,10 +248,15 @@ impl Engine {
     }
 
     fn reconcile_page(&mut self, page: &ItemsPage, report: &mut SyncReport) -> Result<(), CacheError> {
-        let open: Vec<JournalEntry> = self.cache.journal_open()?.into_iter().filter(|e| e.status != JournalStatus::Sending).collect();
+        let open: Vec<JournalEntry> =
+            self.cache.journal_open()?.into_iter().filter(|e| e.status != JournalStatus::Sending).collect();
         for entry in open {
             if page.entries.iter().any(|remote| contains_write(remote, &entry.items)) {
-                self.cache.journal_set(entry.id, JournalStatus::Committed, Some("Confirmed by reading Things Cloud."))?;
+                self.cache.journal_set(
+                    entry.id,
+                    JournalStatus::Committed,
+                    Some("Confirmed by reading Things Cloud."),
+                )?;
                 report.reconciled.push(entry.id);
             }
         }
@@ -318,18 +336,21 @@ impl Engine {
         if !force {
             for t in &plan.touched {
                 let Some(base) = t.base_rev else { continue };
-                let revs = self
-                    .state
-                    .revs(&t.id)
-                    .ok_or_else(|| WriteError::NotFound { message: "This item was deleted on another device.".into() })?;
+                let revs = self.state.revs(&t.id).ok_or_else(|| WriteError::NotFound {
+                    message: "This item was deleted on another device.".into(),
+                })?;
                 let changed = revs.changed_since(base, t.keys.iter().map(String::as_str));
                 if !changed.is_empty() {
-                    return Err(WriteError::Conflict { entity_id: t.id.clone(), fields: changed.iter().map(|k| field_label(k)).collect() });
+                    return Err(WriteError::Conflict {
+                        entity_id: t.id.clone(),
+                        fields: changed.iter().map(|k| field_label(k)).collect(),
+                    });
                 }
             }
         }
         // Our own payloads must pass the same validation as remote data.
-        State::validate_entry(&plan.items).map_err(|e| WriteError::Invalid { message: format!("internal validation failed: {e}") })?;
+        State::validate_entry(&plan.items)
+            .map_err(|e| WriteError::Invalid { message: format!("internal validation failed: {e}") })?;
 
         let ancestor = self.state.applied_index;
         let mutation_json = serde_json::to_string(m).unwrap_or_default();
@@ -344,7 +365,11 @@ impl Engine {
                 self.cache.journal_set(journal_id, JournalStatus::Committed, None)?;
                 Ok(WriteReport { created: plan.created, summary: plan.summary, server_index: head, reconciled: false })
             }
-            Ok(head) => self.after_uncertain(journal_id, format!("server reported index {head}, expected {}", ancestor + 1), plan),
+            Ok(head) => self.after_uncertain(
+                journal_id,
+                format!("server reported index {head}, expected {}", ancestor + 1),
+                plan,
+            ),
             Err(CommitError::Rejected(e)) => {
                 let message = e.to_string();
                 self.cache.journal_set(journal_id, JournalStatus::Rejected, Some(&message))?;
@@ -354,7 +379,12 @@ impl Engine {
         }
     }
 
-    fn after_uncertain(&mut self, journal_id: i64, message: String, plan: mutation::Plan) -> Result<WriteReport, WriteError> {
+    fn after_uncertain(
+        &mut self,
+        journal_id: i64,
+        message: String,
+        plan: mutation::Plan,
+    ) -> Result<WriteReport, WriteError> {
         self.cache.journal_set(journal_id, JournalStatus::Uncertain, Some(&message))?;
         log::warn!("write {journal_id} has an uncertain outcome: {message}; reconciling by reading");
         // Reading is safe. Resending is not.
@@ -379,7 +409,10 @@ fn contains_write(remote: &[Item], expected: &[Item]) -> bool {
     !expected.is_empty()
         && expected.iter().all(|want| {
             remote.iter().any(|got| {
-                got.uuid == want.uuid && got.kind == want.kind && got.action == want.action && stamp(&got.payload) == stamp(&want.payload)
+                got.uuid == want.uuid
+                    && got.kind == want.kind
+                    && got.action == want.action
+                    && stamp(&got.payload) == stamp(&want.payload)
             })
         })
 }
@@ -436,7 +469,14 @@ mod tests {
     }
 
     fn rename(id: &str, base: u64, title: &str) -> Mutation {
-        Mutation::UpdateTask { id: id.into(), base_rev: Some(base), title: Some(title.into()), notes: None, deadline: None, tag_ids: None }
+        Mutation::UpdateTask {
+            id: id.into(),
+            base_rev: Some(base),
+            title: Some(title.into()),
+            notes: None,
+            deadline: None,
+            tag_ids: None,
+        }
     }
 
     #[test]
@@ -465,7 +505,10 @@ mod tests {
         assert_eq!(s.fake.commits_received(), 1);
         // A later sync does not double-apply our own entry.
         assert_eq!(s.engine.sync().unwrap().new_entries, 0);
-        let created = s.engine.apply(&serde_json::from_value(json!({"type":"createTask","title":"New"})).unwrap(), false, &ctx()).unwrap();
+        let created = s
+            .engine
+            .apply(&serde_json::from_value(json!({"type":"createTask","title":"New"})).unwrap(), false, &ctx())
+            .unwrap();
         assert!(s.engine.state().tasks.contains_key(&created.created[0]));
     }
 
@@ -500,9 +543,17 @@ mod tests {
     fn compatible_newer_format_is_written_in_that_format() {
         let mut s = setup(WRITES);
         let t7 = id::new_id();
-        s.fake.push_remote(vec![Item::new(&t7, "Task7", 0, json!({"tt":"Made by a newer Things","st":0,"ix":1,"tg":[]}))]);
+        s.fake.push_remote(vec![Item::new(
+            &t7,
+            "Task7",
+            0,
+            json!({"tt":"Made by a newer Things","st":0,"ix":1,"tg":[]}),
+        )]);
         s.engine.apply(&rename(&t7, 1, "Renamed here"), false, &ctx()).unwrap();
-        let created = s.engine.apply(&serde_json::from_value(json!({"type":"createTask","title":"New"})).unwrap(), false, &ctx()).unwrap();
+        let created = s
+            .engine
+            .apply(&serde_json::from_value(json!({"type":"createTask","title":"New"})).unwrap(), false, &ctx())
+            .unwrap();
         let entries = s.fake.entries();
         assert_eq!(entries[entries.len() - 2][0].kind, "Task7", "edits use the account's format");
         assert_eq!(entries[entries.len() - 1][0].kind, "Task7", "creates use the account's format");
@@ -516,7 +567,12 @@ mod tests {
     #[test]
     fn unfamiliar_fields_in_a_newer_format_block_writes() {
         let mut s = setup(WRITES);
-        s.fake.push_remote(vec![Item::new(id::new_id(), "Task7", 0, json!({"tt":"Has a new field","st":0,"ix":1,"zz":1}))]);
+        s.fake.push_remote(vec![Item::new(
+            id::new_id(),
+            "Task7",
+            0,
+            json!({"tt":"Has a new field","st":0,"ix":1,"zz":1}),
+        )]);
         let err = s.engine.apply(&rename(&s.task, 0, "x"), false, &ctx()).unwrap_err();
         assert_eq!(err, WriteError::UnsupportedFormat { kinds: vec!["Task7: zz".into()] });
         assert_eq!(s.fake.commits_received(), 0, "nothing is sent");
@@ -569,7 +625,10 @@ mod tests {
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].status, JournalStatus::Missing);
         // Further writes are blocked, and nothing is sent.
-        assert_eq!(s.engine.apply(&rename(&s.task, 0, "Other"), false, &ctx()).unwrap_err(), WriteError::Blocked { journal_id });
+        assert_eq!(
+            s.engine.apply(&rename(&s.task, 0, "Other"), false, &ctx()).unwrap_err(),
+            WriteError::Blocked { journal_id }
+        );
         assert_eq!(s.fake.commits_received(), 1);
         // Explicit user action re-applies it as a new change.
         s.engine.reapply_issue(journal_id, &ctx()).unwrap();
@@ -619,7 +678,10 @@ mod tests {
         assert_eq!(e.cache.cursor().unwrap(), 5);
         assert!(e.state().areas.values().any(|a| a.title == "After"));
         assert_eq!(e.format_problems(), vec!["Widget1 (unknown item type) × 1".to_string()]);
-        assert!(matches!(e.apply(&Mutation::CreateArea { title: "x".into() }, false, &ctx()), Err(WriteError::UnsupportedFormat { .. })));
+        assert!(matches!(
+            e.apply(&Mutation::CreateArea { title: "x".into() }, false, &ctx()),
+            Err(WriteError::UnsupportedFormat { .. })
+        ));
         assert_eq!(fake.commits_received(), 0);
         // Reopening from the cache gives the same picture.
         drop(e);
@@ -631,7 +693,10 @@ mod tests {
         e2.sync().unwrap();
         assert!(e2.state().areas.values().any(|a| a.title == "Read anyway"), "a newer schema is still read");
         assert_eq!(e2.server_schema(), Some(302));
-        assert!(matches!(e2.apply(&Mutation::CreateArea { title: "x".into() }, false, &ctx()), Err(WriteError::UnsupportedFormat { .. })));
+        assert!(matches!(
+            e2.apply(&Mutation::CreateArea { title: "x".into() }, false, &ctx()),
+            Err(WriteError::UnsupportedFormat { .. })
+        ));
         assert_eq!(fake2.commits_received(), 0, "no writes against an unknown schema");
     }
 

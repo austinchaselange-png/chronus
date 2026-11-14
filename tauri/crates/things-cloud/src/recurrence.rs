@@ -132,7 +132,9 @@ pub fn describe(rr: &Value) -> String {
                 match (fu, wd, wdo, dy) {
                     (UNIT_WEEK, Some(wd), _, _) => Some(weekday_name(wd).to_string()),
                     (UNIT_MONTH | UNIT_YEAR, Some(wd), Some(-1), _) => Some(format!("last {}", weekday_name(wd))),
-                    (UNIT_MONTH | UNIT_YEAR, Some(wd), Some(n), _) => Some(format!("{} {}", ordinal(n), weekday_name(wd))),
+                    (UNIT_MONTH | UNIT_YEAR, Some(wd), Some(n), _) => {
+                        Some(format!("{} {}", ordinal(n), weekday_name(wd)))
+                    }
                     (UNIT_MONTH, _, _, Some(-1)) => Some("the last day".into()),
                     (UNIT_MONTH, _, _, Some(d)) => Some(format!("the {}", ordinal(d + 1))),
                     (UNIT_YEAR, _, _, Some(d)) => {
@@ -195,7 +197,8 @@ pub fn next_after(rr: &Value, current: NaiveDate) -> Option<NaiveDate> {
             if this_month > current {
                 return Some(this_month);
             }
-            let next = NaiveDate::from_ymd_opt(current.year(), current.month(), 1)?.checked_add_months(Months::new(fa as u32))?;
+            let next = NaiveDate::from_ymd_opt(current.year(), current.month(), 1)?
+                .checked_add_months(Months::new(fa as u32))?;
             day_in_month(next.year(), next.month(), dy)
         }
         UNIT_YEAR => {
@@ -234,22 +237,39 @@ mod tests {
 
     #[test]
     fn builds_rules_like_the_reference_mcp() {
-        let r = build_rule(&RepeatSpec { unit: RepeatUnit::Day, interval: 1, weekdays: vec![], month_day: None }, d(2026, 2, 10)).unwrap();
+        let r = build_rule(
+            &RepeatSpec { unit: RepeatUnit::Day, interval: 1, weekdays: vec![], month_day: None },
+            d(2026, 2, 10),
+        )
+        .unwrap();
         assert_eq!(r["fu"], 16);
         assert_eq!(r["fa"], 1);
         assert_eq!(r["of"], json!([{"dy":0}]));
         assert_eq!(r["ed"], NEVER_ENDS);
         assert_eq!(r["ia"], 1770681600);
         assert_eq!(r["rrv"], 4);
-        let w = build_rule(&RepeatSpec { unit: RepeatUnit::Week, interval: 2, weekdays: vec![3, 1, 3], month_day: None }, d(2026, 2, 10))
-            .unwrap();
+        let w = build_rule(
+            &RepeatSpec { unit: RepeatUnit::Week, interval: 2, weekdays: vec![3, 1, 3], month_day: None },
+            d(2026, 2, 10),
+        )
+        .unwrap();
         assert_eq!(w["of"], json!([{"wd":1},{"wd":3}]));
-        let m = build_rule(&RepeatSpec { unit: RepeatUnit::Month, interval: 1, weekdays: vec![], month_day: Some(15) }, d(2026, 2, 10))
-            .unwrap();
+        let m = build_rule(
+            &RepeatSpec { unit: RepeatUnit::Month, interval: 1, weekdays: vec![], month_day: Some(15) },
+            d(2026, 2, 10),
+        )
+        .unwrap();
         assert_eq!(m["of"], json!([{"dy":14}]));
-        assert!(build_rule(&RepeatSpec { unit: RepeatUnit::Month, interval: 1, weekdays: vec![], month_day: Some(40) }, d(2026, 2, 10))
-            .is_err());
-        assert!(build_rule(&RepeatSpec { unit: RepeatUnit::Day, interval: 0, weekdays: vec![], month_day: None }, d(2026, 2, 10)).is_err());
+        assert!(build_rule(
+            &RepeatSpec { unit: RepeatUnit::Month, interval: 1, weekdays: vec![], month_day: Some(40) },
+            d(2026, 2, 10)
+        )
+        .is_err());
+        assert!(build_rule(
+            &RepeatSpec { unit: RepeatUnit::Day, interval: 0, weekdays: vec![], month_day: None },
+            d(2026, 2, 10)
+        )
+        .is_err());
     }
 
     #[test]

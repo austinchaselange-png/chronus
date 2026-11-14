@@ -78,8 +78,18 @@ pub fn seed(today: NaiveDate, now: f64) -> Vec<Vec<Item>> {
         ..task("Pick up dry cleaning")
     });
     s.add(TaskCreate { start_date: Some(today), tags: vec![calls.clone()], ..task("Call the dentist to reschedule") });
-    s.add(TaskCreate { start_date: Some(today), evening: true, areas: vec![personal.clone()], ..task("Plan weekend hike") });
-    s.add(TaskCreate { start_date: Some(today), evening: true, tags: vec![home_tag.clone()], ..task("Water the plants") });
+    s.add(TaskCreate {
+        start_date: Some(today),
+        evening: true,
+        areas: vec![personal.clone()],
+        ..task("Plan weekend hike")
+    });
+    s.add(TaskCreate {
+        start_date: Some(today),
+        evening: true,
+        tags: vec![home_tag.clone()],
+        ..task("Water the plants")
+    });
 
     // Projects with headings
     let trip = s.add(TaskCreate {
@@ -98,12 +108,21 @@ pub fn seed(today: NaiveDate, now: f64) -> Vec<Vec<Item>> {
         ..task("Compare flight prices")
     });
     s.add(TaskCreate { headings: vec![book.clone()], ..task("Reserve apartment in Alfama") });
-    s.add(TaskCreate { headings: vec![book.clone()], start_date: Some(d(5)), st: start::SOMEDAY, ..task("Book Sintra day trip") });
+    s.add(TaskCreate {
+        headings: vec![book.clone()],
+        start_date: Some(d(5)),
+        st: start::SOMEDAY,
+        ..task("Book Sintra day trip")
+    });
     let packing_list = s.add(TaskCreate { headings: vec![pack.clone()], ..task("Packing list") });
     s.add(TaskCreate { headings: vec![pack.clone()], tags: vec![errand.clone()], ..task("Buy travel adapter") });
 
-    let site =
-        s.add(TaskCreate { task_type: TaskType::Project, areas: vec![work.clone()], deadline: Some(d(10)), ..task("Website redesign") });
+    let site = s.add(TaskCreate {
+        task_type: TaskType::Project,
+        areas: vec![work.clone()],
+        deadline: Some(d(10)),
+        ..task("Website redesign")
+    });
     s.add(TaskCreate { projects: vec![site.clone()], start_date: Some(today), ..task("Send wireframes to Priya") });
     s.add(TaskCreate {
         projects: vec![site.clone()],
@@ -111,16 +130,30 @@ pub fn seed(today: NaiveDate, now: f64) -> Vec<Vec<Item>> {
         notes: "Asked on Monday".into(),
         ..task("Copy for the About page")
     });
-    s.add(TaskCreate { projects: vec![site.clone()], start_date: Some(d(3)), st: start::SOMEDAY, ..task("Usability test with 5 people") });
+    s.add(TaskCreate {
+        projects: vec![site.clone()],
+        start_date: Some(d(3)),
+        st: start::SOMEDAY,
+        ..task("Usability test with 5 people")
+    });
     s.add(TaskCreate { projects: vec![site.clone()], ..task("Pick a typeface") });
 
-    let clean =
-        s.add(TaskCreate { task_type: TaskType::Project, areas: vec![personal.clone()], st: start::SOMEDAY, ..task("Spring cleaning") });
+    let clean = s.add(TaskCreate {
+        task_type: TaskType::Project,
+        areas: vec![personal.clone()],
+        st: start::SOMEDAY,
+        ..task("Spring cleaning")
+    });
     s.add(TaskCreate { projects: vec![clean.clone()], ..task("Donate old clothes") });
     s.add(TaskCreate { projects: vec![clean], ..task("Clear out the garage") });
 
     // Area tasks, Upcoming, Someday
-    s.add(TaskCreate { areas: vec![health.clone()], start_date: Some(d(1)), st: start::SOMEDAY, ..task("Annual check-up") });
+    s.add(TaskCreate {
+        areas: vec![health.clone()],
+        start_date: Some(d(1)),
+        st: start::SOMEDAY,
+        ..task("Annual check-up")
+    });
     s.add(TaskCreate { areas: vec![health.clone()], ..task("Research running shoes") });
     s.add(TaskCreate {
         areas: vec![work.clone()],
@@ -129,10 +162,19 @@ pub fn seed(today: NaiveDate, now: f64) -> Vec<Vec<Item>> {
         tags: vec![calls],
         ..task("1:1 with Jordan")
     });
-    s.add(TaskCreate { areas: vec![work.clone()], start_date: Some(d(8)), st: start::SOMEDAY, ..task("Submit expense report") });
+    s.add(TaskCreate {
+        areas: vec![work.clone()],
+        start_date: Some(d(8)),
+        st: start::SOMEDAY,
+        ..task("Submit expense report")
+    });
     s.add(TaskCreate { start_date: Some(d(15)), st: start::SOMEDAY, ..task("Renew passport") });
     s.add(TaskCreate { st: start::SOMEDAY, ..task("Learn to make sourdough") });
-    s.add(TaskCreate { st: start::SOMEDAY, areas: vec![personal.clone()], ..task("Visit Japan in cherry blossom season") });
+    s.add(TaskCreate {
+        st: start::SOMEDAY,
+        areas: vec![personal.clone()],
+        ..task("Visit Japan in cherry blossom season")
+    });
 
     // Logbook
     let done = s.add(TaskCreate { areas: vec![work.clone()], ..task("Send invoice #1042") });
@@ -154,9 +196,13 @@ pub fn seed(today: NaiveDate, now: f64) -> Vec<Vec<Item>> {
     entries.push(cl);
 
     // A repeating to-do (template + instance), as Things models it.
-    let rule =
-        recurrence::build_rule(&RepeatSpec { unit: RepeatUnit::Week, interval: 1, weekdays: vec![1, 4], month_day: None }, today).unwrap();
-    let c = TaskCreate { id: id::new_id(), index: 1, start_date: Some(today), areas: vec![health], ..task("Go for a run") };
+    let rule = recurrence::build_rule(
+        &RepeatSpec { unit: RepeatUnit::Week, interval: 1, weekdays: vec![1, 4], month_day: None },
+        today,
+    )
+    .unwrap();
+    let c =
+        TaskCreate { id: id::new_id(), index: 1, start_date: Some(today), areas: vec![health], ..task("Go for a run") };
     entries.push(c.build_recurring(&rule, today, now).unwrap());
     entries
 }

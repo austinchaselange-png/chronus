@@ -106,7 +106,11 @@ pub fn task_dto(state: &State, t: &things_cloud::state::Task) -> TaskDto {
         evening: t.start_bucket == 1,
         deadline: t.deadline.map(dates::format_ymd),
         reminder: t.alarm_offset.map(|s| format!("{:02}:{:02}", s / 3600, (s % 3600) / 60)),
-        reminder_date: t.reminder_date.or(t.effective_start_date()).filter(|_| t.alarm_offset.is_some()).map(dates::format_ymd),
+        reminder_date: t
+            .reminder_date
+            .or(t.effective_start_date())
+            .filter(|_| t.alarm_offset.is_some())
+            .map(dates::format_ymd),
         area_id: t.areas.first().cloned(),
         project_id: state.project_of(t),
         heading_id,
@@ -124,7 +128,8 @@ pub fn task_dto(state: &State, t: &things_cloud::state::Task) -> TaskDto {
 
 impl Snapshot {
     pub fn from_state(state: &State) -> Self {
-        let mut tasks: Vec<TaskDto> = state.tasks.values().filter(|t| !t.is_recurring_template()).map(|t| task_dto(state, t)).collect();
+        let mut tasks: Vec<TaskDto> =
+            state.tasks.values().filter(|t| !t.is_recurring_template()).map(|t| task_dto(state, t)).collect();
         tasks.sort_by(|a, b| a.index.cmp(&b.index).then_with(|| a.id.cmp(&b.id)));
         let mut checklist: Vec<ChecklistDto> = state
             .checklist
@@ -141,8 +146,11 @@ impl Snapshot {
             })
             .collect();
         checklist.sort_by(|a, b| a.index.cmp(&b.index).then_with(|| a.id.cmp(&b.id)));
-        let mut areas: Vec<AreaDto> =
-            state.areas.values().map(|a| AreaDto { id: a.id.clone(), title: a.title.clone(), index: a.index, rev: a.revs.rev }).collect();
+        let mut areas: Vec<AreaDto> = state
+            .areas
+            .values()
+            .map(|a| AreaDto { id: a.id.clone(), title: a.title.clone(), index: a.index, rev: a.revs.rev })
+            .collect();
         areas.sort_by(|a, b| a.index.cmp(&b.index).then_with(|| a.title.cmp(&b.title)));
         let mut tags: Vec<TagDto> = state
             .tags
@@ -201,7 +209,12 @@ mod tests {
             0,
             &[vec![
                 Item::new(&tpl, "Task6", 0, json!({"tt":"Run","rr":{"fu":256,"fa":1,"of":[{"wd":1}]}})),
-                Item::new(&inst, "Task6", 0, json!({"tt":"Run","rt":[tpl],"st":1,"sr":1770681600,"tir":1770768000,"ato":27000,"sb":1})),
+                Item::new(
+                    &inst,
+                    "Task6",
+                    0,
+                    json!({"tt":"Run","rt":[tpl],"st":1,"sr":1770681600,"tir":1770768000,"ato":27000,"sb":1}),
+                ),
                 Item::new(&proj, "Task6", 0, json!({"tt":"P","tp":1})),
                 Item::new(&head, "Task6", 0, json!({"tt":"H","tp":2,"pr":[proj]})),
                 Item::new(&leaf, "Task6", 0, json!({"tt":"L","agr":[head],"cd":1.5})),

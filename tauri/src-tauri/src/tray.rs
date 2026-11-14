@@ -31,14 +31,20 @@ fn build_menu(app: &AppHandle, recent: &[RecentActivity]) -> tauri::Result<Menu<
     let items: Vec<MenuItem<Wry>> = recent
         .iter()
         .take(8)
-        .map(|r| MenuItem::with_id(app, format!("log:{}", r.code), format!("{}  ({})", r.name, r.code), true, None::<&str>))
+        .map(|r| {
+            MenuItem::with_id(app, format!("log:{}", r.code), format!("{}  ({})", r.name, r.code), true, None::<&str>)
+        })
         .collect::<tauri::Result<_>>()?;
-    let refs: Vec<&dyn tauri::menu::IsMenuItem<Wry>> = items.iter().map(|i| i as &dyn tauri::menu::IsMenuItem<Wry>).collect();
+    let refs: Vec<&dyn tauri::menu::IsMenuItem<Wry>> =
+        items.iter().map(|i| i as &dyn tauri::menu::IsMenuItem<Wry>).collect();
     let log = Submenu::with_items(app, "Log This Half-Hour As", !items.is_empty(), &refs)?;
     let find = MenuItem::with_id(app, "find", "Quick Find…", true, None::<&str>)?;
     let show = MenuItem::with_id(app, "show", "Show Chronus", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Chronus", true, None::<&str>)?;
-    Menu::with_items(app, &[&log, &PredefinedMenuItem::separator(app)?, &find, &show, &PredefinedMenuItem::separator(app)?, &quit])
+    Menu::with_items(
+        app,
+        &[&log, &PredefinedMenuItem::separator(app)?, &find, &show, &PredefinedMenuItem::separator(app)?, &quit],
+    )
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {

@@ -122,7 +122,10 @@ impl Cache {
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<(), CacheError> {
-        self.conn.execute("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2", [key, value])?;
+        self.conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2",
+            [key, value],
+        )?;
         Ok(())
     }
 
@@ -134,10 +137,18 @@ impl Cache {
     /// All stored entries in order, for replay at startup.
     pub fn load_entries(&self) -> Result<Vec<Vec<Item>>, CacheError> {
         let cursor = self.cursor()?;
-        let mut stmt = self.conn.prepare("SELECT idx, uuid, kind, action, payload FROM events WHERE idx < ?1 ORDER BY idx, seq")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT idx, uuid, kind, action, payload FROM events WHERE idx < ?1 ORDER BY idx, seq")?;
         let mut entries: Vec<Vec<Item>> = (0..cursor).map(|_| Vec::new()).collect();
         let rows = stmt.query_map([cursor as i64], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, u8>(3)?, r.get::<_, String>(4)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, u8>(3)?,
+                r.get::<_, String>(4)?,
+            ))
         })?;
         for row in rows {
             let (idx, uuid, kind, action, payload) = row?;
@@ -155,7 +166,9 @@ impl Cache {
         }
         let tx = self.conn.transaction()?;
         {
-            let mut stmt = tx.prepare("INSERT INTO events (idx, seq, uuid, kind, action, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")?;
+            let mut stmt = tx.prepare(
+                "INSERT INTO events (idx, seq, uuid, kind, action, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
             for (offset, entry) in entries.iter().enumerate() {
                 for (seq, item) in entry.iter().enumerate() {
                     stmt.execute(params![
@@ -170,7 +183,10 @@ impl Cache {
             }
         }
         let next = start + entries.len() as u64;
-        tx.execute("INSERT INTO meta (key, value) VALUES ('cursor', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1", [next.to_string()])?;
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES ('cursor', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1",
+            [next.to_string()],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -184,7 +200,14 @@ impl Cache {
         Ok(())
     }
 
-    pub fn journal_insert(&self, summary: &str, mutation: &str, items: &[Item], ancestor: u64, created_at: f64) -> Result<i64, CacheError> {
+    pub fn journal_insert(
+        &self,
+        summary: &str,
+        mutation: &str,
+        items: &[Item],
+        ancestor: u64,
+        created_at: f64,
+    ) -> Result<i64, CacheError> {
         self.conn.execute(
             "INSERT INTO journal (created_at, summary, mutation, items, ancestor, status) VALUES (?1, ?2, ?3, ?4, ?5, 'sending')",
             params![created_at, summary, mutation, serde_json::to_string(items)?, ancestor as i64],
@@ -193,8 +216,10 @@ impl Cache {
     }
 
     pub fn journal_set(&self, id: i64, status: JournalStatus, detail: Option<&str>) -> Result<(), CacheError> {
-        self.conn
-            .execute("UPDATE journal SET status = ?2, detail = COALESCE(?3, detail) WHERE id = ?1", params![id, status.as_str(), detail])?;
+        self.conn.execute(
+            "UPDATE journal SET status = ?2, detail = COALESCE(?3, detail) WHERE id = ?1",
+            params![id, status.as_str(), detail],
+        )?;
         Ok(())
     }
 
@@ -212,7 +237,8 @@ impl Cache {
     }
 
     fn journal_query(&self, clause: &str, p: impl rusqlite::Params) -> Result<Vec<JournalEntry>, CacheError> {
-        let sql = format!("SELECT id, created_at, summary, mutation, items, ancestor, status, detail FROM journal {clause}");
+        let sql =
+            format!("SELECT id, created_at, summary, mutation, items, ancestor, status, detail FROM journal {clause}");
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(p, |r| {
             Ok((

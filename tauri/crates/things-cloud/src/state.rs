@@ -273,7 +273,9 @@ fn as_date(v: &Value) -> Option<NaiveDate> {
 
 fn as_ids(v: &Value, legacy: bool) -> Vec<String> {
     v.as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).map(|s| if legacy { id::normalize(s) } else { s.to_string() }).collect())
+        .map(|a| {
+            a.iter().filter_map(Value::as_str).map(|s| if legacy { id::normalize(s) } else { s.to_string() }).collect()
+        })
         .unwrap_or_default()
 }
 
@@ -310,7 +312,9 @@ impl State {
                         log::warn!("skipping unreadable Things Cloud item: {e}");
                         let label = match &e {
                             StateError::UnknownKind { kind, .. } => format!("{kind} (unknown item type)"),
-                            StateError::UnknownAction { kind, action, .. } => format!("{kind} (unknown change type {action})"),
+                            StateError::UnknownAction { kind, action, .. } => {
+                                format!("{kind} (unknown change type {action})")
+                            }
                             StateError::Malformed { kind, reason, .. } => format!("{kind} ({reason})"),
                         };
                         *self.skipped.entry(label).or_default() += 1;
@@ -373,7 +377,8 @@ impl State {
                 }
             }
             Family::Task => {
-                let t = self.tasks.entry(uuid.clone()).or_insert_with(|| Task { id: uuid.clone(), ..Default::default() });
+                let t =
+                    self.tasks.entry(uuid.clone()).or_insert_with(|| Task { id: uuid.clone(), ..Default::default() });
                 if let Some(p) = payload {
                     for (k, v) in p {
                         apply_task_field(t, k, v, legacy);
@@ -383,7 +388,8 @@ impl State {
                 self.deleted.remove(&uuid);
             }
             Family::Area => {
-                let a = self.areas.entry(uuid.clone()).or_insert_with(|| Area { id: uuid.clone(), ..Default::default() });
+                let a =
+                    self.areas.entry(uuid.clone()).or_insert_with(|| Area { id: uuid.clone(), ..Default::default() });
                 if let Some(p) = payload {
                     for (k, v) in p {
                         match k.as_str() {
@@ -414,7 +420,10 @@ impl State {
                 self.deleted.remove(&uuid);
             }
             Family::ChecklistItem => {
-                let c = self.checklist.entry(uuid.clone()).or_insert_with(|| ChecklistItem { id: uuid.clone(), ..Default::default() });
+                let c = self
+                    .checklist
+                    .entry(uuid.clone())
+                    .or_insert_with(|| ChecklistItem { id: uuid.clone(), ..Default::default() });
                 if let Some(p) = payload {
                     for (k, v) in p {
                         match k.as_str() {
@@ -435,7 +444,12 @@ impl State {
     }
 
     /// Keeps only fields we understand, with the types we expect; records the rest.
-    fn filter_unfamiliar(&mut self, family: Family, kind: &str, payload: Option<&Map<String, Value>>) -> Option<Map<String, Value>> {
+    fn filter_unfamiliar(
+        &mut self,
+        family: Family,
+        kind: &str,
+        payload: Option<&Map<String, Value>>,
+    ) -> Option<Map<String, Value>> {
         let payload = payload?;
         let key_type = key_type_for(family);
         let mut kept = Map::new();
@@ -545,12 +559,17 @@ fn apply_task_field(t: &mut Task, key: &str, v: &Value, legacy: bool) {
 }
 
 fn validate_item(item: &Item) -> Result<(), StateError> {
-    let family = Family::of(&item.kind).ok_or_else(|| StateError::UnknownKind { uuid: item.uuid.clone(), kind: item.kind.clone() })?;
+    let family = Family::of(&item.kind)
+        .ok_or_else(|| StateError::UnknownKind { uuid: item.uuid.clone(), kind: item.kind.clone() })?;
     if family == Family::Settings {
         return Ok(());
     }
     if item.action > action::DELETE {
-        return Err(StateError::UnknownAction { uuid: item.uuid.clone(), kind: item.kind.clone(), action: item.action });
+        return Err(StateError::UnknownAction {
+            uuid: item.uuid.clone(),
+            kind: item.kind.clone(),
+            action: item.action,
+        });
     }
     let malformed = |reason: String| StateError::Malformed { uuid: item.uuid.clone(), kind: item.kind.clone(), reason };
     if item.action == action::DELETE && family != Family::Tombstone {
@@ -658,7 +677,14 @@ mod tests {
         assert_eq!(t.status, Status::Completed, "other fields of that change still apply");
         assert_eq!(s.unfamiliar_fields["Task6"].iter().collect::<Vec<_>>(), vec!["tt"]);
         let skipped: Vec<_> = s.skipped.keys().cloned().collect();
-        assert_eq!(skipped, vec!["Task6 (unknown change type 7)", "Tombstone2 (tombstone without dloid)", "Widget1 (unknown item type)"]);
+        assert_eq!(
+            skipped,
+            vec![
+                "Task6 (unknown change type 7)",
+                "Tombstone2 (tombstone without dloid)",
+                "Widget1 (unknown item type)"
+            ]
+        );
         assert!(!s.fully_understood());
         // Settings of any version are ignored.
         s.apply_entries(5, &[vec![item("S", "Settings5", 9, json!(1))]]).unwrap();
@@ -673,7 +699,12 @@ mod tests {
         s.apply_entries(
             0,
             &[vec![
-                item("T", "Task7", 0, json!({"tt":"From new Things","st":1,"sr":1770681600,"tg":["G"],"zz":{"new":true},"ix":"weird"})),
+                item(
+                    "T",
+                    "Task7",
+                    0,
+                    json!({"tt":"From new Things","st":1,"sr":1770681600,"tg":["G"],"zz":{"new":true},"ix":"weird"}),
+                ),
                 item("C", "ChecklistItem4", 0, json!({"tt":"Step","ts":["T"]})),
             ]],
         )

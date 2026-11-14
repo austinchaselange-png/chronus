@@ -76,7 +76,13 @@ fn cell<'a>(day: Option<&'a Value>, field: &str, i: usize) -> &'a Value {
     day.and_then(|d| d.get(field)).and_then(|l| l.get(i)).unwrap_or(null())
 }
 
-fn merge_day(date: &str, base: Option<&Value>, local: Option<&Value>, remote: Option<&Value>, out: &mut Merged) -> Value {
+fn merge_day(
+    date: &str,
+    base: Option<&Value>,
+    local: Option<&Value>,
+    remote: Option<&Value>,
+    out: &mut Merged,
+) -> Value {
     // Start from whichever side has the day (local first), then decide every value.
     let mut day: Map<String, Value> = local.or(remote).and_then(Value::as_object).cloned().unwrap_or_default();
     day.insert("date".into(), Value::String(date.to_string()));
@@ -104,7 +110,11 @@ fn merge_day(date: &str, base: Option<&Value>, local: Option<&Value>, remote: Op
                 out.from_local += 1;
             }
             has_value |= !empty(&v);
-            list.push(if field == "planned" { Value::Bool(v.as_bool().unwrap_or(false) || v.as_f64() == Some(1.0)) } else { v });
+            list.push(if field == "planned" {
+                Value::Bool(v.as_bool().unwrap_or(false) || v.as_f64() == Some(1.0))
+            } else {
+                v
+            });
         }
         // Optional per-cell lists (plan, projects) are left out when nothing is in them.
         if matches!(field, "plan" | "projects") && !has_value && local.and_then(|d| d.get(field)).is_none() {
@@ -114,7 +124,11 @@ fn merge_day(date: &str, base: Option<&Value>, local: Option<&Value>, remote: Op
         }
     }
     for key in DAY_SCALARS {
-        let (b, l, r) = (base.and_then(|d| d.get(key)).unwrap_or(null()), local.and_then(|d| d.get(key)).unwrap_or(null()), remote.and_then(|d| d.get(key)).unwrap_or(null()));
+        let (b, l, r) = (
+            base.and_then(|d| d.get(key)).unwrap_or(null()),
+            local.and_then(|d| d.get(key)).unwrap_or(null()),
+            remote.and_then(|d| d.get(key)).unwrap_or(null()),
+        );
         match pick(b, l, r) {
             Pick::Local => {}
             Pick::Remote => {
@@ -138,9 +152,20 @@ fn merge_day(date: &str, base: Option<&Value>, local: Option<&Value>, remote: Op
 }
 
 /// Merges a list of objects keyed by `key` (activities by code, events by id).
-fn merge_keyed(name: &str, key: &str, base: Option<&Value>, local: Option<&Value>, remote: Option<&Value>, out: &mut Merged) -> Option<Value> {
+fn merge_keyed(
+    name: &str,
+    key: &str,
+    base: Option<&Value>,
+    local: Option<&Value>,
+    remote: Option<&Value>,
+    out: &mut Merged,
+) -> Option<Value> {
     let index = |v: Option<&Value>| -> Vec<(String, Value)> {
-        v.and_then(Value::as_array).into_iter().flatten().filter_map(|item| item.get(key).map(|k| (crate::jsjson::js_string(k), item.clone()))).collect()
+        v.and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item.get(key).map(|k| (crate::jsjson::js_string(k), item.clone())))
+            .collect()
     };
     let (b, l, r) = (index(base), index(local), index(remote));
     let find = |list: &[(String, Value)], k: &str| list.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
@@ -227,9 +252,13 @@ pub fn three_way(base: &Value, local: &Value, remote: &Value) -> Merged {
     // One side renamed, removed or swapped an activity code while the other logged time
     // with it: merging cell by cell would put those cells on the wrong activity (or on a
     // code that no longer exists). Ask instead.
-    for (moved_by, moved, logged) in [("this computer", moved_codes(base, local), codes_logged(base, remote)), ("the other copy", moved_codes(base, remote), codes_logged(base, local))] {
+    for (moved_by, moved, logged) in [
+        ("this computer", moved_codes(base, local), codes_logged(base, remote)),
+        ("the other copy", moved_codes(base, remote), codes_logged(base, local)),
+    ] {
         for code in moved.intersection(&logged) {
-            out.conflicts.push(format!("activity code {code} was changed on {moved_by} while the other side logged it"));
+            out.conflicts
+                .push(format!("activity code {code} was changed on {moved_by} while the other side logged it"));
         }
     }
     let strip = |v: &Value| {
@@ -243,19 +272,31 @@ pub fn three_way(base: &Value, local: &Value, remote: &Value) -> Merged {
     // Days, by date.
     let (bd, ld, rd) = (days_by_date(base), days_by_date(local), days_by_date(remote));
     let dates: BTreeSet<&String> = ld.keys().chain(rd.keys()).collect();
-    let days: Vec<Value> = dates.into_iter().map(|date| merge_day(date, bd.get(date).copied(), ld.get(date).copied(), rd.get(date).copied(), &mut out)).collect();
+    let days: Vec<Value> = dates
+        .into_iter()
+        .map(|date| merge_day(date, bd.get(date).copied(), ld.get(date).copied(), rd.get(date).copied(), &mut out))
+        .collect();
     root.insert("days".into(), Value::Array(days));
 
     // Activities and events, per item.
     for (field, key) in [("categories", "code"), ("events", "id")] {
-        if let Some(v) = merge_keyed(if field == "categories" { "activity" } else { "event" }, key, b.get(field), l.get(field), r.get(field), &mut out) {
+        if let Some(v) = merge_keyed(
+            if field == "categories" { "activity" } else { "event" },
+            key,
+            b.get(field),
+            l.get(field),
+            r.get(field),
+            &mut out,
+        ) {
             root.insert(field.into(), v);
         }
     }
 
     // Preferences: per key; both changed keeps this computer's (they are about this screen).
     let empty_map = Map::new();
-    let prefs = |m: &Map<String, Value>| m.get("preferences").and_then(Value::as_object).cloned().unwrap_or_else(|| empty_map.clone());
+    let prefs = |m: &Map<String, Value>| {
+        m.get("preferences").and_then(Value::as_object).cloned().unwrap_or_else(|| empty_map.clone())
+    };
     let (bp, lp, rp) = (prefs(&b), prefs(&l), prefs(&r));
     let mut merged_prefs = lp.clone();
     for (k, rv) in &rp {
@@ -296,7 +337,12 @@ pub fn three_way(base: &Value, local: &Value, remote: &Value) -> Merged {
         }
     }
     // The newer of the two edit times.
-    let newer = [l.get("updatedAt"), r.get("updatedAt")].into_iter().flatten().filter_map(Value::as_str).max().map(str::to_string);
+    let newer = [l.get("updatedAt"), r.get("updatedAt")]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .max()
+        .map(str::to_string);
     if let Some(at) = newer {
         root.insert("updatedAt".into(), Value::String(at));
     }
@@ -304,7 +350,10 @@ pub fn three_way(base: &Value, local: &Value, remote: &Value) -> Merged {
     // A merge that isn't a valid tracker is not used (the caller asks instead).
     let validation = validate_payload(&out.payload);
     if !validation.valid {
-        out.conflicts.push(format!("the merged tracker failed validation: {}", validation.errors.first().cloned().unwrap_or_default()));
+        out.conflicts.push(format!(
+            "the merged tracker failed validation: {}",
+            validation.errors.first().cloned().unwrap_or_default()
+        ));
     }
     out
 }
@@ -333,7 +382,11 @@ mod tests {
     fn edits_to_different_days_and_cells_merge() {
         let base = tracker(json!([day("2026-11-01", &[(0, "S")]), day("2026-11-02", &[])]));
         let local = tracker(json!([day("2026-11-01", &[(0, "S"), (20, "W")]), day("2026-11-02", &[])]));
-        let remote = tracker(json!([day("2026-11-01", &[(0, "S")]), day("2026-11-02", &[(1, "S")]), day("2026-11-03", &[(5, "W")])]));
+        let remote = tracker(json!([
+            day("2026-11-01", &[(0, "S")]),
+            day("2026-11-02", &[(1, "S")]),
+            day("2026-11-03", &[(5, "W")])
+        ]));
         let m = three_way(&base, &local, &remote);
         assert!(m.conflicts.is_empty(), "{:?}", m.conflicts);
         let days = m.payload["days"].as_array().unwrap();
@@ -405,13 +458,17 @@ mod tests {
         let mut local = base.clone();
         local["categories"][1]["name"] = json!("Job");
         let mut remote = base.clone();
-        remote["categories"].as_array_mut().unwrap().push(json!({ "code": "G", "name": "Golf", "group": "Fun", "color": "#6aa84f" }));
+        remote["categories"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "code": "G", "name": "Golf", "group": "Fun", "color": "#6aa84f" }));
         // The other device cleared the primary under a secondary this computer added.
         local["days"][0]["secondarySlots"][4] = json!("S");
         remote["days"][0]["slots"][4] = Value::Null;
         let m = three_way(&base, &local, &remote);
         assert!(m.conflicts.is_empty(), "{:?}", m.conflicts);
-        let codes: Vec<&str> = m.payload["categories"].as_array().unwrap().iter().map(|c| c["code"].as_str().unwrap()).collect();
+        let codes: Vec<&str> =
+            m.payload["categories"].as_array().unwrap().iter().map(|c| c["code"].as_str().unwrap()).collect();
         assert_eq!(codes, ["S", "W", "G"]);
         assert_eq!(m.payload["categories"][1]["name"], "Job");
         assert!(m.payload["days"][0]["secondarySlots"][4].is_null());

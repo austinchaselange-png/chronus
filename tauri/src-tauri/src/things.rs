@@ -146,7 +146,9 @@ fn now_ms() -> i64 {
 
 /// A real calendar day as YYYY-MM-DD.
 fn valid_day(s: &str) -> Res<String> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d").map(|d| d.format("%Y-%m-%d").to_string()).map_err(|_| err("invalid", "That isn't a valid date."))
+    NaiveDate::parse_from_str(s, "%Y-%m-%d")
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .map_err(|_| err("invalid", "That isn't a valid date."))
 }
 
 /// The panel's names for where a to-do goes.
@@ -213,8 +215,10 @@ impl Things {
 
     fn save(&self, s: &Stored) -> Res<()> {
         let raw = serde_json::to_string(s).map_err(|e| err("storage", e.to_string()))?;
-        let sealed = platform::encrypt(&raw).map_err(|e| err("storage", format!("Couldn't protect the Things sign-in: {e}")))?;
-        crate::integrity::write_file_atomic(&self.account_path, sealed.as_bytes()).map_err(|e| err("storage", format!("Couldn't save the Things sign-in: {e}")))
+        let sealed =
+            platform::encrypt(&raw).map_err(|e| err("storage", format!("Couldn't protect the Things sign-in: {e}")))?;
+        crate::integrity::write_file_atomic(&self.account_path, sealed.as_bytes())
+            .map_err(|e| err("storage", format!("Couldn't save the Things sign-in: {e}")))
     }
 
     fn cache_path(&self, email: &str) -> PathBuf {
@@ -223,11 +227,13 @@ impl Things {
     }
 
     fn open(&self, inner: &mut Inner, s: &Stored) -> Res<()> {
-        let transport: std::sync::Arc<dyn Transport> = std::sync::Arc::new(HttpTransport::new().map_err(|e| err("sync", cloud_message(&e)))?);
+        let transport: std::sync::Arc<dyn Transport> =
+            std::sync::Arc::new(HttpTransport::new().map_err(|e| err("sync", cloud_message(&e)))?);
         let cache = Cache::open(&self.cache_path(&s.email)).map_err(|e| err("storage", e.to_string()))?;
         // Writes on (the owner asked for check-off); permanent deletions stay off.
         let policy = WritePolicy { writes: true, destructive: false };
-        let mut engine = Engine::open(transport, Secret::new(s.history_key.clone()), cache, policy).map_err(|e| err("sync", e.to_string()))?;
+        let mut engine = Engine::open(transport, Secret::new(s.history_key.clone()), cache, policy)
+            .map_err(|e| err("sync", e.to_string()))?;
         // The cache remembers a policy from its first use; always check-off only.
         if engine.policy() != policy {
             engine.set_policy(policy).map_err(|e| err("storage", e.to_string()))?;
@@ -291,19 +297,27 @@ impl Things {
             return Err(err("invalid", "Enter your Things Cloud email and password."));
         }
         let transport = HttpTransport::new().map_err(|e| err("sync", cloud_message(&e)))?;
-        let account = transport.verify(&email, &Secret::new(password.clone())).map_err(|e| err("auth", cloud_message(&e)))?;
+        let account =
+            transport.verify(&email, &Secret::new(password.clone())).map_err(|e| err("auth", cloud_message(&e)))?;
         let stored = Stored { email, password, history_key: account.history_key.expose().to_string() };
         self.finish_connect(stored)
     }
 
     /// Reuses the Things 3 app's saved sign-in (Windows Credential Manager).
     pub fn connect_from_things3(&self) -> Res<ThingsStatus> {
-        let email = Self::things3_email().ok_or_else(|| err("invalid", "The Things 3 app isn't signed in to Things Cloud."))?;
+        let email =
+            Self::things3_email().ok_or_else(|| err("invalid", "The Things 3 app isn't signed in to Things Cloud."))?;
         let entry = keyring::Entry::new(THINGS3_SERVICE, &email).map_err(|e| err("storage", e.to_string()))?;
-        let raw = entry.get_password().map_err(|_| err("invalid", "Couldn't read the Things 3 app's sign-in. Sign in with your email and password instead."))?;
-        let v: Value = serde_json::from_str(&raw).map_err(|_| err("invalid", "The Things 3 app's sign-in couldn't be read."))?;
+        let raw = entry.get_password().map_err(|_| {
+            err("invalid", "Couldn't read the Things 3 app's sign-in. Sign in with your email and password instead.")
+        })?;
+        let v: Value =
+            serde_json::from_str(&raw).map_err(|_| err("invalid", "The Things 3 app's sign-in couldn't be read."))?;
         let (Some(password), Some(key)) = (v["password"].as_str(), v["historyKey"].as_str()) else {
-            return Err(err("invalid", "The Things 3 app's sign-in is incomplete. Sign in with your email and password instead."));
+            return Err(err(
+                "invalid",
+                "The Things 3 app's sign-in is incomplete. Sign in with your email and password instead.",
+            ));
         };
         self.finish_connect(Stored { email, password: password.to_string(), history_key: key.to_string() })
     }
@@ -324,7 +338,12 @@ impl Things {
         match std::fs::remove_file(&self.account_path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(err("storage", format!("Couldn't remove the saved Things sign-in. You are still connected; try disconnecting again ({e})."))),
+            Err(e) => Err(err(
+                "storage",
+                format!(
+                    "Couldn't remove the saved Things sign-in. You are still connected; try disconnecting again ({e})."
+                ),
+            )),
         }
     }
 
@@ -350,7 +369,12 @@ impl Things {
                     inner.last_sync_at = Some(now_ms());
                     inner.last_error = None;
                 }
-                Err(e) => inner.last_error = Some(match &e { things_sync::EngineError::Cloud(c) => cloud_message(c), other => other.to_string() }),
+                Err(e) => {
+                    inner.last_error = Some(match &e {
+                        things_sync::EngineError::Cloud(c) => cloud_message(c),
+                        other => other.to_string(),
+                    })
+                }
             }
         }
         Ok(self.view_of(&inner))
@@ -420,7 +444,14 @@ impl Things {
 
     /// Renames a to-do, replaces its notes, or sets or clears its deadline.
     /// Fields left out are not changed.
-    pub fn update(&self, id: String, base_rev: Option<u64>, title: Option<String>, notes: Option<String>, deadline: Option<Option<String>>) -> Res<ThingsView> {
+    pub fn update(
+        &self,
+        id: String,
+        base_rev: Option<u64>,
+        title: Option<String>,
+        notes: Option<String>,
+        deadline: Option<Option<String>>,
+    ) -> Res<ThingsView> {
         let title = match title {
             Some(t) if t.trim().is_empty() => return Err(err("invalid", "A to-do needs a title.")),
             Some(t) => Some(t.trim().chars().take(500).collect::<String>()),
@@ -435,7 +466,14 @@ impl Things {
             Some(Some(d)) => Some(Some(valid_day(&d)?)),
             other => other,
         };
-        self.write(Mutation::UpdateTask { id, base_rev, title, notes: notes.map(|n| n.trim_end().to_string()), deadline, tag_ids: None })
+        self.write(Mutation::UpdateTask {
+            id,
+            base_rev,
+            title,
+            notes: notes.map(|n| n.trim_end().to_string()),
+            deadline,
+            tag_ids: None,
+        })
     }
 
     /// Moves a to-do to the Trash, or back out of it (undo).
@@ -445,7 +483,11 @@ impl Things {
 
     /// Marks a to-do canceled (or open again).
     pub fn set_canceled(&self, id: String, canceled: bool, base_rev: Option<u64>) -> Res<ThingsView> {
-        self.write(Mutation::SetStatus { id, base_rev, status: if canceled { StatusArg::Canceled } else { StatusArg::Open } })
+        self.write(Mutation::SetStatus {
+            id,
+            base_rev,
+            status: if canceled { StatusArg::Canceled } else { StatusArg::Open },
+        })
     }
 
     /// Adds a checklist item to the end of a to-do's checklist.
@@ -471,10 +513,25 @@ impl Things {
         let projects = snap
             .tasks
             .iter()
-            .filter(|t| t.task_type == TaskType::Project && !t.trashed && t.status == Status::Open && !t.title.trim().is_empty())
-            .map(|t| ThingsProject { id: t.id.clone(), title: t.title.clone(), area: t.area_id.as_deref().and_then(|a| snap.areas.iter().find(|x| x.id == a)).map(|a| a.title.clone()) })
+            .filter(|t| {
+                t.task_type == TaskType::Project && !t.trashed && t.status == Status::Open && !t.title.trim().is_empty()
+            })
+            .map(|t| ThingsProject {
+                id: t.id.clone(),
+                title: t.title.clone(),
+                area: t.area_id.as_deref().and_then(|a| snap.areas.iter().find(|x| x.id == a)).map(|a| a.title.clone()),
+            })
             .collect();
-        let view = ThingsView { status: self.status_of(inner), today: today.format("%Y-%m-%d").to_string(), day, evening, upcoming, later, inbox, projects };
+        let view = ThingsView {
+            status: self.status_of(inner),
+            today: today.format("%Y-%m-%d").to_string(),
+            day,
+            evening,
+            upcoming,
+            later,
+            inbox,
+            projects,
+        };
         *self.last_view.lock().unwrap_or_else(|p| p.into_inner()) = Some(view.clone());
         view
     }
@@ -483,13 +540,21 @@ impl Things {
 /// Today (day, then This Evening), the next fortnight by day, and how many
 /// scheduled to-dos lie beyond it. Same rules as the Things 3 app's lists.
 #[allow(clippy::type_complexity)]
-fn lists(snap: &Snapshot, today: NaiveDate) -> (Vec<ThingsItem>, Vec<ThingsItem>, Vec<UpcomingDay>, usize, Vec<ThingsItem>) {
+fn lists(
+    snap: &Snapshot,
+    today: NaiveDate,
+) -> (Vec<ThingsItem>, Vec<ThingsItem>, Vec<UpcomingDay>, usize, Vec<ThingsItem>) {
     let ymd = |d: NaiveDate| d.format("%Y-%m-%d").to_string();
     let (today_s, horizon) = (ymd(today), ymd(today + Duration::days(UPCOMING_DAYS)));
     let by_id: std::collections::HashMap<&str, &TaskDto> = snap.tasks.iter().map(|t| (t.id.as_str(), t)).collect();
-    let open_parent = |id: &Option<String>| id.as_deref().and_then(|p| by_id.get(p)).is_none_or(|p| !p.trashed && p.status == Status::Open);
-    let live = |t: &TaskDto| !t.trashed && t.status == Status::Open && open_parent(&t.heading_id) && open_parent(&t.project_id);
-    let scheduled_today = |t: &TaskDto| t.start != Start::Inbox && t.start_date.as_deref().is_some_and(|d| d <= today_s.as_str());
+    let open_parent = |id: &Option<String>| {
+        id.as_deref().and_then(|p| by_id.get(p)).is_none_or(|p| !p.trashed && p.status == Status::Open)
+    };
+    let live = |t: &TaskDto| {
+        !t.trashed && t.status == Status::Open && open_parent(&t.heading_id) && open_parent(&t.project_id)
+    };
+    let scheduled_today =
+        |t: &TaskDto| t.start != Start::Inbox && t.start_date.as_deref().is_some_and(|d| d <= today_s.as_str());
     // Things also shows a to-do in Today once its deadline arrives.
     let due = |t: &TaskDto| t.deadline.as_deref().is_some_and(|d| d <= today_s.as_str());
     let in_today = |t: &TaskDto| scheduled_today(t) || due(t);
@@ -497,7 +562,9 @@ fn lists(snap: &Snapshot, today: NaiveDate) -> (Vec<ThingsItem>, Vec<ThingsItem>
     let done_today = |t: &TaskDto| {
         t.status == Status::Completed
             && !t.trashed
-            && t.completed_at.and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64)).is_some_and(|d| d.with_timezone(&Local).date_naive() == today)
+            && t.completed_at
+                .and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))
+                .is_some_and(|d| d.with_timezone(&Local).date_naive() == today)
     };
     let item = |t: &TaskDto| {
         let mut checklist: Vec<_> = snap.checklist.iter().filter(|c| c.task_id == t.id).collect();
@@ -507,7 +574,9 @@ fn lists(snap: &Snapshot, today: NaiveDate) -> (Vec<ThingsItem>, Vec<ThingsItem>
             .as_deref()
             .and_then(|p| by_id.get(p))
             .map(|p| p.title.clone())
-            .or_else(|| t.area_id.as_deref().and_then(|a| snap.areas.iter().find(|x| x.id == a)).map(|a| a.title.clone()))
+            .or_else(|| {
+                t.area_id.as_deref().and_then(|a| snap.areas.iter().find(|x| x.id == a)).map(|a| a.title.clone())
+            })
             .filter(|s| !s.is_empty());
         ThingsItem {
             id: t.id.clone(),
@@ -520,10 +589,18 @@ fn lists(snap: &Snapshot, today: NaiveDate) -> (Vec<ThingsItem>, Vec<ThingsItem>
             reminder: t.reminder.clone(),
             context,
             project_id: t.project_id.clone(),
-            tags: t.tag_ids.iter().filter_map(|id| snap.tags.iter().find(|g| &g.id == id)).map(|g| g.title.clone()).collect(),
+            tags: t
+                .tag_ids
+                .iter()
+                .filter_map(|id| snap.tags.iter().find(|g| &g.id == id))
+                .map(|g| g.title.clone())
+                .collect(),
             checklist_done: checklist.iter().filter(|c| c.completed).count(),
             checklist_total: checklist.len(),
-            checklist: checklist.iter().map(|c| ChecklistItem { id: c.id.clone(), rev: c.rev, title: c.title.clone(), done: c.completed }).collect(),
+            checklist: checklist
+                .iter()
+                .map(|c| ChecklistItem { id: c.id.clone(), rev: c.rev, title: c.title.clone(), done: c.completed })
+                .collect(),
             has_notes: !t.notes.trim().is_empty(),
             notes: t.notes.trim().chars().take(NOTES_MAX).collect(),
             notes_truncated: t.notes.trim().chars().count() > NOTES_MAX,
@@ -532,12 +609,17 @@ fn lists(snap: &Snapshot, today: NaiveDate) -> (Vec<ThingsItem>, Vec<ThingsItem>
         }
     };
     let tasks: Vec<&TaskDto> = snap.tasks.iter().filter(|t| t.task_type == TaskType::Task).collect();
-    let mut todays: Vec<&TaskDto> = tasks.iter().copied().filter(|t| in_today(t) && (live(t) || done_today(t))).collect();
+    let mut todays: Vec<&TaskDto> =
+        tasks.iter().copied().filter(|t| in_today(t) && (live(t) || done_today(t))).collect();
     todays.sort_by(|a, b| a.today_index.cmp(&b.today_index).then(a.index.cmp(&b.index)).then_with(|| a.id.cmp(&b.id)));
     let day = todays.iter().filter(|t| !t.evening).map(|t| item(t)).collect();
     let evening = todays.iter().filter(|t| t.evening).map(|t| item(t)).collect();
 
-    let mut ahead: Vec<&TaskDto> = tasks.iter().copied().filter(|t| live(t) && t.start_date.as_deref().is_some_and(|d| d > today_s.as_str())).collect();
+    let mut ahead: Vec<&TaskDto> = tasks
+        .iter()
+        .copied()
+        .filter(|t| live(t) && t.start_date.as_deref().is_some_and(|d| d > today_s.as_str()))
+        .collect();
     ahead.sort_by(|a, b| a.start_date.cmp(&b.start_date).then(a.index.cmp(&b.index)).then_with(|| a.id.cmp(&b.id)));
     let later = ahead.iter().filter(|t| t.start_date.as_deref().is_some_and(|d| d > horizon.as_str())).count();
     let mut upcoming: Vec<UpcomingDay> = Vec::new();
@@ -548,7 +630,8 @@ fn lists(snap: &Snapshot, today: NaiveDate) -> (Vec<ThingsItem>, Vec<ThingsItem>
             _ => upcoming.push(UpcomingDay { date, items: vec![item(t)] }),
         }
     }
-    let mut inbox: Vec<&TaskDto> = tasks.iter().copied().filter(|t| live(t) && t.start == Start::Inbox && !due(t)).collect();
+    let mut inbox: Vec<&TaskDto> =
+        tasks.iter().copied().filter(|t| live(t) && t.start == Start::Inbox && !due(t)).collect();
     inbox.sort_by(|a, b| a.index.cmp(&b.index).then_with(|| a.id.cmp(&b.id)));
     let inbox = inbox.iter().map(|t| item(t)).collect();
     (day, evening, upcoming, later, inbox)
@@ -564,7 +647,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("chrono-things-test-{}", id::new_id()));
         let fake = std::sync::Arc::new(FakeCloud::persistent(dir.join("history.json"), move || vec![items]));
         let cache = Cache::open(&dir.join("c.sqlite")).unwrap();
-        let mut e = Engine::open(fake.clone(), fake.history_key(), cache, WritePolicy { writes: true, destructive: false }).unwrap();
+        let mut e =
+            Engine::open(fake.clone(), fake.history_key(), cache, WritePolicy { writes: true, destructive: false })
+                .unwrap();
         e.sync().unwrap();
         e
     }
@@ -620,9 +705,24 @@ mod tests {
         let (a, b, c, d, p) = (id::new_id(), id::new_id(), id::new_id(), id::new_id(), id::new_id());
         let mut e = engine_with(vec![
             Item::new(&p, "Task6", 0, json!({ "tt": "Classes", "tp": 1 })),
-            Item::new(&a, "Task6", 0, json!({ "tt": "Read ch. 4", "st": 1, "sr": ts(today), "tir": ts(today), "pr": [p] })),
-            Item::new(&b, "Task6", 0, json!({ "tt": "Call home", "st": 1, "sr": ts(today), "tir": ts(today), "sb": 1 })),
-            Item::new(&c, "Task6", 0, json!({ "tt": "Quiz", "st": 2, "sr": ts(today + Duration::days(3)), "tir": ts(today + Duration::days(3)) })),
+            Item::new(
+                &a,
+                "Task6",
+                0,
+                json!({ "tt": "Read ch. 4", "st": 1, "sr": ts(today), "tir": ts(today), "pr": [p] }),
+            ),
+            Item::new(
+                &b,
+                "Task6",
+                0,
+                json!({ "tt": "Call home", "st": 1, "sr": ts(today), "tir": ts(today), "sb": 1 }),
+            ),
+            Item::new(
+                &c,
+                "Task6",
+                0,
+                json!({ "tt": "Quiz", "st": 2, "sr": ts(today + Duration::days(3)), "tir": ts(today + Duration::days(3)) }),
+            ),
             Item::new(&d, "Task6", 0, json!({ "tt": "Inbox thing", "st": 0 })),
         ]);
         let (day, evening, upcoming, later, inbox) = lists(&e.snapshot(), today);
@@ -636,10 +736,16 @@ mod tests {
 
         // Tick it off: it stays in Today, checked; untick brings it back.
         let rev = day[0].rev;
-        e.apply(&Mutation::SetStatus { id: a.clone(), base_rev: Some(rev), status: StatusArg::Completed }, false, &ctx()).unwrap();
+        e.apply(
+            &Mutation::SetStatus { id: a.clone(), base_rev: Some(rev), status: StatusArg::Completed },
+            false,
+            &ctx(),
+        )
+        .unwrap();
         let (day, ..) = lists(&e.snapshot(), today);
         assert!(day.iter().any(|i| i.id == a && i.done));
-        e.apply(&Mutation::SetStatus { id: a.clone(), base_rev: None, status: StatusArg::Open }, false, &ctx()).unwrap();
+        e.apply(&Mutation::SetStatus { id: a.clone(), base_rev: None, status: StatusArg::Open }, false, &ctx())
+            .unwrap();
         let (day, ..) = lists(&e.snapshot(), today);
         assert!(day.iter().any(|i| i.id == a && !i.done));
     }
@@ -660,12 +766,19 @@ mod more_tests {
         let items = vec![
             // anytime, no start date, deadline today: Things shows it in Today
             Item::new(&due, "Task6", 0, json!({ "tt": "Essay", "st": 1, "dd": ts(today) })),
-            Item::new(&task, "Task6", 0, json!({ "tt": "Lab", "st": 1, "sr": ts(today), "tir": ts(today), "nt": "Bring goggles" })),
+            Item::new(
+                &task,
+                "Task6",
+                0,
+                json!({ "tt": "Lab", "st": 1, "sr": ts(today), "tir": ts(today), "nt": "Bring goggles" }),
+            ),
             Item::new(&cl, "ChecklistItem3", 0, json!({ "tt": "Step 1", "ts": [task] })),
         ];
         let fake = std::sync::Arc::new(FakeCloud::persistent(dir.join("history.json"), move || vec![items]));
         let cache = Cache::open(&dir.join("c.sqlite")).unwrap();
-        let mut e = Engine::open(fake.clone(), fake.history_key(), cache, WritePolicy { writes: true, destructive: false }).unwrap();
+        let mut e =
+            Engine::open(fake.clone(), fake.history_key(), cache, WritePolicy { writes: true, destructive: false })
+                .unwrap();
         e.sync().unwrap();
         let (day, ..) = lists(&e.snapshot(), today);
         let essay = day.iter().find(|i| i.id == due).expect("deadline-only to-do in Today");
@@ -676,17 +789,50 @@ mod more_tests {
 
         // tick the checklist item
         let item = &lab.checklist[0];
-        e.apply(&Mutation::UpdateChecklistItem { id: item.id.clone(), base_rev: Some(item.rev), title: None, completed: Some(true) }, false, &ctx()).unwrap();
+        e.apply(
+            &Mutation::UpdateChecklistItem {
+                id: item.id.clone(),
+                base_rev: Some(item.rev),
+                title: None,
+                completed: Some(true),
+            },
+            false,
+            &ctx(),
+        )
+        .unwrap();
         let (day, ..) = lists(&e.snapshot(), today);
         assert!(day.iter().find(|i| i.id == task).unwrap().checklist[0].done);
 
         // move to This Evening
-        e.apply(&Mutation::Schedule { id: task.clone(), base_rev: None, when: When::Evening, reminder: None }, false, &ctx()).unwrap();
+        e.apply(
+            &Mutation::Schedule { id: task.clone(), base_rev: None, when: When::Evening, reminder: None },
+            false,
+            &ctx(),
+        )
+        .unwrap();
         let (_, evening, ..) = lists(&e.snapshot(), today);
         assert!(evening.iter().any(|i| i.id == task));
 
         // add a to-do to Today
-        e.apply(&Mutation::CreateTask { title: "New one".into(), notes: String::new(), when: Some(When::Today), deadline: None, area_id: None, project_id: None, heading_id: None, tag_ids: vec![], checklist: vec![], kind: Default::default(), repeat: None, reminder: None }, false, &ctx()).unwrap();
+        e.apply(
+            &Mutation::CreateTask {
+                title: "New one".into(),
+                notes: String::new(),
+                when: Some(When::Today),
+                deadline: None,
+                area_id: None,
+                project_id: None,
+                heading_id: None,
+                tag_ids: vec![],
+                checklist: vec![],
+                kind: Default::default(),
+                repeat: None,
+                reminder: None,
+            },
+            false,
+            &ctx(),
+        )
+        .unwrap();
         let (day, ..) = lists(&e.snapshot(), today);
         assert!(day.iter().any(|i| i.title == "New one" && !i.done));
     }
@@ -725,12 +871,19 @@ mod editing_tests {
         let dir = std::env::temp_dir().join(format!("chrono-things-test-{}", id::new_id()));
         let fake = std::sync::Arc::new(FakeCloud::persistent(dir.join("history.json"), move || vec![items]));
         let cache = Cache::open(&dir.join("c.sqlite")).unwrap();
-        let mut e = Engine::open(fake.clone(), fake.history_key(), cache, WritePolicy { writes: true, destructive: false }).unwrap();
+        let mut e =
+            Engine::open(fake.clone(), fake.history_key(), cache, WritePolicy { writes: true, destructive: false })
+                .unwrap();
         e.sync().unwrap();
         Things {
             dir: dir.clone(),
             account_path: dir.join("synthetic-account.dat"),
-            inner: Mutex::new(Inner { engine: Some(e), email: Some("synthetic@example.test".into()), last_sync_at: None, last_error: None }),
+            inner: Mutex::new(Inner {
+                engine: Some(e),
+                email: Some("synthetic@example.test".into()),
+                last_sync_at: None,
+                last_error: None,
+            }),
             last_view: Mutex::new(None),
         }
     }
@@ -752,10 +905,25 @@ mod editing_tests {
         let today = Local::now().date_naive();
         let ts = |d: NaiveDate| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
         let task = id::new_id();
-        let things = things_with(vec![Item::new(&task, "Task6", 0, json!({ "tt": "Lab", "st": 1, "sr": ts(today), "tir": ts(today) }))]);
-        let find = |v: &ThingsView| v.day.iter().chain(v.evening.iter()).chain(v.inbox.iter()).chain(v.upcoming.iter().flat_map(|g| g.items.iter())).find(|i| i.id == task).cloned();
+        let things = things_with(vec![Item::new(
+            &task,
+            "Task6",
+            0,
+            json!({ "tt": "Lab", "st": 1, "sr": ts(today), "tir": ts(today) }),
+        )]);
+        let find = |v: &ThingsView| {
+            v.day
+                .iter()
+                .chain(v.evening.iter())
+                .chain(v.inbox.iter())
+                .chain(v.upcoming.iter().flat_map(|g| g.items.iter()))
+                .find(|i| i.id == task)
+                .cloned()
+        };
 
-        let v = things.update(task.clone(), None, Some("  Lab report ".into()), Some("Bring goggles".into()), None).unwrap();
+        let v = things
+            .update(task.clone(), None, Some("  Lab report ".into()), Some("Bring goggles".into()), None)
+            .unwrap();
         let it = find(&v).unwrap();
         assert_eq!(it.title, "Lab report");
         assert_eq!(it.notes, "Bring goggles");

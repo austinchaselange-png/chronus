@@ -128,8 +128,8 @@ impl TaskCreate {
     pub fn build_recurring(&self, rule: &Value, today: NaiveDate, now: f64) -> Result<Vec<Item>, OpError> {
         self.validate()?;
         let reference = self.start_date.unwrap_or(today);
-        let next =
-            crate::recurrence::next_after(rule, reference).ok_or_else(|| OpError::Invalid("could not compute next repeat date".into()))?;
+        let next = crate::recurrence::next_after(rule, reference)
+            .ok_or_else(|| OpError::Invalid("could not compute next repeat date".into()))?;
         let template_id = id::new_id();
         let mut template = self.payload(now);
         template.insert("rr".into(), rule.clone());
@@ -257,7 +257,12 @@ pub fn checklist_create(item_id: &str, task_id: &str, title: &str, index: i64, n
     ))
 }
 
-pub fn checklist_update(item_id: &str, title: Option<&str>, completed: Option<bool>, now: f64) -> Result<Item, OpError> {
+pub fn checklist_update(
+    item_id: &str,
+    title: Option<&str>,
+    completed: Option<bool>,
+    now: f64,
+) -> Result<Item, OpError> {
     check_ids([&item_id.to_string()])?;
     let mut p = Map::new();
     p.insert("md".into(), json!(now));
@@ -297,7 +302,12 @@ pub fn area_create(area_id: &str, title: &str) -> Result<Item, OpError> {
     if title.trim().is_empty() {
         return Err(OpError::Invalid("area name must not be empty".into()));
     }
-    Ok(Item::new(area_id, kind::AREA, action::CREATE, json!({ "tt": title.trim(), "ix": 0, "tg": [], "xx": empty_extension() })))
+    Ok(Item::new(
+        area_id,
+        kind::AREA,
+        action::CREATE,
+        json!({ "tt": title.trim(), "ix": 0, "tg": [], "xx": empty_extension() }),
+    ))
 }
 
 pub fn area_rename(area_id: &str, title: &str) -> Result<Item, OpError> {
@@ -384,8 +394,8 @@ mod tests {
         let p = item.payload.as_object().unwrap();
         // Every key the MCP's TaskCreatePayload sends.
         let expected = [
-            "tp", "sr", "dds", "rt", "rmd", "ss", "tr", "dl", "icp", "st", "ar", "tt", "do", "lai", "tir", "tg", "agr", "ix", "cd", "lt",
-            "icc", "md", "ti", "dd", "ato", "nt", "icsd", "pr", "rp", "acrd", "sp", "sb", "rr", "xx",
+            "tp", "sr", "dds", "rt", "rmd", "ss", "tr", "dl", "icp", "st", "ar", "tt", "do", "lai", "tir", "tg", "agr",
+            "ix", "cd", "lt", "icc", "md", "ti", "dd", "ato", "nt", "icsd", "pr", "rp", "acrd", "sp", "sb", "rr", "xx",
         ];
         assert_eq!(p.len(), expected.len());
         for k in expected {
@@ -435,7 +445,12 @@ mod tests {
         c.st = start::ANYTIME;
         c.start_date = Some(day("2026-02-10"));
         let rule = crate::recurrence::build_rule(
-            &crate::recurrence::RepeatSpec { unit: crate::recurrence::RepeatUnit::Day, interval: 1, weekdays: vec![], month_day: None },
+            &crate::recurrence::RepeatSpec {
+                unit: crate::recurrence::RepeatUnit::Day,
+                interval: 1,
+                weekdays: vec![],
+                month_day: None,
+            },
             day("2026-02-10"),
         )
         .unwrap();
@@ -457,7 +472,10 @@ mod tests {
         let tid = id::new_id();
         let area = id::new_id();
         let mut u = TaskUpdate::new(&tid, 5.5);
-        u.title(" New ").schedule(start::ANYTIME, Some(day("2026-02-10")), true).container(Some(&area), None, None).completed(6.0);
+        u.title(" New ")
+            .schedule(start::ANYTIME, Some(day("2026-02-10")), true)
+            .container(Some(&area), None, None)
+            .completed(6.0);
         let item = u.build().unwrap();
         let p = &item.payload;
         assert_eq!(p["md"], 5.5);

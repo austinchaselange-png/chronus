@@ -128,7 +128,11 @@ pub fn strict_eq(a: &Value, b: &Value) -> bool {
 }
 
 fn array_index(key: &str) -> Option<u32> {
-    if key.is_empty() || key.len() > 10 || (key.len() > 1 && key.starts_with('0')) || !key.bytes().all(|b| b.is_ascii_digit()) {
+    if key.is_empty()
+        || key.len() > 10
+        || (key.len() > 1 && key.starts_with('0'))
+        || !key.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     key.parse::<u64>().ok().filter(|n| *n < u32::MAX as u64).map(|n| n as u32)
@@ -247,7 +251,8 @@ pub fn stable_value(value: &Value) -> Value {
     match value {
         Value::Array(items) => Value::Array(items.iter().map(stable_value).collect()),
         Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().filter(|k| k.as_str() != "updatedAt" && k.as_str() != "_chrono").collect();
+            let mut keys: Vec<&String> =
+                map.keys().filter(|k| k.as_str() != "updatedAt" && k.as_str() != "_chrono").collect();
             keys.sort_by(|a, b| utf16_cmp(a, b));
             let mut sorted = Map::new();
             for key in keys {
@@ -293,7 +298,10 @@ mod tests {
     #[test]
     fn pretty_matches_two_space_indent() {
         let v = json!({"a": [], "b": {}, "c": [1, {"d": null}]});
-        assert_eq!(stringify_pretty(&v), "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    1,\n    {\n      \"d\": null\n    }\n  ]\n}");
+        assert_eq!(
+            stringify_pretty(&v),
+            "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    1,\n    {\n      \"d\": null\n    }\n  ]\n}"
+        );
     }
 
     #[test]

@@ -38,8 +38,16 @@ pub struct WindowState {
 impl WindowState {
     pub fn new(data_dir: &Path) -> Self {
         let path = data_dir.join("window-state.json");
-        let current = fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Saved>(text.trim_start_matches('\u{feff}')).ok());
-        Self { path, current: Mutex::new(current), last_write: Mutex::new(None), mode_applied: AtomicBool::new(false), max_before_fullscreen: AtomicBool::new(false) }
+        let current = fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Saved>(text.trim_start_matches('\u{feff}')).ok());
+        Self {
+            path,
+            current: Mutex::new(current),
+            last_write: Mutex::new(None),
+            mode_applied: AtomicBool::new(false),
+            max_before_fullscreen: AtomicBool::new(false),
+        }
     }
 
     pub fn saved(&self) -> Option<Saved> {
@@ -165,7 +173,15 @@ fn place(window: &WebviewWindow, saved: &Saved) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
     if let Ok(hwnd) = window.hwnd() {
         unsafe {
-            SetWindowPos(hwnd.0 as _, std::ptr::null_mut(), saved.x, saved.y, saved.width as i32, saved.height as i32, SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(
+                hwnd.0 as _,
+                std::ptr::null_mut(),
+                saved.x,
+                saved.y,
+                saved.width as i32,
+                saved.height as i32,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            );
         }
     }
 }

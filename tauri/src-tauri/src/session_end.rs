@@ -66,10 +66,19 @@ pub fn install(handle: &AppHandle, _window: &tauri::WebviewWindow) {
 }
 
 #[cfg(windows)]
-unsafe extern "system" fn subclass_proc(hwnd: windows_sys::Win32::Foundation::HWND, msg: u32, wparam: usize, lparam: isize, _id: usize, _data: usize) -> isize {
+unsafe extern "system" fn subclass_proc(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+    _id: usize,
+    _data: usize,
+) -> isize {
     use windows_sys::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
     use windows_sys::Win32::UI::Shell::DefSubclassProc;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE, WM_ENDSESSION, WM_QUERYENDSESSION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE, WM_ENDSESSION, WM_QUERYENDSESSION,
+    };
 
     let state = HANDLE.get().and_then(|h| h.try_state::<Arc<App>>().map(|s| (h.clone(), s.inner().clone())));
     match (msg, state) {
@@ -90,7 +99,11 @@ unsafe extern "system" fn subclass_proc(hwnd: windows_sys::Win32::Foundation::HW
                         DispatchMessageW(&message);
                     }
                 });
-                app.log(&format!("windows session ending: page {} after {} ms", if saved { "answered" } else { "did not answer" }, started.elapsed().as_millis()));
+                app.log(&format!(
+                    "windows session ending: page {} after {} ms",
+                    if saved { "answered" } else { "did not answer" },
+                    started.elapsed().as_millis()
+                ));
             } else if wparam == 0 {
                 // Sign-out was cancelled: Chronus carries on as before.
                 app.session_ending.store(false, Ordering::SeqCst);

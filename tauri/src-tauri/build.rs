@@ -1,6 +1,8 @@
 fn main() {
     // Build date for Settings › About (YYYY-MM-DD, UTC).
-    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0) as i64;
+    let days =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0)
+            as i64;
     let (y, m, d) = civil_from_days(days);
     println!("cargo:rustc-env=CHRONO_BUILD_DATE={y:04}-{m:02}-{d:02}");
     println!("cargo:rerun-if-changed=build.rs");

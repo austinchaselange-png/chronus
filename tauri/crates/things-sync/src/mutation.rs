@@ -360,7 +360,8 @@ pub fn plan(state: &State, m: &Mutation, ctx: &Ctx) -> Result<Plan, PlanError> {
             };
             match task_type {
                 TaskType::Heading => {
-                    let p = project_id.as_deref().ok_or_else(|| PlanError::Invalid("a heading needs a project".into()))?;
+                    let p =
+                        project_id.as_deref().ok_or_else(|| PlanError::Invalid("a heading needs a project".into()))?;
                     expect_type(state, p, TaskType::Project, "project")?;
                     c.projects = vec![p.to_string()];
                     c.st = start::ANYTIME;
@@ -374,7 +375,9 @@ pub fn plan(state: &State, m: &Mutation, ctx: &Ctx) -> Result<Plan, PlanError> {
                     c.st = if st == start::INBOX { start::ANYTIME } else { st };
                     c.start_date = date;
                     c.evening = evening;
-                    c.index = ops::next_top_index_below(min_index(state, |t| t.task_type == TaskType::Project && t.areas == c.areas));
+                    c.index = ops::next_top_index_below(min_index(state, |t| {
+                        t.task_type == TaskType::Project && t.areas == c.areas
+                    }));
                 }
                 TaskType::Task => {
                     if let Some(h) = heading_id {
@@ -404,7 +407,8 @@ pub fn plan(state: &State, m: &Mutation, ctx: &Ctx) -> Result<Plan, PlanError> {
             }
             match repeat {
                 Some(spec) if task_type != TaskType::Heading => {
-                    let rule = recurrence::build_rule(spec, c.start_date.unwrap_or(ctx.today)).map_err(PlanError::Invalid)?;
+                    let rule =
+                        recurrence::build_rule(spec, c.start_date.unwrap_or(ctx.today)).map_err(PlanError::Invalid)?;
                     plan.items.extend(c.build_recurring(&rule, ctx.today, ctx.now)?);
                 }
                 Some(_) => return invalid("headings cannot repeat"),
@@ -479,7 +483,8 @@ pub fn plan(state: &State, m: &Mutation, ctx: &Ctx) -> Result<Plan, PlanError> {
         }
         Mutation::Move { id, base_rev, area_id, project_id, heading_id } => {
             let t = task(state, id)?;
-            let targets = [area_id.is_some(), project_id.is_some(), heading_id.is_some()].iter().filter(|b| **b).count();
+            let targets =
+                [area_id.is_some(), project_id.is_some(), heading_id.is_some()].iter().filter(|b| **b).count();
             if targets > 1 {
                 return invalid("choose one destination");
             }
@@ -527,7 +532,10 @@ pub fn plan(state: &State, m: &Mutation, ctx: &Ctx) -> Result<Plan, PlanError> {
                     .tasks
                     .values()
                     .filter(|c| {
-                        c.status == Status::Open && !c.trashed && c.id != t.id && state.project_of(c).as_deref() == Some(id.as_str())
+                        c.status == Status::Open
+                            && !c.trashed
+                            && c.id != t.id
+                            && state.project_of(c).as_deref() == Some(id.as_str())
                     })
                     .collect();
                 children.sort_by(|a, b| a.id.cmp(&b.id));
@@ -551,7 +559,11 @@ pub fn plan(state: &State, m: &Mutation, ctx: &Ctx) -> Result<Plan, PlanError> {
             let mut u = TaskUpdate::new(id, ctx.now);
             u.trashed(*trashed);
             update_item(&u, *base_rev, id, &mut plan)?;
-            plan.summary = if *trashed { format!("Move “{}” to Trash", t.title) } else { format!("Restore “{}”", t.title) };
+            plan.summary = if *trashed {
+                format!("Move “{}” to Trash", t.title)
+            } else {
+                format!("Restore “{}”", t.title)
+            };
         }
         Mutation::AddChecklistItem { task_id, title } => {
             let t = task(state, task_id)?;
@@ -572,7 +584,11 @@ pub fn plan(state: &State, m: &Mutation, ctx: &Ctx) -> Result<Plan, PlanError> {
                 return invalid("nothing to change");
             }
             let item = ops::checklist_update(id, title.as_deref(), *completed, ctx.now)?;
-            let keys = item.payload.as_object().map(|m| m.keys().filter(|k| *k != "md").cloned().collect()).unwrap_or_default();
+            let keys = item
+                .payload
+                .as_object()
+                .map(|m| m.keys().filter(|k| *k != "md").cloned().collect())
+                .unwrap_or_default();
             plan.touched.push(Touched { id: id.clone(), keys, base_rev: *base_rev });
             plan.items.push(item);
             plan.summary = "Edit checklist item".into();
@@ -701,7 +717,10 @@ pub fn plan(state: &State, m: &Mutation, ctx: &Ctx) -> Result<Plan, PlanError> {
             for id in ids {
                 let t = task(state, id)?;
                 if !in_trash(t) {
-                    return invalid(format!("“{}” is not in the Trash; only items in the Trash can be deleted permanently", t.title));
+                    return invalid(format!(
+                        "“{}” is not in the Trash; only items in the Trash can be deleted permanently",
+                        t.title
+                    ));
                 }
                 add(id, &mut doomed);
                 // A project or heading takes its contents with it.
@@ -718,8 +737,12 @@ pub fn plan(state: &State, m: &Mutation, ctx: &Ctx) -> Result<Plan, PlanError> {
                 _ => 0,
             };
             doomed.sort_by_key(rank);
-            let mut checklist: Vec<&String> =
-                state.checklist.values().filter(|c| c.tasks.iter().any(|t| doomed.contains(t))).map(|c| &c.id).collect();
+            let mut checklist: Vec<&String> = state
+                .checklist
+                .values()
+                .filter(|c| c.tasks.iter().any(|t| doomed.contains(t)))
+                .map(|c| &c.id)
+                .collect();
             checklist.sort();
             for c in checklist {
                 plan.items.push(ops::checklist_delete(c)?);
@@ -747,8 +770,11 @@ pub fn plan(state: &State, m: &Mutation, ctx: &Ctx) -> Result<Plan, PlanError> {
             if confirm != CONFIRM_PHRASE {
                 return Err(PlanError::ConfirmationRequired);
             }
-            let template_id =
-                t.recurrence_templates.first().cloned().ok_or_else(|| PlanError::Invalid("this item does not repeat".into()))?;
+            let template_id = t
+                .recurrence_templates
+                .first()
+                .cloned()
+                .ok_or_else(|| PlanError::Invalid("this item does not repeat".into()))?;
             let template = state.tasks.get(&template_id);
             if !template.is_some_and(Task::is_recurring_template) {
                 return invalid("the repeat rule for this item could not be found");
@@ -789,7 +815,8 @@ mod tests {
     }
 
     fn fixture() -> Fixture {
-        let (area, project, heading, task, tag) = (id::new_id(), id::new_id(), id::new_id(), id::new_id(), id::new_id());
+        let (area, project, heading, task, tag) =
+            (id::new_id(), id::new_id(), id::new_id(), id::new_id(), id::new_id());
         let mut state = State::new();
         state
             .apply_entries(
@@ -823,7 +850,8 @@ mod tests {
     #[test]
     fn reorder_writes_only_the_order_key() {
         let f = fixture();
-        let m = parse(json!({"type":"reorder","key":"index","items":[{"id":f.task,"value":-50},{"id":f.area,"value":3}]}));
+        let m =
+            parse(json!({"type":"reorder","key":"index","items":[{"id":f.task,"value":-50},{"id":f.area,"value":3}]}));
         assert_eq!(m.class(), WriteClass::Normal);
         let p = plan(&f.state, &m, &ctx()).unwrap();
         assert_eq!(p.items.len(), 2);
@@ -833,11 +861,21 @@ mod tests {
         assert_eq!(p.items[1].payload, json!({"ix": 3}));
         assert!(p.touched.iter().all(|t| t.base_rev.is_none()), "order changes never conflict");
 
-        let p = plan(&f.state, &parse(json!({"type":"reorder","key":"todayIndex","items":[{"id":f.task,"value":7}]})), &ctx()).unwrap();
+        let p = plan(
+            &f.state,
+            &parse(json!({"type":"reorder","key":"todayIndex","items":[{"id":f.task,"value":7}]})),
+            &ctx(),
+        )
+        .unwrap();
         assert_eq!(p.items[0].payload["ti"], 7);
         assert!(p.items[0].payload.get("ix").is_none());
 
-        assert!(plan(&f.state, &parse(json!({"type":"reorder","key":"todayIndex","items":[{"id":f.area,"value":1}]})), &ctx()).is_err());
+        assert!(plan(
+            &f.state,
+            &parse(json!({"type":"reorder","key":"todayIndex","items":[{"id":f.area,"value":1}]})),
+            &ctx()
+        )
+        .is_err());
         assert!(plan(&f.state, &parse(json!({"type":"reorder","key":"index","items":[]})), &ctx()).is_err());
         assert!(matches!(
             plan(&f.state, &parse(json!({"type":"reorder","key":"index","items":[{"id":"nope","value":1}]})), &ctx()),
@@ -851,7 +889,10 @@ mod tests {
         let del = |ids: Vec<&String>, confirm: &str| parse(json!({"type":"deleteTasks","ids":ids,"confirm":confirm}));
         assert_eq!(del(vec![&f.task], "DELETE").class(), WriteClass::Destructive);
         assert!(matches!(plan(&f.state, &del(vec![&f.task], ""), &ctx()), Err(PlanError::ConfirmationRequired)));
-        assert!(matches!(plan(&f.state, &del(vec![&f.task], "DELETE"), &ctx()), Err(PlanError::Invalid(_))), "not in the Trash");
+        assert!(
+            matches!(plan(&f.state, &del(vec![&f.task], "DELETE"), &ctx()), Err(PlanError::Invalid(_))),
+            "not in the Trash"
+        );
 
         f.state.tasks.get_mut(&f.task).unwrap().trashed = true;
         let p = plan(&f.state, &del(vec![&f.task], "DELETE"), &ctx()).unwrap();
@@ -874,7 +915,14 @@ mod tests {
         let m = parse(json!({"type":"updateTask","id":"x","baseRev":3,"deadline":null}));
         assert_eq!(
             m,
-            Mutation::UpdateTask { id: "x".into(), base_rev: Some(3), title: None, notes: None, deadline: Some(None), tag_ids: None }
+            Mutation::UpdateTask {
+                id: "x".into(),
+                base_rev: Some(3),
+                title: None,
+                notes: None,
+                deadline: Some(None),
+                tag_ids: None
+            }
         );
         let m = parse(json!({"type":"schedule","id":"x","baseRev":null,"when":{"kind":"date","date":"2026-03-01"}}));
         assert!(matches!(m, Mutation::Schedule { when: When::Date { .. }, reminder: None, .. }));
@@ -910,12 +958,20 @@ mod tests {
         assert_eq!(p.items[0].payload["st"], 2);
         assert_eq!(p.items[0].payload["ato"], 34200);
 
-        let p =
-            plan(&f.state, &parse(json!({"type":"createTask","title":"Past","when":{"kind":"date","date":"2026-01-01"}})), &ctx()).unwrap();
+        let p = plan(
+            &f.state,
+            &parse(json!({"type":"createTask","title":"Past","when":{"kind":"date","date":"2026-01-01"}})),
+            &ctx(),
+        )
+        .unwrap();
         assert_eq!(p.items[0].payload["sr"], dates::date_to_wire(day("2026-02-10")), "past dates mean today");
 
-        let p =
-            plan(&f.state, &parse(json!({"type":"createTask","title":"Section","kind":"heading","projectId":f.project})), &ctx()).unwrap();
+        let p = plan(
+            &f.state,
+            &parse(json!({"type":"createTask","title":"Section","kind":"heading","projectId":f.project})),
+            &ctx(),
+        )
+        .unwrap();
         assert_eq!(p.items[0].payload["tp"], 2);
         assert_eq!(p.items[0].payload["st"], 1);
         assert_eq!(p.items[0].payload["ix"], 2);
@@ -928,9 +984,12 @@ mod tests {
         assert!(plan(&f.state, &parse(json!({"type":"createTask","title":"x","reminder":"09:00"})), &ctx()).is_err());
         assert!(plan(&f.state, &parse(json!({"type":"createTask","title":"x","projectId":f.area})), &ctx()).is_err());
 
-        let p =
-            plan(&f.state, &parse(json!({"type":"createTask","title":"Daily","when":{"kind":"today"},"repeat":{"unit":"day"}})), &ctx())
-                .unwrap();
+        let p = plan(
+            &f.state,
+            &parse(json!({"type":"createTask","title":"Daily","when":{"kind":"today"},"repeat":{"unit":"day"}})),
+            &ctx(),
+        )
+        .unwrap();
         assert_eq!(p.items.len(), 2, "template + instance");
         assert_eq!(p.created[0], p.items[1].uuid, "the visible instance is reported as created");
     }
@@ -938,26 +997,56 @@ mod tests {
     #[test]
     fn schedule_and_move_follow_things_rules() {
         let f = fixture();
-        let p = plan(&f.state, &parse(json!({"type":"schedule","id":f.task,"baseRev":0,"when":{"kind":"evening"}})), &ctx()).unwrap();
+        let p = plan(
+            &f.state,
+            &parse(json!({"type":"schedule","id":f.task,"baseRev":0,"when":{"kind":"evening"}})),
+            &ctx(),
+        )
+        .unwrap();
         assert_eq!(p.items[0].payload["sb"], 1);
         assert_eq!(p.touched[0].keys, vec!["st", "sr", "tir", "sb"]);
 
-        let p = plan(&f.state, &parse(json!({"type":"schedule","id":f.task,"baseRev":0,"when":{"kind":"someday"}})), &ctx()).unwrap();
+        let p = plan(
+            &f.state,
+            &parse(json!({"type":"schedule","id":f.task,"baseRev":0,"when":{"kind":"someday"}})),
+            &ctx(),
+        )
+        .unwrap();
         assert_eq!(p.items[0].payload["ato"], serde_json::Value::Null, "dateless items lose their reminder");
 
-        assert!(plan(&f.state, &parse(json!({"type":"schedule","id":f.heading,"baseRev":0,"when":{"kind":"today"}})), &ctx()).is_err());
+        assert!(plan(
+            &f.state,
+            &parse(json!({"type":"schedule","id":f.heading,"baseRev":0,"when":{"kind":"today"}})),
+            &ctx()
+        )
+        .is_err());
 
-        let p = plan(&f.state, &parse(json!({"type":"move","id":f.task,"baseRev":0,"projectId":f.project})), &ctx()).unwrap();
+        let p = plan(&f.state, &parse(json!({"type":"move","id":f.task,"baseRev":0,"projectId":f.project})), &ctx())
+            .unwrap();
         assert_eq!(p.items[0].payload["pr"], json!([f.project]));
         assert_eq!(p.items[0].payload["st"], 1, "leaves the Inbox");
         assert!(p.items[0].payload.get("sr").is_none(), "does not clear the schedule");
 
-        assert!(plan(&f.state, &parse(json!({"type":"move","id":f.project,"baseRev":0,"projectId":f.project})), &ctx()).is_err());
+        assert!(plan(
+            &f.state,
+            &parse(json!({"type":"move","id":f.project,"baseRev":0,"projectId":f.project})),
+            &ctx()
+        )
+        .is_err());
+        assert!(plan(
+            &f.state,
+            &parse(json!({"type":"move","id":f.task,"baseRev":0,"areaId":f.area,"projectId":f.project})),
+            &ctx()
+        )
+        .is_err());
         assert!(
-            plan(&f.state, &parse(json!({"type":"move","id":f.task,"baseRev":0,"areaId":f.area,"projectId":f.project})), &ctx()).is_err()
-        );
-        assert!(
-            plan(&f.state, &parse(json!({"type":"schedule","id":f.project,"baseRev":0,"when":{"kind":"inbox"}})), &ctx()).unwrap().items[0]
+            plan(
+                &f.state,
+                &parse(json!({"type":"schedule","id":f.project,"baseRev":0,"when":{"kind":"inbox"}})),
+                &ctx()
+            )
+            .unwrap()
+            .items[0]
                 .payload["st"]
                 == 1
         );
@@ -967,8 +1056,12 @@ mod tests {
     fn completing_a_project_completes_children() {
         let mut f = fixture();
         let child = id::new_id();
-        f.state.apply_entries(1, &[vec![Item::new(&child, "Task6", 0, json!({"tt":"Label","agr":[f.heading]}))]]).unwrap();
-        let p = plan(&f.state, &parse(json!({"type":"setStatus","id":f.project,"baseRev":0,"status":"completed"})), &ctx()).unwrap();
+        f.state
+            .apply_entries(1, &[vec![Item::new(&child, "Task6", 0, json!({"tt":"Label","agr":[f.heading]}))]])
+            .unwrap();
+        let p =
+            plan(&f.state, &parse(json!({"type":"setStatus","id":f.project,"baseRev":0,"status":"completed"})), &ctx())
+                .unwrap();
         let ids: Vec<_> = p.items.iter().map(|i| i.uuid.clone()).collect();
         assert!(ids.contains(&f.heading) && ids.contains(&child) && ids[0] == f.project);
         assert!(p.items.iter().all(|i| i.payload["ss"] == 3));
@@ -977,8 +1070,12 @@ mod tests {
     #[test]
     fn destructive_operations_need_confirmation_and_guards() {
         let f = fixture();
-        assert_eq!(plan(&f.state, &parse(json!({"type":"deleteArea","id":f.area})), &ctx()).unwrap_err(), PlanError::ConfirmationRequired);
-        let err = plan(&f.state, &parse(json!({"type":"deleteArea","id":f.area,"confirm":"DELETE"})), &ctx()).unwrap_err();
+        assert_eq!(
+            plan(&f.state, &parse(json!({"type":"deleteArea","id":f.area})), &ctx()).unwrap_err(),
+            PlanError::ConfirmationRequired
+        );
+        let err =
+            plan(&f.state, &parse(json!({"type":"deleteArea","id":f.area,"confirm":"DELETE"})), &ctx()).unwrap_err();
         assert!(err.to_string().contains("still contains 1"), "{err}");
         assert!(plan(&f.state, &parse(json!({"type":"deleteTag","id":f.tag,"confirm":"DELETE"})), &ctx()).is_ok());
         assert!(plan(&f.state, &parse(json!({"type":"stopRepeating","id":f.task,"confirm":"DELETE"})), &ctx()).is_err());

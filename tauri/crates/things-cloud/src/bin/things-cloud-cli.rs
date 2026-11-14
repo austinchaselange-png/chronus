@@ -81,15 +81,23 @@ fn run(cmd: &str, email: &str, password: &Secret, titles: bool) -> Result<(), St
     let open: Vec<_> = state
         .tasks
         .values()
-        .filter(|t| t.status == Status::Open && !t.trashed && !t.is_recurring_template() && t.task_type == TaskType::Task)
+        .filter(|t| {
+            t.status == Status::Open && !t.trashed && !t.is_recurring_template() && t.task_type == TaskType::Task
+        })
         .collect();
     let count = |f: &dyn Fn(&&things_cloud::state::Task) -> bool| open.iter().filter(|t| f(t)).count();
     println!("open to-dos:   {}", open.len());
     println!("  inbox:       {}", count(&|t| t.start == Start::Inbox));
-    println!("  today:       {}", count(&|t| t.start != Start::Inbox && t.effective_start_date().is_some_and(|d| d <= today)));
+    println!(
+        "  today:       {}",
+        count(&|t| t.start != Start::Inbox && t.effective_start_date().is_some_and(|d| d <= today))
+    );
     println!("  upcoming:    {}", count(&|t| t.effective_start_date().is_some_and(|d| d > today)));
     println!("  someday:     {}", count(&|t| t.start == Start::Someday && t.effective_start_date().is_none()));
-    println!("projects:      {}", state.tasks.values().filter(|t| t.task_type == TaskType::Project && !t.trashed).count());
+    println!(
+        "projects:      {}",
+        state.tasks.values().filter(|t| t.task_type == TaskType::Project && !t.trashed).count()
+    );
     println!("areas:         {}", state.areas.len());
     println!("tags:          {}", state.tags.len());
     println!("checklist:     {}", state.checklist.len());
@@ -98,7 +106,8 @@ fn run(cmd: &str, email: &str, password: &Secret, titles: bool) -> Result<(), St
         println!("data format:   validated kinds only (writes can be enabled)");
     } else {
         for (kind, count) in &state.newer_kinds {
-            let fields: Vec<_> = state.unfamiliar_fields.get(kind).map(|f| f.iter().cloned().collect()).unwrap_or_default();
+            let fields: Vec<_> =
+                state.unfamiliar_fields.get(kind).map(|f| f.iter().cloned().collect()).unwrap_or_default();
             println!(
                 "newer format:  {kind} ×{count}; unfamiliar fields: {}",
                 if fields.is_empty() { "none".into() } else { fields.join(", ") }
@@ -107,7 +116,8 @@ fn run(cmd: &str, email: &str, password: &Secret, titles: bool) -> Result<(), St
         println!("               Read best-effort. Writes are allowed (in this format) only when no unfamiliar fields are listed.");
     }
     if titles {
-        for t in open.iter().filter(|t| t.start != Start::Inbox && t.effective_start_date().is_some_and(|d| d <= today)) {
+        for t in open.iter().filter(|t| t.start != Start::Inbox && t.effective_start_date().is_some_and(|d| d <= today))
+        {
             println!("  [today] {}", t.title);
         }
     }

@@ -44,8 +44,19 @@ pub fn suggest() -> Option<String> {
 impl FolderSync {
     pub fn new(data_dir: &Path, host: Arc<dyn Host>) -> Self {
         let state_path = data_dir.join("folder-sync.json");
-        let state = std::fs::read(&state_path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
-        FolderSync { base_path: data_dir.join("folder-base.json"), conflicts_path: data_dir.join("folder-conflicts"), state_path, state: Mutex::new(state), turn: Mutex::new(()), host }
+        let state = std::fs::read(&state_path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        FolderSync {
+            base_path: data_dir.join("folder-base.json"),
+            conflicts_path: data_dir.join("folder-conflicts"),
+            state_path,
+            state: Mutex::new(state),
+            turn: Mutex::new(()),
+            host,
+        }
     }
 
     fn get(&self, key: &str) -> Value {
@@ -68,7 +79,8 @@ impl FolderSync {
     pub fn status(&self) -> Value {
         let state = self.state.lock().unwrap().clone();
         let folder = state.get("folder").and_then(Value::as_str).map(str::to_string);
-        let available = folder.as_deref().is_some_and(|f| Path::new(f).is_dir() || Path::new(f).parent().is_some_and(Path::is_dir));
+        let available =
+            folder.as_deref().is_some_and(|f| Path::new(f).is_dir() || Path::new(f).parent().is_some_and(Path::is_dir));
         json!({
             "folder": folder,
             "available": available,
@@ -116,7 +128,8 @@ impl FolderSync {
         if now.as_deref() != read {
             return Err("moved".into());
         }
-        integrity::write_file_atomic(file, &integrity::pretty_bytes(payload)).map_err(|e| format!("Couldn't write to the sync folder ({e}). Chronus will try again."))
+        integrity::write_file_atomic(file, &integrity::pretty_bytes(payload))
+            .map_err(|e| format!("Couldn't write to the sync folder ({e}). Chronus will try again."))
     }
 
     /// Saves a version from the folder (or a merge) as this computer's tracker.
@@ -129,7 +142,10 @@ impl FolderSync {
         }
         let mut content = payload.as_object().cloned().unwrap_or_default();
         content.remove("_chrono");
-        repo.save(&Value::Object(content), SaveOptions { reason: "drive-sync", protected_snapshot: current.is_some() })?;
+        repo.save(
+            &Value::Object(content),
+            SaveOptions { reason: "drive-sync", protected_snapshot: current.is_some() },
+        )?;
         let generation = self.host.advance_generation();
         drop(repo);
         self.host.on_applied(generation);
@@ -145,7 +161,12 @@ impl FolderSync {
             // Create "Chronus" inside an existing synced folder; a missing drive means Drive isn't running.
             match folder.parent() {
                 Some(parent) if parent.is_dir() => std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?,
-                _ => return Err(err(format!("The sync folder {} isn't available. Is Google Drive for desktop running?", folder.display()))),
+                _ => {
+                    return Err(err(format!(
+                        "The sync folder {} isn't available. Is Google Drive for desktop running?",
+                        folder.display()
+                    )))
+                }
             }
         }
         let file = folder.join(FILE_NAME);
@@ -165,11 +186,17 @@ impl FolderSync {
             self.remember_base(&local);
             return Ok("pushed");
         };
-        let text = std::str::from_utf8(&bytes).map_err(|e| format!("The tracker in the sync folder couldn't be read: {e}"))?;
-        let remote: Value = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).map_err(|e| format!("The tracker in the sync folder couldn't be read (it may still be downloading): {e}"))?;
+        let text =
+            std::str::from_utf8(&bytes).map_err(|e| format!("The tracker in the sync folder couldn't be read: {e}"))?;
+        let remote: Value = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).map_err(|e| {
+            format!("The tracker in the sync folder couldn't be read (it may still be downloading): {e}")
+        })?;
         let validation = validate_payload(&remote);
         if !validation.valid {
-            return Err(format!("The tracker in the sync folder failed validation and was not used: {}", validation.errors.join(" ")));
+            return Err(format!(
+                "The tracker in the sync folder failed validation and was not used: {}",
+                validation.errors.join(" ")
+            ));
         }
         let remote_hash = content_hash(&remote);
         if Some(&remote_hash) == local_hash.as_ref() {
@@ -210,7 +237,11 @@ impl FolderSync {
                     self.remember_base(&merged.payload);
                     return Ok("merged");
                 }
-                self.host.log(&format!("folder sync: {} cell(s) changed on both sides (first: {}); asking", merged.conflicts.len(), merged.conflicts[0]));
+                self.host.log(&format!(
+                    "folder sync: {} cell(s) changed on both sides (first: {}); asking",
+                    merged.conflicts.len(),
+                    merged.conflicts[0]
+                ));
             }
         }
         let detail = format!(
@@ -222,7 +253,10 @@ impl FolderSync {
         match host.ask_conflict("Your tracker changed on this computer and in the sync folder.".into(), detail) {
             0 => {
                 let copy = self.keep_copy(&local, "this-computer")?;
-                self.host.log(&format!("folder conflict: used the folder version; this computer's kept at {}", copy.display()));
+                self.host.log(&format!(
+                    "folder conflict: used the folder version; this computer's kept at {}",
+                    copy.display()
+                ));
                 self.apply(&remote, Some(&local_hash))?;
                 self.write_state(json!({ "lastSyncedHash": remote_hash, "conflict": false }))?;
                 self.remember_base(&remote);
@@ -230,7 +264,10 @@ impl FolderSync {
             }
             1 => {
                 let copy = self.keep_copy(&remote, "sync-folder")?;
-                self.host.log(&format!("folder conflict: kept this computer's; the folder version kept at {}", copy.display()));
+                self.host.log(&format!(
+                    "folder conflict: kept this computer's; the folder version kept at {}",
+                    copy.display()
+                ));
                 self.push(&file, &local, Some(&bytes))?;
                 self.write_state(json!({ "lastSyncedHash": local_hash, "conflict": false }))?;
                 self.remember_base(&local);
@@ -249,7 +286,9 @@ impl FolderSync {
         let (action, error) = match outcome {
             Ok(action) => {
                 if !["off", "conflict", "deferred"].contains(&action) {
-                    let _ = self.write_state(json!({ "lastSyncAt": integrity::now_iso(), "lastAction": action, "lastError": null }));
+                    let _ = self.write_state(
+                        json!({ "lastSyncAt": integrity::now_iso(), "lastAction": action, "lastError": null }),
+                    );
                 }
                 (action, None)
             }
@@ -281,10 +320,16 @@ mod tests {
         generation: AtomicU64,
     }
     impl Host for TestHost {
-        fn repository(&self) -> Arc<Mutex<Repository>> { self.repo.clone() }
-        fn ask_conflict(&self, _: String, _: String) -> usize { self.answer.load(Ordering::SeqCst) }
+        fn repository(&self) -> Arc<Mutex<Repository>> {
+            self.repo.clone()
+        }
+        fn ask_conflict(&self, _: String, _: String) -> usize {
+            self.answer.load(Ordering::SeqCst)
+        }
         fn focus_window(&self) {}
-        fn advance_generation(&self) -> u64 { self.generation.fetch_add(1, Ordering::SeqCst) + 1 }
+        fn advance_generation(&self) -> u64 {
+            self.generation.fetch_add(1, Ordering::SeqCst) + 1
+        }
         fn on_applied(&self, _: u64) {}
         fn on_status(&self, _: Value) {}
         fn log(&self, _: &str) {}
@@ -298,7 +343,8 @@ mod tests {
     }
 
     fn setup(dir: &Path) -> (FolderSync, Arc<TestHost>) {
-        let repo = Arc::new(Mutex::new(Repository::new(dir.join("time-tracker.json"), dir.join("backups"), "test".into())));
+        let repo =
+            Arc::new(Mutex::new(Repository::new(dir.join("time-tracker.json"), dir.join("backups"), "test".into())));
         repo.lock().unwrap().save(&tracker("S", 0), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
         let host = Arc::new(TestHost { repo, answer: AtomicUsize::new(2), generation: AtomicU64::new(0) });
         let sync = FolderSync::new(dir, host.clone());

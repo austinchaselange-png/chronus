@@ -53,7 +53,10 @@ pub trait Transport: Send + Sync {
 /// while the server reports a newer schema (see `things_sync::Engine`).
 pub fn validate_page(page: &ItemsPage) -> Result<(), CloudError> {
     if page.current_item_index < page.start_index {
-        return Err(CloudError::Protocol(format!("server cursor regressed from {} to {}", page.start_index, page.current_item_index)));
+        return Err(CloudError::Protocol(format!(
+            "server cursor regressed from {} to {}",
+            page.start_index, page.current_item_index
+        )));
     }
     if page.entries.is_empty() && page.start_index < page.current_item_index {
         return Err(CloudError::Protocol(format!(
@@ -62,7 +65,11 @@ pub fn validate_page(page: &ItemsPage) -> Result<(), CloudError> {
         )));
     }
     if page.next_index() > page.current_item_index {
-        return Err(CloudError::Protocol(format!("page ends at {} beyond server head {}", page.next_index(), page.current_item_index)));
+        return Err(CloudError::Protocol(format!(
+            "page ends at {} beyond server head {}",
+            page.next_index(),
+            page.current_item_index
+        )));
     }
     Ok(())
 }

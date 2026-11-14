@@ -5,7 +5,10 @@
 //! - retention works from an in-memory index of the recovery folder, instead of
 //!   reading every manifest in it every five seconds.
 
-use crate::integrity::{self, atomic_write_verified, file_name, now_iso, parse_file, pretty_bytes, temp_path, validate_payload, write_durable, RevisionTime};
+use crate::integrity::{
+    self, atomic_write_verified, file_name, now_iso, parse_file, pretty_bytes, temp_path, validate_payload,
+    write_durable, RevisionTime,
+};
 use crate::jsjson::{self, content_hash};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -92,7 +95,12 @@ fn manifest_path(revision_path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn with_revision_metadata(payload: &Value, parent_revision_id: Option<String>, app_version: &str, reason: &str) -> Value {
+fn with_revision_metadata(
+    payload: &Value,
+    parent_revision_id: Option<String>,
+    app_version: &str,
+    reason: &str,
+) -> Value {
     let mut map = payload.as_object().cloned().unwrap_or_default();
     map.insert(
         "_chrono".into(),
@@ -113,7 +121,8 @@ fn revision_id_of(payload: &Value) -> Option<String> {
 }
 
 fn write_result_value(result: &integrity::WriteResult, metadata: Option<&Value>) -> Value {
-    let mut out = json!({ "savedAt": result.saved_at, "checksum": result.checksum, "summary": result.summary.to_value() });
+    let mut out =
+        json!({ "savedAt": result.saved_at, "checksum": result.checksum, "summary": result.summary.to_value() });
     if let Some(metadata) = metadata {
         out["metadata"] = metadata.clone();
     }
@@ -175,11 +184,18 @@ impl Repository {
         Ok(self.current()?.map(|c| c.hash.clone()))
     }
 
-    fn snapshot_bytes(&mut self, bytes: &[u8], reason: &str, is_protected: bool, source_path: Option<&Path>) -> Result<Value, String> {
+    fn snapshot_bytes(
+        &mut self,
+        bytes: &[u8],
+        reason: &str,
+        is_protected: bool,
+        source_path: Option<&Path>,
+    ) -> Result<Value, String> {
         // Use the same parser as loading and migration: a valid UTF-8 BOM must
         // not make a loaded tracker impossible to checkpoint or save. Keep the
         // original bytes below so the recovery point is an exact copy.
-        let parsed = integrity::parse_bytes(bytes.to_vec(), "recovery snapshot").map_err(|e| format!("Refusing to snapshot invalid tracker data: {e}"))?;
+        let parsed = integrity::parse_bytes(bytes.to_vec(), "recovery snapshot")
+            .map_err(|e| format!("Refusing to snapshot invalid tracker data: {e}"))?;
         let payload = parsed.payload;
         let validation = parsed.validation;
         fs::create_dir_all(&self.backups_path).map_err(|e| e.to_string())?;
@@ -194,8 +210,13 @@ impl Repository {
         }
         let timestamp = now_iso();
         // Number(payload.schemaVersion || 1)
-        let schema = if jsjson::truthy(payload.get("schemaVersion")) { jsjson::to_number(payload.get("schemaVersion")) } else { 1.0 };
-        let schema = if schema.is_finite() && schema.fract() == 0.0 { json!(schema as i64) } else { Value::from(schema) };
+        let schema = if jsjson::truthy(payload.get("schemaVersion")) {
+            jsjson::to_number(payload.get("schemaVersion"))
+        } else {
+            1.0
+        };
+        let schema =
+            if schema.is_finite() && schema.fract() == 0.0 { json!(schema as i64) } else { Value::from(schema) };
         let manifest = json!({
             "revisionId": revision_id,
             "timestamp": timestamp,
@@ -214,7 +235,9 @@ impl Repository {
         write_durable(&manifest_temp, &pretty_bytes(&manifest))?;
         fs::rename(&manifest_temp, &manifest_file).map_err(|e| e.to_string())?;
         let verified = read_json(&manifest_file).ok_or("Recovery manifest did not match its verified snapshot.")?;
-        if verified.get("revisionId") != manifest.get("revisionId") || verified.get("checksum") != manifest.get("checksum") {
+        if verified.get("revisionId") != manifest.get("revisionId")
+            || verified.get("checksum") != manifest.get("checksum")
+        {
             return Err("Recovery manifest did not match its verified snapshot.".into());
         }
         if let Some(index) = self.index.as_mut() {
@@ -334,7 +357,14 @@ impl Repository {
                 let revision_path = item.path();
                 let Ok(meta) = fs::metadata(&revision_path) else { continue };
                 let fallback = meta.modified().map(iso_from_system_time).unwrap_or_default();
-                let mut entry = IndexEntry { revision_id: name.clone(), timestamp: fallback.clone(), protected: true, checksum: None, path: revision_path.clone(), has_manifest: false };
+                let mut entry = IndexEntry {
+                    revision_id: name.clone(),
+                    timestamp: fallback.clone(),
+                    protected: true,
+                    checksum: None,
+                    path: revision_path.clone(),
+                    has_manifest: false,
+                };
                 if let Some(Value::Object(manifest)) = read_json(&manifest_path(&revision_path)) {
                     if let Some(id) = manifest.get("revisionId").filter(|v| jsjson::truthy(Some(v))) {
                         entry.revision_id = jsjson::js_string(id);
@@ -344,7 +374,8 @@ impl Repository {
                         _ => fallback,
                     };
                     entry.protected = jsjson::truthy(manifest.get("protected"));
-                    entry.checksum = manifest.get("checksum").filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string);
+                    entry.checksum =
+                        manifest.get("checksum").filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string);
                     entry.has_manifest = true;
                 }
                 entries.push(entry);
@@ -372,12 +403,21 @@ impl Repository {
         Ok(())
     }
 
-/// Chrono protects some recovery points automatically (big edits, activity
+    /// Chrono protects some recovery points automatically (big edits, activity
     /// changes, Drive pulls, imports, restores). After 30 days that protection
     /// lapses and they are thinned out like any other point. Points protected by
     /// the person (Protect button or Create Recovery Point) are kept forever.
     fn expire_auto_protection(&mut self, now: i64) {
-        const AUTO: [&str; 8] = ["bulk-edit", "confirmed-large-edit", "activity-definition-change", "drive-sync", "import", "before-restore", "schema-7-upgrade", "legacy-migration"];
+        const AUTO: [&str; 8] = [
+            "bulk-edit",
+            "confirmed-large-edit",
+            "activity-definition-change",
+            "drive-sync",
+            "import",
+            "before-restore",
+            "schema-7-upgrade",
+            "legacy-migration",
+        ];
         const DAYS_30: i64 = 30 * 24 * 60 * 60 * 1000;
         let Some(index) = self.index.as_mut() else { return };
         for entry in index.entries.iter_mut().filter(|e| e.protected && e.has_manifest) {
@@ -389,7 +429,9 @@ impl Repository {
             let Some(mut manifest) = read_json(&manifest_file) else { continue };
             let reason = manifest.get("reason").map(jsjson::js_string).unwrap_or_default();
             // Copies kept automatically around a restore or a refused save lapse too.
-            let automatic = AUTO.contains(&reason.as_str()) || reason == "unsaved-edit-during-sync" || reason.starts_with("restored-");
+            let automatic = AUTO.contains(&reason.as_str())
+                || reason == "unsaved-edit-during-sync"
+                || reason.starts_with("restored-");
             if jsjson::truthy(manifest.get("protectedByUser")) || !automatic {
                 continue;
             }
@@ -413,7 +455,9 @@ impl Repository {
                 let Ok(meta) = entry.metadata() else { continue };
                 if meta.is_file() {
                     bytes += meta.len();
-                    if entry.file_name().to_string_lossy().ends_with(".json") && !entry.file_name().to_string_lossy().ends_with(".manifest.json") {
+                    if entry.file_name().to_string_lossy().ends_with(".json")
+                        && !entry.file_name().to_string_lossy().ends_with(".manifest.json")
+                    {
                         count += 1;
                     }
                 }
@@ -441,10 +485,15 @@ impl Repository {
         self.build_index()?;
         self.expire_auto_protection(now);
         let entries = self.index.as_ref().map(|i| i.entries.clone()).unwrap_or_default();
-        let times: Vec<RevisionTime> = entries.iter().map(|e| RevisionTime { revision_id: &e.revision_id, timestamp: &e.timestamp, protected: e.protected }).collect();
+        let times: Vec<RevisionTime> = entries
+            .iter()
+            .map(|e| RevisionTime { revision_id: &e.revision_id, timestamp: &e.timestamp, protected: e.protected })
+            .collect();
         let keep = integrity::retained_revision_ids(&times, now);
         // A revision only stands in for the ones it replaces if its own bytes check out.
-        let verified = |e: &IndexEntry| e.checksum.is_some() && parse_file(&e.path).is_ok_and(|p| Some(jsjson::sha256_hex(&p.bytes)) == e.checksum);
+        let verified = |e: &IndexEntry| {
+            e.checksum.is_some() && parse_file(&e.path).is_ok_and(|p| Some(jsjson::sha256_hex(&p.bytes)) == e.checksum)
+        };
         let mut removed = Vec::new();
         for (index, revision) in entries.iter().enumerate() {
             if !revision.has_manifest || revision.checksum.is_none() || keep.contains(&revision.revision_id) {
@@ -456,7 +505,11 @@ impl Repository {
             let survivor_ok = entries
                 .iter()
                 .enumerate()
-                .filter(|(i, e)| *i != index && keep.contains(&e.revision_id) && integrity::retention_bucket(&times[*i], now) == bucket)
+                .filter(|(i, e)| {
+                    *i != index
+                        && keep.contains(&e.revision_id)
+                        && integrity::retention_bucket(&times[*i], now) == bucket
+                })
                 .any(|(_, e)| verified(e));
             if !survivor_ok {
                 continue;
@@ -490,7 +543,13 @@ impl Repository {
         Ok(removed)
     }
 
-    fn verify_snapshot(&mut self, revision_path: &Path, len: u64, modified: Option<SystemTime>, manifest: Option<&Map<String, Value>>) -> Result<(String, Option<Value>), String> {
+    fn verify_snapshot(
+        &mut self,
+        revision_path: &Path,
+        len: u64,
+        modified: Option<SystemTime>,
+        manifest: Option<&Map<String, Value>>,
+    ) -> Result<(String, Option<Value>), String> {
         let key = format!("{}|{}|{}", revision_path.display(), mtime_ms(modified), len);
         if let Some(hit) = self.verification_cache.get(&key) {
             return hit.clone();
@@ -507,7 +566,9 @@ impl Repository {
                 }
                 Err(e) => Err(e.to_string()),
             },
-            None => parse_file(revision_path).map(|p| (jsjson::sha256_hex(&p.bytes), Some(p.validation.summary.to_value()))),
+            None => {
+                parse_file(revision_path).map(|p| (jsjson::sha256_hex(&p.bytes), Some(p.validation.summary.to_value())))
+            }
         };
         if self.verification_cache.len() > 500 {
             self.verification_cache.clear();
@@ -623,17 +684,24 @@ impl Repository {
         let mut previous_snapshot: Option<PathBuf> = None;
         if self.exists() {
             match self.create_snapshot("before-restore", true) {
-                Ok(snapshot) => previous_snapshot = snapshot.and_then(|s| s.get("path").and_then(Value::as_str).map(PathBuf::from)),
+                Ok(snapshot) => {
+                    previous_snapshot = snapshot.and_then(|s| s.get("path").and_then(Value::as_str).map(PathBuf::from))
+                }
                 Err(_) => {
                     fs::create_dir_all(&self.backups_path).map_err(|e| e.to_string())?;
-                    let damaged = self.backups_path.join(format!("invalid-current-{}-{}.json", safe_timestamp(), uuid::Uuid::new_v4()));
+                    let damaged = self.backups_path.join(format!(
+                        "invalid-current-{}-{}.json",
+                        safe_timestamp(),
+                        uuid::Uuid::new_v4()
+                    ));
                     let raw = fs::read(&self.file_path).map_err(|e| e.to_string())?;
                     write_durable(&damaged, &raw)?;
                 }
             }
         }
         let rid = revision["revisionId"].as_str().unwrap_or(revision_id).to_string();
-        let committed = with_revision_metadata(&parsed.payload, Some(rid.clone()), &self.app_version, &format!("restore:{rid}"));
+        let committed =
+            with_revision_metadata(&parsed.payload, Some(rid.clone()), &self.app_version, &format!("restore:{rid}"));
         let result = match atomic_write_verified(&self.file_path, &committed) {
             Ok(result) => result,
             Err(error) => {
@@ -652,7 +720,9 @@ impl Repository {
         out["payload"] = committed;
         // The restore is committed; a failed follow-up checkpoint is only a warning.
         if let Err(error) = self.create_snapshot(&format!("restored-{rid}"), true) {
-            out["warning"] = json!(format!("The recovery point was restored, but a follow-up checkpoint could not be written ({error})."));
+            out["warning"] = json!(format!(
+                "The recovery point was restored, but a follow-up checkpoint could not be written ({error})."
+            ));
         }
         Ok(out)
     }

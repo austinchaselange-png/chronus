@@ -56,7 +56,10 @@ impl From<reqwest::Error> for DriveError {
         }
         // No network, DNS or a dropped connection: say so plainly, not reqwest's "error sending request for url …".
         if error.is_connect() || error.is_request() {
-            return DriveError::code("Can't reach Google Drive. Check the internet connection; Chronus will try again.", "offline");
+            return DriveError::code(
+                "Can't reach Google Drive. Check the internet connection; Chronus will try again.",
+                "offline",
+            );
         }
         DriveError::new(error.to_string())
     }
@@ -152,10 +155,19 @@ pub fn locale_datetime(value: &str) -> String {
 
 fn describe(payload: &Value, when: Option<&str>) -> String {
     let summary = summarize(Some(payload));
-    let mut dates: Vec<String> = payload.get("days").and_then(Value::as_array).into_iter().flatten().filter_map(|d| d.get("date")).filter(|d| jsjson::truthy(Some(d))).map(jsjson::js_string).collect();
+    let mut dates: Vec<String> = payload
+        .get("days")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d.get("date"))
+        .filter(|d| jsjson::truthy(Some(d)))
+        .map(jsjson::js_string)
+        .collect();
     dates.sort();
     let hours = locale_number(summary.assigned_blocks as f64 / 2.0);
-    let range = if dates.is_empty() { "no days".to_string() } else { format!("{} to {}", dates[0], dates[dates.len() - 1]) };
+    let range =
+        if dates.is_empty() { "no days".to_string() } else { format!("{} to {}", dates[0], dates[dates.len() - 1]) };
     let saved = when.map(|w| format!(", last saved {}", locale_datetime(w))).unwrap_or_default();
     format!("{hours} logged hours, {range}{saved}")
 }
@@ -170,9 +182,18 @@ fn page(title: &str, text: &str) -> String {
 }
 
 impl DriveSync {
-    pub fn new(user_data: PathBuf, bundled_credentials_path: Option<PathBuf>, app_version: String, host: Arc<dyn Host>) -> Self {
+    pub fn new(
+        user_data: PathBuf,
+        bundled_credentials_path: Option<PathBuf>,
+        app_version: String,
+        host: Arc<dyn Host>,
+    ) -> Self {
         let state_path = user_data.join("drive-sync.json");
-        let state = std::fs::read_to_string(&state_path).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let state = std::fs::read_to_string(&state_path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
         DriveSync {
             conflicts_path: user_data.join("drive-conflicts"),
             base_path: user_data.join("drive-base.json"),
@@ -181,7 +202,13 @@ impl DriveSync {
             app_version,
             hostname: gethostname::gethostname().to_string_lossy().into_owned(),
             http: reqwest::Client::builder().timeout(REQUEST_TIMEOUT).build().expect("http client"),
-            inner: Mutex::new(Inner { state, access_token: None, access_token_expires_at: Instant::now(), busy: false, connecting: false }),
+            inner: Mutex::new(Inner {
+                state,
+                access_token: None,
+                access_token_expires_at: Instant::now(),
+                busy: false,
+                connecting: false,
+            }),
             queue: tokio::sync::Mutex::new(()),
             connect_lock: tokio::sync::Mutex::new(()),
             host,
@@ -226,7 +253,10 @@ impl DriveSync {
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
         let source = raw.get("installed").or_else(|| raw.get("web")).unwrap_or(&raw);
         let id = source.get("client_id").filter(|v| jsjson::truthy(Some(v)))?;
-        Some((jsjson::js_string(id), source.get("client_secret").filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string).unwrap_or_default()))
+        Some((
+            jsjson::js_string(id),
+            source.get("client_secret").filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string).unwrap_or_default(),
+        ))
     }
 
     fn credentials(&self) -> Result<Option<(String, String)>, DriveError> {
@@ -275,7 +305,13 @@ impl DriveSync {
     }
 
     // ---------- HTTP ----------
-    async fn request(&self, url: &str, method: reqwest::Method, headers: Vec<(&str, String)>, body: Option<String>) -> Result<reqwest::Response, DriveError> {
+    async fn request(
+        &self,
+        url: &str,
+        method: reqwest::Method,
+        headers: Vec<(&str, String)>,
+        body: Option<String>,
+    ) -> Result<reqwest::Response, DriveError> {
         let send = |token: String| {
             let mut builder = self.http.request(method.clone(), url).bearer_auth(token);
             for (k, v) in &headers {
@@ -295,15 +331,28 @@ impl DriveSync {
             let status = response.status().as_u16();
             let detail = response.json::<Value>().await.ok().map(|json| {
                 let pick = |v: Option<&Value>| v.filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string);
-                pick(json.get("error").and_then(|e| e.get("message"))).or_else(|| pick(json.get("error_description"))).or_else(|| pick(json.get("error"))).unwrap_or_default()
+                pick(json.get("error").and_then(|e| e.get("message")))
+                    .or_else(|| pick(json.get("error_description")))
+                    .or_else(|| pick(json.get("error")))
+                    .unwrap_or_default()
             });
             let detail = detail.filter(|d| !d.is_empty()).map(|d| format!(": {d}")).unwrap_or_default();
-            return Err(DriveError { message: format!("Google Drive {method} failed ({status}){detail}"), status, code: String::new() });
+            return Err(DriveError {
+                message: format!("Google Drive {method} failed ({status}){detail}"),
+                status,
+                code: String::new(),
+            });
         }
         Ok(response)
     }
 
-    async fn request_json(&self, url: &str, method: reqwest::Method, headers: Vec<(&str, String)>, body: Option<String>) -> Result<Value, DriveError> {
+    async fn request_json(
+        &self,
+        url: &str,
+        method: reqwest::Method,
+        headers: Vec<(&str, String)>,
+        body: Option<String>,
+    ) -> Result<Value, DriveError> {
         let response = self.request(url, method, headers, body).await?;
         if response.status().as_u16() == 204 {
             return Ok(Value::Null);
@@ -316,8 +365,19 @@ impl DriveSync {
         let status = response.status();
         let json = response.json::<Value>().await.unwrap_or(json!({}));
         if !status.is_success() {
-            let error = json.get("error").filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string).unwrap_or_default();
-            let message = json.get("error_description").filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string).unwrap_or_else(|| if error.is_empty() { format!("Google sign-in failed ({})", status.as_u16()) } else { error.clone() });
+            let error =
+                json.get("error").filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string).unwrap_or_default();
+            let message = json
+                .get("error_description")
+                .filter(|v| jsjson::truthy(Some(v)))
+                .map(jsjson::js_string)
+                .unwrap_or_else(|| {
+                    if error.is_empty() {
+                        format!("Google sign-in failed ({})", status.as_u16())
+                    } else {
+                        error.clone()
+                    }
+                });
             return Err(DriveError { message, status: status.as_u16(), code: error });
         }
         Ok(json)
@@ -336,7 +396,8 @@ impl DriveSync {
         let saved = jsjson::truthy(self.state().get("refreshTokenEnc"));
         if refresh.is_none() && saved {
             // Saved on another computer or Windows account: the key differs.
-            let message = "Chronus couldn’t read the saved Google sign-in on this computer. Connect Google Drive again.";
+            let message =
+                "Chronus couldn’t read the saved Google sign-in on this computer. Connect Google Drive again.";
             self.write_state(json!({ "refreshTokenEnc": null, "lastError": message }))?;
             return Err(DriveError::code(message, "unreadable_token"));
         }
@@ -344,10 +405,22 @@ impl DriveSync {
         let (Some(refresh), Some((id, secret))) = (refresh, creds) else {
             return Err(DriveError::code("Google Drive is not connected.", "not_connected"));
         };
-        match self.token_request(&[("client_id", &id), ("client_secret", &secret), ("refresh_token", &refresh), ("grant_type", "refresh_token")]).await {
+        match self
+            .token_request(&[
+                ("client_id", &id),
+                ("client_secret", &secret),
+                ("refresh_token", &refresh),
+                ("grant_type", "refresh_token"),
+            ])
+            .await
+        {
             Ok(json) => {
                 let token = jsjson::js_string(json.get("access_token").unwrap_or(&Value::Null));
-                let expires = json.get("expires_in").map(|v| jsjson::to_number(Some(v))).filter(|n| n.is_finite() && *n > 0.0).unwrap_or(3600.0);
+                let expires = json
+                    .get("expires_in")
+                    .map(|v| jsjson::to_number(Some(v)))
+                    .filter(|n| n.is_finite() && *n > 0.0)
+                    .unwrap_or(3600.0);
                 let mut inner = self.inner.lock().unwrap();
                 inner.access_token = Some(token.clone());
                 inner.access_token_expires_at = Instant::now() + Duration::from_secs_f64(expires);
@@ -367,8 +440,10 @@ impl DriveSync {
         let verifier = base64url(&random_bytes(48));
         let challenge = base64url(&Sha256::digest(verifier.as_bytes()));
         let expected_state = base64url(&random_bytes(18));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| DriveError::new(e.to_string()))?;
-        let redirect_uri = format!("http://127.0.0.1:{}", listener.local_addr().map_err(|e| DriveError::new(e.to_string()))?.port());
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| DriveError::new(e.to_string()))?;
+        let redirect_uri =
+            format!("http://127.0.0.1:{}", listener.local_addr().map_err(|e| DriveError::new(e.to_string()))?.port());
         let mut auth = url::Url::parse(AUTH_URL).unwrap();
         auth.query_pairs_mut()
             .append_pair("client_id", client_id)
@@ -391,24 +466,57 @@ impl DriveSync {
                     _ => continue,
                 };
                 let request = String::from_utf8_lossy(&buffer[..n]).into_owned();
-                let target = request.lines().next().and_then(|line| line.split_whitespace().nth(1)).unwrap_or("/").to_string();
+                let target =
+                    request.lines().next().and_then(|line| line.split_whitespace().nth(1)).unwrap_or("/").to_string();
                 let parsed = url::Url::parse(&format!("{redirect_uri}{target}")).ok();
-                let respond = |status: &str, body: String| format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let respond = |status: &str, body: String| {
+                    format!("HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                };
                 let Some(parsed) = parsed.filter(|u| u.path() == "/") else {
-                    let _ = socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
                     continue;
                 };
                 let query: std::collections::HashMap<String, String> = parsed.query_pairs().into_owned().collect();
                 if query.get("state") != Some(&expected_state) {
-                    let _ = socket.write_all(respond("200 OK", page("Chronus could not connect", "The sign-in response did not match. Try again from Chronus.")).as_bytes()).await;
+                    let _ = socket
+                        .write_all(
+                            respond(
+                                "200 OK",
+                                page(
+                                    "Chronus could not connect",
+                                    "The sign-in response did not match. Try again from Chronus.",
+                                ),
+                            )
+                            .as_bytes(),
+                        )
+                        .await;
                     continue;
                 }
                 if let Some(error) = query.get("error") {
-                    let _ = socket.write_all(respond("200 OK", page("Chronus could not connect", "Google sign-in was canceled.")).as_bytes()).await;
-                    let message = if error == "access_denied" { "Google sign-in was canceled.".to_string() } else { format!("Google sign-in failed: {error}") };
+                    let _ = socket
+                        .write_all(
+                            respond("200 OK", page("Chronus could not connect", "Google sign-in was canceled."))
+                                .as_bytes(),
+                        )
+                        .await;
+                    let message = if error == "access_denied" {
+                        "Google sign-in was canceled.".to_string()
+                    } else {
+                        format!("Google sign-in failed: {error}")
+                    };
                     return Err(DriveError::code(message, error));
                 }
-                let _ = socket.write_all(respond("200 OK", page("Chronus is connected", "You can close this tab and return to Chronus.")).as_bytes()).await;
+                let _ = socket
+                    .write_all(
+                        respond(
+                            "200 OK",
+                            page("Chronus is connected", "You can close this tab and return to Chronus."),
+                        )
+                        .as_bytes(),
+                    )
+                    .await;
                 return Ok(query.get("code").cloned().unwrap_or_default());
             }
         };
@@ -416,7 +524,15 @@ impl DriveSync {
             Ok(result) => result?,
             Err(_) => return Err(DriveError::code("Google sign-in timed out. Try connecting again.", "timeout")),
         };
-        self.token_request(&[("client_id", client_id), ("client_secret", client_secret), ("code", &code), ("code_verifier", &verifier), ("grant_type", "authorization_code"), ("redirect_uri", &redirect_uri)]).await
+        self.token_request(&[
+            ("client_id", client_id),
+            ("client_secret", client_secret),
+            ("code", &code),
+            ("code_verifier", &verifier),
+            ("grant_type", "authorization_code"),
+            ("redirect_uri", &redirect_uri),
+        ])
+        .await
     }
 
     pub async fn connect(&self) -> Result<Value, DriveError> {
@@ -486,9 +602,13 @@ impl DriveSync {
     pub fn set_credentials(&self, client_id: &str, client_secret: &str) -> Result<Value, DriveError> {
         let id = client_id.trim();
         let secret = client_secret.trim();
-        let valid_id = id.strip_suffix(".apps.googleusercontent.com").is_some_and(|head| !head.is_empty() && head.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')));
+        let valid_id = id.strip_suffix(".apps.googleusercontent.com").is_some_and(|head| {
+            !head.is_empty() && head.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        });
         if !id.is_empty() && !valid_id {
-            return Err(DriveError::new("That doesn’t look like a Google OAuth client ID (it ends in .apps.googleusercontent.com)."));
+            return Err(DriveError::new(
+                "That doesn’t look like a Google OAuth client ID (it ends in .apps.googleusercontent.com).",
+            ));
         }
         let changed = id != str_of(&self.state(), "clientId").unwrap_or_default();
         self.inner.lock().unwrap().access_token = None;
@@ -524,12 +644,18 @@ impl DriveSync {
     }
 
     async fn download(&self, file_id: &str) -> Result<Value, DriveError> {
-        let response = self.request(&format!("{DRIVE}/files/{}?alt=media", urlencode(file_id)), reqwest::Method::GET, vec![], None).await?;
+        let response = self
+            .request(&format!("{DRIVE}/files/{}?alt=media", urlencode(file_id)), reqwest::Method::GET, vec![], None)
+            .await?;
         let text = response.text().await?;
-        let payload: Value = serde_json::from_str(&text).map_err(|e| DriveError::new(format!("The tracker on Google Drive could not be read: {e}")))?;
+        let payload: Value = serde_json::from_str(&text)
+            .map_err(|e| DriveError::new(format!("The tracker on Google Drive could not be read: {e}")))?;
         let validation = validate_payload(&payload);
         if !validation.valid {
-            return Err(DriveError::new(format!("The tracker on Google Drive failed validation and was not applied: {}", validation.errors.join(" "))));
+            return Err(DriveError::new(format!(
+                "The tracker on Google Drive failed validation and was not applied: {}",
+                validation.errors.join(" ")
+            )));
         }
         Ok(payload)
     }
@@ -548,10 +674,19 @@ impl DriveSync {
             jsjson::stringify(payload)
         );
         let (url, method) = match file_id {
-            Some(id) => (format!("{UPLOAD}/files/{}?uploadType=multipart&fields={FILE_FIELDS}", urlencode(id)), reqwest::Method::PATCH),
+            Some(id) => (
+                format!("{UPLOAD}/files/{}?uploadType=multipart&fields={FILE_FIELDS}", urlencode(id)),
+                reqwest::Method::PATCH,
+            ),
             None => (format!("{UPLOAD}/files?uploadType=multipart&fields={FILE_FIELDS}"), reqwest::Method::POST),
         };
-        self.request_json(&url, method, vec![("Content-Type", format!("multipart/related; boundary={boundary}"))], Some(body)).await
+        self.request_json(
+            &url,
+            method,
+            vec![("Content-Type", format!("multipart/related; boundary={boundary}"))],
+            Some(body),
+        )
+        .await
     }
 
     /// Uploads over `remote` only while it is still the version this sync read.
@@ -562,11 +697,22 @@ impl DriveSync {
     /// folder instead of being lost without a trace.
     async fn push_over(&self, payload: &Value, hash: &str, remote: &Value) -> Result<Value, DriveError> {
         let id = remote.get("id").map(jsjson::js_string).unwrap_or_default();
-        let expected = remote.get("headRevisionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        let expected =
+            remote.get("headRevisionId").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
         if let Some(expected) = &expected {
-            let now = self.request_json(&format!("{DRIVE}/files/{}?fields=headRevisionId", urlencode(&id)), reqwest::Method::GET, vec![], None).await?;
+            let now = self
+                .request_json(
+                    &format!("{DRIVE}/files/{}?fields=headRevisionId", urlencode(&id)),
+                    reqwest::Method::GET,
+                    vec![],
+                    None,
+                )
+                .await?;
             if now.get("headRevisionId").and_then(Value::as_str) != Some(expected.as_str()) {
-                return Err(DriveError::code("Google Drive changed while Chronus was syncing. It will sync again shortly.", "remote_moved"));
+                return Err(DriveError::code(
+                    "Google Drive changed while Chronus was syncing. It will sync again shortly.",
+                    "remote_moved",
+                ));
             }
         }
         let uploaded = self.upload(payload, hash, Some(&id)).await?;
@@ -585,12 +731,22 @@ impl DriveSync {
         let mut ids: Vec<String> = Vec::new();
         let mut page: Option<String> = None;
         for _ in 0..20 {
-            let mut url = format!("{DRIVE}/files/{}/revisions?pageSize=1000&fields=nextPageToken,revisions(id)", urlencode(file_id));
+            let mut url = format!(
+                "{DRIVE}/files/{}/revisions?pageSize=1000&fields=nextPageToken,revisions(id)",
+                urlencode(file_id)
+            );
             if let Some(token) = &page {
                 url.push_str(&format!("&pageToken={}", urlencode(token)));
             }
             let list = self.request_json(&url, reqwest::Method::GET, vec![], None).await?;
-            ids.extend(list.get("revisions").and_then(Value::as_array).into_iter().flatten().filter_map(|r| r.get("id").and_then(Value::as_str)).map(str::to_string));
+            ids.extend(
+                list.get("revisions")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r.get("id").and_then(Value::as_str))
+                    .map(str::to_string),
+            );
             page = list.get("nextPageToken").and_then(Value::as_str).map(str::to_string);
             if page.is_none() {
                 break;
@@ -598,10 +754,20 @@ impl DriveSync {
         }
         let others = revisions_between(&ids, expected, mine);
         for revision in &others {
-            let response = self.request(&format!("{DRIVE}/files/{}/revisions/{}?alt=media", urlencode(file_id), urlencode(revision)), reqwest::Method::GET, vec![], None).await?;
+            let response = self
+                .request(
+                    &format!("{DRIVE}/files/{}/revisions/{}?alt=media", urlencode(file_id), urlencode(revision)),
+                    reqwest::Method::GET,
+                    vec![],
+                    None,
+                )
+                .await?;
             let Ok(payload) = serde_json::from_str::<Value>(&response.text().await?) else { continue };
             let copy = self.keep_conflict_copy(&payload)?;
-            self.host.log(&format!("drive: another device saved during this upload; its version was kept at {}", copy.display()));
+            self.host.log(&format!(
+                "drive: another device saved during this upload; its version was kept at {}",
+                copy.display()
+            ));
         }
         if !others.is_empty() {
             self.write_state(json!({ "lastError": "Another device saved to Google Drive at the same moment as this computer. Its version was kept in the Drive conflicts folder (Settings › Google Drive › Open conflicts), so nothing was lost." }))?;
@@ -615,13 +781,24 @@ impl DriveSync {
     async fn settle_duplicates(&self, mine: &str) -> Result<bool, DriveError> {
         let q = urlencode(&format!("name='{FILE_NAME}' and trashed=false"));
         let list = self.request_json(&format!("{DRIVE}/files?spaces=appDataFolder&q={q}&orderBy=createdTime&pageSize=10&fields=files(id,createdTime)"), reqwest::Method::GET, vec![], None).await?;
-        let Some(oldest) = list.get("files").and_then(Value::as_array).and_then(|f| f.first()).and_then(|f| f.get("id")).and_then(Value::as_str).map(str::to_string) else { return Ok(false) };
+        let Some(oldest) = list
+            .get("files")
+            .and_then(Value::as_array)
+            .and_then(|f| f.first())
+            .and_then(|f| f.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Ok(false);
+        };
         if oldest == mine {
             return Ok(false);
         }
         self.host.log("drive: another device created the Drive file at the same time; using its file");
         // Ours holds only this computer's tracker, which is still here.
-        if let Err(error) = self.request(&format!("{DRIVE}/files/{}", urlencode(mine)), reqwest::Method::DELETE, vec![], None).await {
+        if let Err(error) =
+            self.request(&format!("{DRIVE}/files/{}", urlencode(mine)), reqwest::Method::DELETE, vec![], None).await
+        {
             self.host.log(&format!("drive: could not remove the duplicate file: {}", error.message));
         }
         // No shared sync point with that file yet: the next sync compares the two.
@@ -645,14 +822,25 @@ impl DriveSync {
 
     /// Both sides changed: merge them cell by cell if they never changed the same cell.
     /// Returns None (ask as before) when there is no base or a cell conflicts.
-    async fn try_merge(&self, base_hash: &str, local: &Value, local_hash: &str, remote: &Value, remote_payload: &Value) -> Result<Option<&'static str>, DriveError> {
+    async fn try_merge(
+        &self,
+        base_hash: &str,
+        local: &Value,
+        local_hash: &str,
+        remote: &Value,
+        remote_payload: &Value,
+    ) -> Result<Option<&'static str>, DriveError> {
         let Some(base) = self.load_base(base_hash) else {
             self.host.log("drive merge: no saved sync point to merge from; asking instead");
             return Ok(None);
         };
         let merged = crate::merge::three_way(&base, local, remote_payload);
         if !merged.conflicts.is_empty() {
-            self.host.log(&format!("drive merge: {} cell(s) changed on both sides (first: {}); asking instead", merged.conflicts.len(), merged.conflicts[0]));
+            self.host.log(&format!(
+                "drive merge: {} cell(s) changed on both sides (first: {}); asking instead",
+                merged.conflicts.len(),
+                merged.conflicts[0]
+            ));
             return Ok(None);
         }
         let merged_hash = content_hash(&merged.payload);
@@ -661,7 +849,10 @@ impl DriveSync {
         let uploaded = self.push_over(&merged.payload, &merged_hash, remote).await?;
         self.write_state(json!({ "lastSyncedHash": merged_hash, "fileId": uploaded.get("id").cloned().unwrap_or(Value::Null), "conflict": false, "remoteModifiedTime": Self::remote_time(&uploaded) }))?;
         self.remember_base(&merged.payload);
-        self.host.log(&format!("drive merge: {} change(s) from Google Drive merged with this computer's", merged.from_remote));
+        self.host.log(&format!(
+            "drive merge: {} change(s) from Google Drive merged with this computer's",
+            merged.from_remote
+        ));
         Ok(Some("merged"))
     }
 
@@ -678,11 +869,17 @@ impl DriveSync {
         let mut repo = repository.lock().unwrap();
         let current_hash = repo.current_hash()?;
         if current_hash.as_deref() != expected_local_hash {
-            return Err(DriveError::code("Chronus saved a new edit while syncing. It will sync again shortly.", "local_moved"));
+            return Err(DriveError::code(
+                "Chronus saved a new edit while syncing. It will sync again shortly.",
+                "local_moved",
+            ));
         }
         let mut content = payload.as_object().cloned().unwrap_or_default();
         content.remove("_chrono");
-        repo.save(&Value::Object(content), SaveOptions { reason: "drive-sync", protected_snapshot: current_hash.is_some() })?;
+        repo.save(
+            &Value::Object(content),
+            SaveOptions { reason: "drive-sync", protected_snapshot: current_hash.is_some() },
+        )?;
         let generation = self.host.advance_generation();
         drop(repo);
         self.host.on_applied(generation);
@@ -691,7 +888,8 @@ impl DriveSync {
 
     fn keep_conflict_copy(&self, payload: &Value) -> Result<PathBuf, DriveError> {
         std::fs::create_dir_all(&self.conflicts_path).map_err(|e| e.to_string())?;
-        let file = self.conflicts_path.join(format!("drive-copy-{}.json", integrity::now_iso().replace([':', '.'], "-")));
+        let file =
+            self.conflicts_path.join(format!("drive-copy-{}.json", integrity::now_iso().replace([':', '.'], "-")));
         integrity::atomic_write_verified(&file, payload)?;
         Ok(file)
     }
@@ -700,9 +898,26 @@ impl DriveSync {
         remote.get("modifiedTime").filter(|v| jsjson::truthy(Some(v))).cloned().unwrap_or(Value::Null)
     }
 
-    async fn resolve_conflict(&self, local: &Value, local_hash: &str, remote: &Value, remote_payload: &Value, remote_hash: &str, first_link: bool) -> Result<&'static str, DriveError> {
-        let message = if first_link { "Google Drive already has a Chronus tracker." } else { "Your tracker changed on this computer and on another device." };
-        let device = remote.get("appProperties").and_then(|p| p.get("device")).filter(|v| jsjson::truthy(Some(v))).map(|d| format!(" (from {})", jsjson::js_string(d))).unwrap_or_default();
+    async fn resolve_conflict(
+        &self,
+        local: &Value,
+        local_hash: &str,
+        remote: &Value,
+        remote_payload: &Value,
+        remote_hash: &str,
+        first_link: bool,
+    ) -> Result<&'static str, DriveError> {
+        let message = if first_link {
+            "Google Drive already has a Chronus tracker."
+        } else {
+            "Your tracker changed on this computer and on another device."
+        };
+        let device = remote
+            .get("appProperties")
+            .and_then(|p| p.get("device"))
+            .filter(|v| jsjson::truthy(Some(v)))
+            .map(|d| format!(" (from {})", jsjson::js_string(d)))
+            .unwrap_or_default();
         let local_saved = local.get("_chrono").and_then(|c| c.get("savedAt")).and_then(Value::as_str);
         let detail = format!(
             "Google Drive: {}{device}\nThis computer: {}\n\nChoose which tracker to keep. The other one is saved as a recovery copy, so nothing is lost.",
@@ -710,7 +925,8 @@ impl DriveSync {
             describe(local, local_saved)
         );
         let host = self.host.clone();
-        let response = tokio::task::spawn_blocking(move || host.ask_conflict(message.to_string(), detail)).await.unwrap_or(2);
+        let response =
+            tokio::task::spawn_blocking(move || host.ask_conflict(message.to_string(), detail)).await.unwrap_or(2);
         let remote_id = remote.get("id").map(jsjson::js_string).unwrap_or_default();
         match response {
             0 => {
@@ -765,7 +981,11 @@ impl DriveSync {
             return Ok("pushed");
         };
         let remote_id = remote.get("id").map(jsjson::js_string).unwrap_or_default();
-        let claimed = remote.get("appProperties").and_then(|p| p.get("contentHash")).filter(|v| jsjson::truthy(Some(v))).map(jsjson::js_string);
+        let claimed = remote
+            .get("appProperties")
+            .and_then(|p| p.get("contentHash"))
+            .filter(|v| jsjson::truthy(Some(v)))
+            .map(jsjson::js_string);
         if claimed.is_some() && claimed == local_hash {
             if let Some(local) = &local {
                 if base.as_deref() != local_hash.as_deref() || !self.base_path.exists() {
@@ -798,11 +1018,22 @@ impl DriveSync {
         match local {
             Some(local) if local_changed => {
                 if let (true, Some(base_hash)) = (merge, base.as_deref()) {
-                    if let Some(action) = self.try_merge(base_hash, &local, local_hash.as_deref().unwrap(), &remote, &remote_payload).await? {
+                    if let Some(action) = self
+                        .try_merge(base_hash, &local, local_hash.as_deref().unwrap(), &remote, &remote_payload)
+                        .await?
+                    {
                         return Ok(action);
                     }
                 }
-                self.resolve_conflict(&local, local_hash.as_deref().unwrap(), &remote, &remote_payload, &remote_hash, base.is_none()).await
+                self.resolve_conflict(
+                    &local,
+                    local_hash.as_deref().unwrap(),
+                    &remote,
+                    &remote_payload,
+                    &remote_hash,
+                    base.is_none(),
+                )
+                .await
             }
             _ => {
                 self.apply_remote(&remote_payload, local_hash.as_deref())?;
@@ -825,7 +1056,9 @@ impl DriveSync {
         let result = match outcome {
             Ok(action) => {
                 if !["off", "conflict", "deferred"].contains(&action) {
-                    let _ = self.write_state(json!({ "lastSyncAt": integrity::now_iso(), "lastAction": action, "lastError": null }));
+                    let _ = self.write_state(
+                        json!({ "lastSyncAt": integrity::now_iso(), "lastAction": action, "lastError": null }),
+                    );
                 }
                 (json!(action), None)
             }
@@ -850,7 +1083,9 @@ impl DriveSync {
 /// Revision ids strictly between `from` and `to` in a file's history (oldest
 /// first). Empty when either is missing, since then nothing can be told.
 fn revisions_between(ids: &[String], from: &str, to: &str) -> Vec<String> {
-    let (Some(a), Some(b)) = (ids.iter().position(|i| i == from), ids.iter().position(|i| i == to)) else { return Vec::new() };
+    let (Some(a), Some(b)) = (ids.iter().position(|i| i == from), ids.iter().position(|i| i == to)) else {
+        return Vec::new();
+    };
     if b <= a + 1 {
         return Vec::new();
     }
@@ -862,7 +1097,9 @@ fn urlencode(value: &str) -> String {
     let mut out = String::new();
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                out.push(byte as char)
+            }
             _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
@@ -876,10 +1113,16 @@ mod tests {
     struct TestHost;
 
     impl Host for TestHost {
-        fn repository(&self) -> Arc<Mutex<Repository>> { panic!("state tests do not use a tracker") }
-        fn ask_conflict(&self, _: String, _: String) -> usize { panic!("state tests do not sync") }
+        fn repository(&self) -> Arc<Mutex<Repository>> {
+            panic!("state tests do not use a tracker")
+        }
+        fn ask_conflict(&self, _: String, _: String) -> usize {
+            panic!("state tests do not sync")
+        }
         fn focus_window(&self) {}
-        fn advance_generation(&self) -> u64 { 0 }
+        fn advance_generation(&self) -> u64 {
+            0
+        }
         fn on_applied(&self, _: u64) {}
         fn on_status(&self, _: Value) {}
         fn log(&self, _: &str) {}
@@ -900,7 +1143,10 @@ mod tests {
         assert!(sync.write_state(json!({ "autoSync": false, "email": null })).is_err());
         assert_eq!(sync.state(), before_state);
         assert_eq!(std::fs::read(committed_path).unwrap(), before_file);
-        assert!(!std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".tmp-")));
+        assert!(!std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().contains(".tmp-")));
     }
 
     #[test]

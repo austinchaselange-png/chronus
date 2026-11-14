@@ -263,7 +263,11 @@ pub struct GCal {
 /// One shared client (cheap to clone), so connections to Google are reused.
 fn http() -> reqwest::blocking::Client {
     static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| reqwest::blocking::Client::builder().timeout(Duration::from_secs(60)).build().expect("http client")).clone()
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder().timeout(Duration::from_secs(60)).build().expect("http client")
+        })
+        .clone()
 }
 
 /// Revokes a Google token. Ok(()) only when Google confirms it (or says it was already invalid).
@@ -295,13 +299,15 @@ fn percent_decode(s: &str) -> String {
     while i < bytes.len() {
         match bytes[i] {
             b'+' => out.push(b' '),
-            b'%' if i + 2 < bytes.len() => match std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                Some(v) => {
-                    out.push(v);
-                    i += 2;
+            b'%' if i + 2 < bytes.len() => {
+                match std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                    Some(v) => {
+                        out.push(v);
+                        i += 2;
+                    }
+                    None => out.push(b'%'),
                 }
-                None => out.push(b'%'),
-            },
+            }
             b => out.push(b),
         }
         i += 1;
@@ -330,7 +336,11 @@ fn wait_for_code(listener: &TcpListener, state: &str) -> Res<String> {
                 let req = String::from_utf8_lossy(&buf[..n]);
                 let path = req.split_whitespace().nth(1).unwrap_or("");
                 let query = path.split_once('?').map(|(_, q)| q).unwrap_or("");
-                let param = |k: &str| query.split('&').find_map(|kv| kv.split_once('=').filter(|(a, _)| *a == k).map(|(_, v)| percent_decode(v)));
+                let param = |k: &str| {
+                    query
+                        .split('&')
+                        .find_map(|kv| kv.split_once('=').filter(|(a, _)| *a == k).map(|(_, v)| percent_decode(v)))
+                };
                 // Only the browser we sent to Google carries our `state`. Anything
                 // else (another program, a favicon request) is ignored, errors included.
                 if param("state").as_deref() != Some(state) {
@@ -338,12 +348,27 @@ fn wait_for_code(listener: &TcpListener, state: &str) -> Res<String> {
                     continue;
                 }
                 if let Some(e) = param("error") {
-                    respond(&mut stream, "Google Calendar wasn't connected", "You can close this tab and try again in Chronus.");
-                    return Err(err("rejected", if e == "access_denied" { "You declined access to Google Calendar.".to_string() } else { format!("Google returned: {e}") }));
+                    respond(
+                        &mut stream,
+                        "Google Calendar wasn't connected",
+                        "You can close this tab and try again in Chronus.",
+                    );
+                    return Err(err(
+                        "rejected",
+                        if e == "access_denied" {
+                            "You declined access to Google Calendar.".to_string()
+                        } else {
+                            format!("Google returned: {e}")
+                        },
+                    ));
                 }
                 match param("code") {
                     Some(code) => {
-                        respond(&mut stream, "Google Calendar is connected", "You can close this tab and go back to Chronus.");
+                        respond(
+                            &mut stream,
+                            "Google Calendar is connected",
+                            "You can close this tab and go back to Chronus.",
+                        );
                         return Ok(code);
                     }
                     None => respond(&mut stream, "Chronus", "Waiting for Google…"),
@@ -395,7 +420,10 @@ fn parse_event(calendar: &CalendarInfo, item: &Value) -> Option<CalEvent> {
         _ => return None,
     };
     let me = item["attendees"].as_array().and_then(|a| a.iter().find(|x| x["self"] == true));
-    let label = item["eventLabelId"].as_str().filter(|id| !id.is_empty()).and_then(|id| calendar.labels.iter().find(|l| l.id == id));
+    let label = item["eventLabelId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .and_then(|id| calendar.labels.iter().find(|l| l.id == id));
     Some(CalEvent {
         id: str_of(&item["id"])?,
         calendar_id: calendar.id.clone(),
@@ -415,7 +443,9 @@ fn parse_event(calendar: &CalendarInfo, item: &Value) -> Option<CalEvent> {
         label: label.map(|l| l.name.clone()).filter(|n| !n.is_empty()),
         declined: me.is_some_and(|m| m["responseStatus"] == "declined"),
         free: item["transparency"] == "transparent",
-        organizer: str_of(&item["organizer"]["displayName"]).or_else(|| str_of(&item["organizer"]["email"])).filter(|_| item["organizer"]["self"] != true),
+        organizer: str_of(&item["organizer"]["displayName"])
+            .or_else(|| str_of(&item["organizer"]["email"]))
+            .filter(|_| item["organizer"]["self"] != true),
         attendees: item["attendees"].as_array().map(|a| a.len() as u32).unwrap_or(0),
     })
 }
@@ -482,8 +512,10 @@ impl GCal {
         let mut s = self.load();
         f(&mut s);
         let raw = serde_json::to_string(&s).unwrap_or_default();
-        let sealed = platform::encrypt(&raw).map_err(|e| err("storage", format!("Couldn't protect the calendar sign-in: {e}")))?;
-        write_atomic(&self.account_path, sealed.as_bytes()).map_err(|e| err("storage", format!("Couldn't save the calendar sign-in: {e}")))?;
+        let sealed = platform::encrypt(&raw)
+            .map_err(|e| err("storage", format!("Couldn't protect the calendar sign-in: {e}")))?;
+        write_atomic(&self.account_path, sealed.as_bytes())
+            .map_err(|e| err("storage", format!("Couldn't save the calendar sign-in: {e}")))?;
         *self.stored.lock().unwrap() = Some(s);
         Ok(())
     }
@@ -521,7 +553,11 @@ impl GCal {
         let mut slot = self.cache.lock().unwrap();
         if slot.is_none() {
             // 1.0.3 encrypts the cache (event titles, notes and places are personal); older plain files still read.
-            let mut cache: Cache = std::fs::read(&self.cache_path).ok().and_then(|b| platform::decrypt_bytes(&b).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+            let mut cache: Cache = std::fs::read(&self.cache_path)
+                .ok()
+                .and_then(|b| platform::decrypt_bytes(&b).ok())
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
             // Caches written before colours were translated hold classic colours.
             for c in &mut cache.calendars {
                 c.color = modern(&c.color);
@@ -536,7 +572,10 @@ impl GCal {
 
     fn save_cache(&self) {
         let _one = self.cache_write.lock().unwrap_or_else(|p| p.into_inner());
-        let body = self.with_cache(|c| (!c.calendars.is_empty() || !c.events.is_empty() || c.fetched_at.is_some()).then(|| serde_json::to_vec(c).unwrap_or_default()));
+        let body = self.with_cache(|c| {
+            (!c.calendars.is_empty() || !c.events.is_empty() || c.fetched_at.is_some())
+                .then(|| serde_json::to_vec(c).unwrap_or_default())
+        });
         // The cache only speeds up opening and offline viewing; a failed write loses nothing.
         match body {
             Some(body) => {
@@ -567,7 +606,10 @@ impl GCal {
     pub fn set_client(&self, client_id: String, client_secret: String) -> Res<CalStatus> {
         let id = client_id.trim().to_string();
         if !id.ends_with(".apps.googleusercontent.com") {
-            return Err(err("invalid", "That doesn't look like a Google OAuth client ID (it ends with .apps.googleusercontent.com)."));
+            return Err(err(
+                "invalid",
+                "That doesn't look like a Google OAuth client ID (it ends with .apps.googleusercontent.com).",
+            ));
         }
         let changed = self.load().client_id.as_deref() != Some(id.as_str());
         self.update(|s| {
@@ -586,8 +628,10 @@ impl GCal {
     }
 
     pub fn connect(&self) -> Res<CalStatus> {
-        let (client_id, client_secret) = self.client().ok_or_else(|| err("invalid", "Add your Google OAuth client ID first."))?;
-        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| err("storage", format!("Couldn't open a local port: {e}")))?;
+        let (client_id, client_secret) =
+            self.client().ok_or_else(|| err("invalid", "Add your Google OAuth client ID first."))?;
+        let listener =
+            TcpListener::bind("127.0.0.1:0").map_err(|e| err("storage", format!("Couldn't open a local port: {e}")))?;
         let port = listener.local_addr().map_err(|e| err("storage", e.to_string()))?.port();
         let redirect = format!("http://127.0.0.1:{port}");
         let verifier = format!("{}{}", new_id(), new_id());
@@ -617,16 +661,26 @@ impl GCal {
             .and_then(|r| r.json())
             .map_err(|e| err("offline", format!("Couldn't reach Google: {e}")))?;
         let refresh = resp["refresh_token"].as_str().ok_or_else(|| {
-            err("rejected", format!("Google didn't grant access: {}", resp["error_description"].as_str().or(resp["error"].as_str()).unwrap_or("no refresh token")))
+            err(
+                "rejected",
+                format!(
+                    "Google didn't grant access: {}",
+                    resp["error_description"].as_str().or(resp["error"].as_str()).unwrap_or("no refresh token")
+                ),
+            )
         })?;
         let granted = resp["scope"].as_str().unwrap_or(SCOPES);
         if !granted.contains("calendar.readonly") {
-            return Err(err("rejected", "Calendar access wasn't granted. Connect again and tick “See your calendars”."));
+            return Err(err(
+                "rejected",
+                "Calendar access wasn't granted. Connect again and tick “See your calendars”.",
+            ));
         }
         self.new_account_gen();
         let gen = self.account_gen.load(Ordering::Acquire);
         self.set_access(gen, &resp);
-        let email = self.get_json("https://openidconnect.googleapis.com/v1/userinfo").ok().and_then(|v| str_of(&v["email"]));
+        let email =
+            self.get_json("https://openidconnect.googleapis.com/v1/userinfo").ok().and_then(|v| str_of(&v["email"]));
         self.update(|s| {
             s.refresh_token = Some(refresh.to_string());
             s.email = email;
@@ -659,7 +713,8 @@ impl GCal {
         if let Err(e) = removed {
             problems.push(format!("the saved events couldn't be deleted from {} ({e})", self.cache_path.display()));
         }
-        *self.last_error.lock().unwrap() = (!problems.is_empty()).then(|| format!("Disconnected on this PC, but {}.", problems.join(", and ")));
+        *self.last_error.lock().unwrap() =
+            (!problems.is_empty()).then(|| format!("Disconnected on this PC, but {}.", problems.join(", and ")));
         Ok(self.status())
     }
 
@@ -683,18 +738,29 @@ impl GCal {
         }
         let gen = self.account_gen.load(Ordering::Acquire);
         let refresh = self.load().refresh_token.ok_or_else(|| err("noAccount", "Connect Google Calendar first."))?;
-        let (client_id, client_secret) = self.client().ok_or_else(|| err("noAccount", "Google Calendar isn't set up."))?;
+        let (client_id, client_secret) =
+            self.client().ok_or_else(|| err("noAccount", "Google Calendar isn't set up."))?;
         let reply = http()
             .post("https://oauth2.googleapis.com/token")
-            .form(&[("client_id", client_id.as_str()), ("client_secret", client_secret.as_str()), ("refresh_token", refresh.as_str()), ("grant_type", "refresh_token")])
+            .form(&[
+                ("client_id", client_id.as_str()),
+                ("client_secret", client_secret.as_str()),
+                ("refresh_token", refresh.as_str()),
+                ("grant_type", "refresh_token"),
+            ])
             .send()
             .map_err(|e| err("offline", format!("Couldn't reach Google: {e}")))?;
         // Google answered but had a problem (5xx, an HTML error page): that is not "offline".
         let status = reply.status();
         if status.is_server_error() {
-            return Err(err("sync", format!("Google Calendar sign-in is having trouble ({status}). Chronus will try again.")));
+            return Err(err(
+                "sync",
+                format!("Google Calendar sign-in is having trouble ({status}). Chronus will try again."),
+            ));
         }
-        let resp: Value = reply.json().map_err(|e| err("sync", format!("Google sent an unreadable sign-in reply ({status}): {e}")))?;
+        let resp: Value = reply
+            .json()
+            .map_err(|e| err("sync", format!("Google sent an unreadable sign-in reply ({status}): {e}")))?;
         if gen != self.account_gen.load(Ordering::Acquire) {
             return Err(err("noAccount", "The Google account changed. Try again."));
         }
@@ -798,7 +864,9 @@ impl GCal {
         // A calendar whose labels can't be read keeps the ones it had last time.
         let before = self.with_cache(|c| c.calendars.clone());
         for cal in out.iter_mut() {
-            cal.labels = match self.get_json(&format!("{API}/calendars/{}?eventLabelVersion=1&fields=labelProperties", urlencode(&cal.id))) {
+            cal.labels = match self
+                .get_json(&format!("{API}/calendars/{}?eventLabelVersion=1&fields=labelProperties", urlencode(&cal.id)))
+            {
                 Ok(v) => parse_labels(&v),
                 Err(e) if e["code"] == "noAccount" => return Err(e),
                 Err(_) => before.iter().find(|b| b.id == cal.id).map(|b| b.labels.clone()).unwrap_or_default(),
@@ -826,8 +894,12 @@ impl GCal {
     // ---------- events ----------
 
     pub fn events(&self, time_min: String, time_max: String) -> Res<EventsResult> {
-        let min = chrono::DateTime::parse_from_rfc3339(&time_min).map_err(|_| err("invalid", "Bad start time."))?.with_timezone(&chrono::Utc);
-        let max = chrono::DateTime::parse_from_rfc3339(&time_max).map_err(|_| err("invalid", "Bad end time."))?.with_timezone(&chrono::Utc);
+        let min = chrono::DateTime::parse_from_rfc3339(&time_min)
+            .map_err(|_| err("invalid", "Bad start time."))?
+            .with_timezone(&chrono::Utc);
+        let max = chrono::DateTime::parse_from_rfc3339(&time_max)
+            .map_err(|_| err("invalid", "Bad end time."))?
+            .with_timezone(&chrono::Utc);
         if max <= min || max - min > chrono::Duration::days(400) {
             return Err(err("invalid", "That date range is too long."));
         }
@@ -836,12 +908,19 @@ impl GCal {
         match fresh {
             Ok((events, failed)) => {
                 if let Some(e) = &failed {
-                    *self.last_error.lock().unwrap() = e["message"].as_str().map(|m| format!("Some calendars couldn't be updated: {m}"));
+                    *self.last_error.lock().unwrap() =
+                        e["message"].as_str().map(|m| format!("Some calendars couldn't be updated: {m}"));
                 }
-                Ok(EventsResult { events, stale: false, partial: failed.is_some(), fetched_at: self.with_cache(|c| c.fetched_at) })
+                Ok(EventsResult {
+                    events,
+                    stale: false,
+                    partial: failed.is_some(),
+                    fetched_at: self.with_cache(|c| c.fetched_at),
+                })
             }
             Err(e) if e["code"] == "offline" => {
-                let visible: HashSet<String> = self.with_cache(|c| c.calendars.iter().filter(|c| c.visible).map(|c| c.id.clone()).collect());
+                let visible: HashSet<String> =
+                    self.with_cache(|c| c.calendars.iter().filter(|c| c.visible).map(|c| c.id.clone()).collect());
                 let events = self.cached_events(&visible, min, max);
                 Ok(EventsResult { events, stale: true, partial: false, fetched_at: self.with_cache(|c| c.fetched_at) })
             }
@@ -849,13 +928,28 @@ impl GCal {
         }
     }
 
-    fn cached_events(&self, calendars: &HashSet<String>, min: chrono::DateTime<chrono::Utc>, max: chrono::DateTime<chrono::Utc>) -> Vec<CalEvent> {
-        self.with_cache(|c| c.events.values().filter(|ev| calendars.contains(&ev.calendar_id) && overlaps(ev, min, max)).cloned().collect())
+    fn cached_events(
+        &self,
+        calendars: &HashSet<String>,
+        min: chrono::DateTime<chrono::Utc>,
+        max: chrono::DateTime<chrono::Utc>,
+    ) -> Vec<CalEvent> {
+        self.with_cache(|c| {
+            c.events
+                .values()
+                .filter(|ev| calendars.contains(&ev.calendar_id) && overlaps(ev, min, max))
+                .cloned()
+                .collect()
+        })
     }
 
     /// Fresh events, plus the first error if some (not all) calendars failed.
     /// Failed calendars keep their cached events, so nothing vanishes because of one bad request.
-    fn fetch_events(&self, min: chrono::DateTime<chrono::Utc>, max: chrono::DateTime<chrono::Utc>) -> Res<(Vec<CalEvent>, Option<Value>)> {
+    fn fetch_events(
+        &self,
+        min: chrono::DateTime<chrono::Utc>,
+        max: chrono::DateTime<chrono::Utc>,
+    ) -> Res<(Vec<CalEvent>, Option<Value>)> {
         match self.fetch_events_once(min, max) {
             // A 401 means the cached access token no longer works, not that the account is gone:
             // refresh it and try once more before asking to connect again.
@@ -867,7 +961,11 @@ impl GCal {
         }
     }
 
-    fn fetch_events_once(&self, min: chrono::DateTime<chrono::Utc>, max: chrono::DateTime<chrono::Utc>) -> Res<(Vec<CalEvent>, Option<Value>)> {
+    fn fetch_events_once(
+        &self,
+        min: chrono::DateTime<chrono::Utc>,
+        max: chrono::DateTime<chrono::Utc>,
+    ) -> Res<(Vec<CalEvent>, Option<Value>)> {
         let gen = self.account_gen.load(Ordering::Acquire);
         let token = self.token()?;
         let calendars = {
@@ -925,11 +1023,21 @@ impl GCal {
     }
 
     /// Replaces the cached events of these (successfully fetched) calendars in this range.
-    fn store_events(&self, gen: u64, min: chrono::DateTime<chrono::Utc>, max: chrono::DateTime<chrono::Utc>, events: &[CalEvent], calendars: &[String]) -> Res<()> {
+    fn store_events(
+        &self,
+        gen: u64,
+        min: chrono::DateTime<chrono::Utc>,
+        max: chrono::DateTime<chrono::Utc>,
+        events: &[CalEvent],
+        calendars: &[String],
+    ) -> Res<()> {
         let now = chrono::Utc::now();
         let horizon = chrono::Duration::days(CACHE_DAYS);
         self.with_cache_if(gen, |c| {
-            c.events.retain(|_, e| !(calendars.contains(&e.calendar_id) && overlaps(e, min, max)) && overlaps(e, now - horizon, now + horizon));
+            c.events.retain(|_, e| {
+                !(calendars.contains(&e.calendar_id) && overlaps(e, min, max))
+                    && overlaps(e, now - horizon, now + horizon)
+            });
             for e in events.iter().filter(|e| calendars.contains(&e.calendar_id)) {
                 c.events.insert(key(e), e.clone());
             }
@@ -948,7 +1056,11 @@ fn rejected_token(e: &Value) -> bool {
 /// GET a Google API URL; errors are mapped to the panel's codes. A success
 /// response that isn't valid JSON is an error, never an empty result.
 fn get_google_json(token: &str, url: &str) -> Res<Value> {
-    let r = http().get(url).bearer_auth(token).send().map_err(|e| err("offline", format!("Couldn't reach Google Calendar: {e}")))?;
+    let r = http()
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .map_err(|e| err("offline", format!("Couldn't reach Google Calendar: {e}")))?;
     let status = r.status();
     if status.is_success() {
         return r.json().map_err(|e| err("sync", format!("Google Calendar sent a reply that couldn't be read: {e}")));
@@ -983,12 +1095,23 @@ fn parse_labels(v: &Value) -> Vec<EventLabel> {
         .flatten()
         .filter_map(|l| {
             let color = str_of(&l["backgroundColor"])?;
-            Some(EventLabel { id: str_of(&l["id"])?, name: str_of(&l["name"]).unwrap_or_default(), color: modern(&color) })
+            Some(EventLabel {
+                id: str_of(&l["id"])?,
+                name: str_of(&l["name"]).unwrap_or_default(),
+                color: modern(&color),
+            })
         })
         .collect()
 }
 
-fn fetch_calendar_events_with(gate: &Gate, token: &str, cal: &CalendarInfo, tmin: &str, tmax: &str, labels: bool) -> Res<Vec<CalEvent>> {
+fn fetch_calendar_events_with(
+    gate: &Gate,
+    token: &str,
+    cal: &CalendarInfo,
+    tmin: &str,
+    tmax: &str,
+    labels: bool,
+) -> Res<Vec<CalEvent>> {
     let mut out = Vec::new();
     let mut page: Option<String> = None;
     for _ in 0..MAX_PAGES {
@@ -1013,7 +1136,9 @@ fn fetch_calendar_events_with(gate: &Gate, token: &str, cal: &CalendarInfo, tmin
         out.extend(items.iter().filter_map(|item| parse_event(cal, item)));
         match str_of(&v["nextPageToken"]) {
             Some(next) if Some(&next) != page.as_ref() => page = Some(next),
-            Some(_) => return Err(err("sync", format!("Google Calendar kept repeating the same page for {}.", cal.name))),
+            Some(_) => {
+                return Err(err("sync", format!("Google Calendar kept repeating the same page for {}.", cal.name)))
+            }
             None => return Ok(out),
         }
     }
@@ -1026,7 +1151,14 @@ mod tests {
     use super::*;
 
     fn cal() -> CalendarInfo {
-        CalendarInfo { id: "me@example.com".into(), name: "Me".into(), color: "#039be5".into(), primary: true, visible: true, labels: vec![EventLabel { id: "lab-1".into(), name: "Classes".into(), color: "#4285f4".into() }] }
+        CalendarInfo {
+            id: "me@example.com".into(),
+            name: "Me".into(),
+            color: "#039be5".into(),
+            primary: true,
+            visible: true,
+            labels: vec![EventLabel { id: "lab-1".into(), name: "Classes".into(), color: "#4285f4".into() }],
+        }
     }
 
     #[test]
@@ -1081,8 +1213,14 @@ mod tests {
         let mut unknown = base.clone();
         unknown["eventLabelId"] = json!("not-a-label");
         let e = parse_event(&cal(), &unknown).unwrap();
-        assert_eq!((e.color.as_str(), e.label), ("#039be5", None), "an unknown label falls back to the calendar colour");
-        let labels = parse_labels(&json!({ "labelProperties": { "eventLabels": [{ "id": "a", "name": "Classes", "backgroundColor": "#4285F4" }, { "name": "no id", "backgroundColor": "#000000" }] } }));
+        assert_eq!(
+            (e.color.as_str(), e.label),
+            ("#039be5", None),
+            "an unknown label falls back to the calendar colour"
+        );
+        let labels = parse_labels(
+            &json!({ "labelProperties": { "eventLabels": [{ "id": "a", "name": "Classes", "backgroundColor": "#4285F4" }, { "name": "no id", "backgroundColor": "#000000" }] } }),
+        );
         assert_eq!(labels, vec![EventLabel { id: "a".into(), name: "Classes".into(), color: "#4285f4".into() }]);
     }
 
@@ -1091,13 +1229,33 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("chrono-gcal-test-{}", new_id()));
         let g = GCal::new(dir.clone());
         let old = g.account_gen.load(Ordering::Acquire);
-        let ev = CalEvent { id: "e".into(), calendar_id: "work".into(), title: "Old account".into(), start: chrono::Utc::now().to_rfc3339(), end: (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(), all_day: false, location: None, description: None, link: None, meet: None, color: "#039be5".into(), label: None, declined: false, free: false, organizer: None, attendees: 0 };
+        let ev = CalEvent {
+            id: "e".into(),
+            calendar_id: "work".into(),
+            title: "Old account".into(),
+            start: chrono::Utc::now().to_rfc3339(),
+            end: (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+            all_day: false,
+            location: None,
+            description: None,
+            link: None,
+            meet: None,
+            color: "#039be5".into(),
+            label: None,
+            declined: false,
+            free: false,
+            organizer: None,
+            attendees: 0,
+        };
         let (lo, hi) = (chrono::Utc::now() - chrono::Duration::days(1), chrono::Utc::now() + chrono::Duration::days(1));
         // Signed out while that fetch was running.
         g.new_account_gen();
         assert!(g.store_events(old, lo, hi, &[ev], &["work".into()]).is_err());
         assert!(g.with_cache(|c| c.events.is_empty() && c.fetched_at.is_none()));
-        assert!(!g.set_access(old, &json!({ "access_token": "old-token", "expires_in": 3600 })), "the old account's token is not cached");
+        assert!(
+            !g.set_access(old, &json!({ "access_token": "old-token", "expires_in": 3600 })),
+            "the old account's token is not cached"
+        );
         assert!(g.access.lock().unwrap().is_none());
         assert!(!dir.join("calendar-cache.json").exists());
         let _ = std::fs::remove_dir_all(dir);
