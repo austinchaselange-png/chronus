@@ -1,0 +1,7 @@
+# Formatting-only commits. `git config blame.ignoreRevsFile .git-blame-ignore-revs`
+# makes git blame skip them (GitHub does this automatically).
+
+# Format the UI and tests with Prettier
+08ad4995aef51e549d14e0af3eaac17d4d485806
+# Format the Rust code with rustfmt
+7fd7fb1dd657f1c96d98ab59dc113756f7c5811d

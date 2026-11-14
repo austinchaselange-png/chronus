@@ -32,6 +32,21 @@ of a demanding reviewer. Today four things would undercut that before anyone get
 All four are fixable without touching how data is saved. The first one is mostly mechanical
 (a formatter).
 
+## Status after Step 1 (same day)
+
+Done:
+- **#1, first part:** Prettier.
+- **#2:** rustfmt, in all three crates.
+- **#4:** `src/`, `HANDOFF.md` and `tauri/AGENTS.md` removed, audits moved to
+  `docs/audits/`, and a new README with screenshots, a data-safety section, an architecture
+  diagram and a privacy note. Also a LICENSE (all rights reserved) and `CONTRIBUTING.md`.
+- **#15:** CI now checks formatting and runs the Things crates' tests.
+- **#18, part:** full-screen fix committed and `v1.1.0` tagged.
+- **#22:** fixed.
+
+Making the screenshots with realistic data turned up **#20** and **#21** below. Everything
+else is still open.
+
 ## What was run
 
 | Check | Result |
@@ -220,6 +235,27 @@ Also missing: a `LICENSE`, screenshots, an architecture overview, and a privacy 
   Before a public build, decide whether the panel ships at all (open since the Nov 11
   audit).
 
+#### 20. Overview: "productive" means a group named "Productive", which new users don't have
+*Found while making the README screenshots with realistic data.*
+- `analysis.js:93-95` counts an activity as productive only if its group is literally
+  `'Productive'`.
+- The neutral starter activities (F-12, 1.1.0) have no such group. So for every new user:
+  - the Overview's Productive card always shows **0.0 h · 0%**;
+  - Highlights names the **same day as both the most and the least productive**
+    (`app.js` near the "Least productive day" card), both at "0.0 h productive".
+- **Fix:** either give each activity a "counts as productive" switch (seeded from the old
+  group name for existing trackers), or hide the Productive card and the two highlights when
+  no activity counts as productive. Highlights should never name one day as both.
+
+#### 21. Weekly Review's page icon is Upcoming's flag
+- In the sidebar, Weekly Review has a calendar-with-check icon. Its page header shows the
+  red flag that belongs to Upcoming (see `docs/images/weekly-review-dark.png`).
+- **Fix:** use the sidebar icon in the header.
+
+Also part of #7: with a full morning logged, the Today tile reads "**16.0 h logged**" over
+"**54% of 15.8 h waking day**". The headline counts sleep and the percentage doesn't. Label
+which figure is which (e.g. "8.5 h awake time logged").
+
 ### P2 — engineering depth (a code reviewer will notice)
 
 #### 12. The tracker's IPC boundary is untyped
@@ -294,6 +330,15 @@ Also missing: a `LICENSE`, screenshots, an architecture overview, and a privacy 
 - Naming (Chronus / `Chrono.exe` / `chrono-app` / `chrono_lib` / `com.chasecoyne.chrono`) is
   documented as kept for compatibility. That's fine, but say so once in an architecture note
   so it doesn't look accidental.
+
+#### 22. Start-up depends on script timing *(fixed in Step 1)*
+- `render()` builds a table of every view's render function, including
+  `renderSettingsV3` from `settings-view.js`, which loads after `app.js`.
+- `boot()` ran as soon as `app.js` loaded. In the app, its first `await` is an IPC round
+  trip, and by then the later scripts had loaded. In a browser with saved data (the
+  screenshot script), the first render threw
+  `ReferenceError: renderSettingsV3 is not defined`.
+- **Fixed:** `boot()` now starts on `DOMContentLoaded`, after every script has run.
 
 ### Still open from the 1.1.0 release checklist
 
