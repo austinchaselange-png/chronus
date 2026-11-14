@@ -6569,4 +6569,8 @@ async function showFirstRunCard(storedTrackerFound) {
     },
   });
 }
-boot();
+// Start once every script in index.html has run: render() uses views that later scripts
+// define (settings-view.js and others). In the app the first await in boot() is an IPC
+// round trip, which hid this; in a browser with saved data it is not.
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => boot(), { once: true });
+else boot();
