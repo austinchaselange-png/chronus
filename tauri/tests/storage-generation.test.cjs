@@ -1,6 +1,6 @@
 'use strict';
 // The page's store generation must follow the data it shows. A save with an
-// older generation is refused by the backend (lib.rs save_payload).
+// older generation is refused by the backend (commands/store.rs, save_payload).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

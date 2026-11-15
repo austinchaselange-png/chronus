@@ -143,7 +143,7 @@ impl FolderSync {
         let mut content = payload.as_object().cloned().unwrap_or_default();
         content.remove("_chrono");
         repo.save(
-            &Value::Object(content),
+            &integrity::CheckedTracker::check(Value::Object(content)).map_err(String::from)?,
             SaveOptions { reason: "folder-sync", protected_snapshot: current.is_some() },
         )?;
         let generation = self.host.advance_generation();
@@ -311,6 +311,11 @@ impl FolderSync {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::integrity::CheckedTracker;
+
+    fn checked(payload: Value) -> CheckedTracker {
+        CheckedTracker::check(payload).expect("test tracker is valid")
+    }
     use crate::repository::Repository;
     use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
@@ -345,7 +350,10 @@ mod tests {
     fn setup(dir: &Path) -> (FolderSync, Arc<TestHost>) {
         let repo =
             Arc::new(Mutex::new(Repository::new(dir.join("time-tracker.json"), dir.join("backups"), "test".into())));
-        repo.lock().unwrap().save(&tracker("S", 0), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        repo.lock()
+            .unwrap()
+            .save(&checked(tracker("S", 0)), SaveOptions { reason: "save", protected_snapshot: false })
+            .unwrap();
         let host = Arc::new(TestHost { repo, answer: AtomicUsize::new(2), generation: AtomicU64::new(0) });
         let sync = FolderSync::new(dir, host.clone());
         sync.set_folder(Some(dir.join("drive").join("Chronus").to_string_lossy().into_owned())).unwrap();
@@ -372,7 +380,11 @@ mod tests {
         // Both change different cells: merged, both edits kept, no question asked.
         let mut mine = host.repo.lock().unwrap().load().unwrap().unwrap();
         mine["days"][0]["slots"][30] = json!("W");
-        host.repo.lock().unwrap().save(&mine, SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        host.repo
+            .lock()
+            .unwrap()
+            .save(&checked(mine.clone()), SaveOptions { reason: "save", protected_snapshot: false })
+            .unwrap();
         let mut theirs = other.clone();
         theirs["days"][0]["slots"][2] = json!("S");
         std::fs::write(&file, integrity::pretty_bytes(&theirs)).unwrap();
@@ -393,7 +405,11 @@ mod tests {
         let file = dir.path().join("drive").join("Chronus").join(FILE_NAME);
         let mut mine = tracker("S", 0);
         mine["days"][0]["slots"][5] = json!("W");
-        host.repo.lock().unwrap().save(&mine, SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        host.repo
+            .lock()
+            .unwrap()
+            .save(&checked(mine.clone()), SaveOptions { reason: "save", protected_snapshot: false })
+            .unwrap();
         let mut theirs = tracker("S", 0);
         theirs["days"][0]["slots"][5] = json!("S");
         std::fs::write(&file, integrity::pretty_bytes(&theirs)).unwrap();

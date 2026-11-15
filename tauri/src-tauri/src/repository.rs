@@ -6,8 +6,8 @@
 //!   reading every manifest in it every five seconds.
 
 use crate::integrity::{
-    self, atomic_write_verified, file_name, now_iso, parse_file, pretty_bytes, temp_path, validate_payload,
-    write_durable, RevisionTime,
+    self, atomic_write_verified, file_name, now_iso, parse_file, pretty_bytes, temp_path, write_durable,
+    CheckedTracker, RevisionTime,
 };
 use crate::jsjson::{self, content_hash};
 use serde_json::{json, Map, Value};
@@ -277,15 +277,15 @@ impl Repository {
         }
         let source = parse_file(source_path)?;
         self.snapshot_bytes(&source.bytes, "legacy-migration-source", true, Some(source_path))?;
-        self.save(&source.payload, SaveOptions { reason: "legacy-migration", protected_snapshot: true })?;
-        Ok(Some(source.payload))
+        let tracker = CheckedTracker::check(source.payload)?;
+        self.save(&tracker, SaveOptions { reason: "legacy-migration", protected_snapshot: true })?;
+        Ok(Some(tracker.into_payload()))
     }
 
-    pub fn save(&mut self, payload: &Value, options: SaveOptions) -> Result<Value, String> {
-        let next_validation = validate_payload(payload);
-        if !next_validation.valid {
-            return Err(format!("Refusing to save invalid tracker data: {}", next_validation.errors.join(" ")));
-        }
+    /// Writes `tracker` as the stored tracker. It was validated when it became a
+    /// [`CheckedTracker`], so it isn't validated again here.
+    pub fn save(&mut self, tracker: &CheckedTracker, options: SaveOptions) -> Result<Value, String> {
+        let payload = tracker.payload();
         let next_hash = content_hash(payload);
         let mut changed_content = true;
         let mut parent_revision_id = revision_id_of(payload);
@@ -770,6 +770,11 @@ impl Repository {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::integrity::CheckedTracker;
+
+    fn checked(payload: Value) -> CheckedTracker {
+        CheckedTracker::check(payload).expect("test tracker is valid")
+    }
 
     fn tracker() -> Value {
         let mut slots = vec![Value::Null; 48];
@@ -793,7 +798,7 @@ mod tests {
     fn automatic_protection_expires_after_30_days_but_manual_stays() {
         let dir = tempfile::tempdir().unwrap();
         let mut r = repo(dir.path());
-        r.save(&tracker(), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
         let auto = r.create_snapshot("bulk-edit", true).unwrap().unwrap();
         let manual = r.create_snapshot("manual", true).unwrap().unwrap();
         let mine = r.create_snapshot("drive-sync", true).unwrap().unwrap();
@@ -819,7 +824,7 @@ mod tests {
     fn copies_kept_around_restores_and_refused_saves_expire_too() {
         let dir = tempfile::tempdir().unwrap();
         let mut r = repo(dir.path());
-        r.save(&tracker(), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
         let restored = r.create_snapshot("restored-abc", true).unwrap().unwrap();
         let refused = r.snapshot_payload(&tracker(), "unsaved-edit-during-sync").unwrap();
         r.build_index().unwrap();
@@ -834,11 +839,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut r = repo(dir.path());
         let first = tracker();
-        r.save(&first, SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        r.save(&checked(first.clone()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
         let mut second = first.clone();
         second["days"][0]["slots"][4] = json!("S");
         second["days"][0]["notes"][4] = json!("Synthetic note");
-        r.save(&second, SaveOptions { reason: "bulk-edit", protected_snapshot: true }).unwrap();
+        r.save(&checked(second.clone()), SaveOptions { reason: "bulk-edit", protected_snapshot: true }).unwrap();
         assert_eq!(content_hash(&r.load().unwrap().unwrap()), content_hash(&second));
         let revisions = r.list_revisions(25);
         assert_eq!(revisions.len(), 1);
@@ -853,14 +858,34 @@ mod tests {
     }
 
     #[test]
+    fn a_checked_tracker_keeps_unknown_fields_and_key_order() {
+        let mut payload = tracker();
+        payload["zFutureField"] = json!({ "kept": true });
+        let order: Vec<String> = payload.as_object().unwrap().keys().cloned().collect();
+        let checked = checked(payload.clone());
+        assert_eq!(checked.payload(), &payload);
+        assert_eq!(checked.into_payload().as_object().unwrap().keys().cloned().collect::<Vec<_>>(), order);
+    }
+
+    #[test]
+    fn an_invalid_tracker_says_why() {
+        let mut bad = tracker();
+        bad["days"][0]["date"] = json!("2026-02-30");
+        let invalid = CheckedTracker::check(bad).unwrap_err();
+        assert_eq!(invalid.errors, vec!["Day 1 has an invalid date.".to_string()]);
+        assert_eq!(String::from(invalid), "Refusing to save invalid tracker data: Day 1 has an invalid date.");
+    }
+
+    #[test]
     fn invalid_save_cannot_change_saved_tracker() {
         let dir = tempfile::tempdir().unwrap();
         let mut r = repo(dir.path());
-        r.save(&tracker(), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
         let before = fs::read(&r.file_path).unwrap();
         let mut bad = tracker();
         bad["days"][0]["date"] = json!("2026-02-30");
-        assert!(r.save(&bad, SaveOptions { reason: "save", protected_snapshot: false }).is_err());
+        // An invalid tracker can't become a CheckedTracker, so it can't reach save at all.
+        assert!(CheckedTracker::check(bad).is_err());
         assert_eq!(fs::read(&r.file_path).unwrap(), before);
     }
 
@@ -879,7 +904,7 @@ mod tests {
 
         let mut edited = original.clone();
         edited["days"][0]["slots"][4] = json!("S");
-        r.save(&edited, SaveOptions { reason: "bulk-edit", protected_snapshot: true }).unwrap();
+        r.save(&checked(edited.clone()), SaveOptions { reason: "bulk-edit", protected_snapshot: true }).unwrap();
         assert_eq!(content_hash(&r.load().unwrap().unwrap()), content_hash(&edited));
         r.restore(checkpoint["revisionId"].as_str().unwrap()).unwrap();
         assert_eq!(content_hash(&r.load().unwrap().unwrap()), content_hash(&original));
@@ -907,7 +932,7 @@ mod tests {
     fn corrupt_recovery_contents_cannot_be_restored() {
         let dir = tempfile::tempdir().unwrap();
         let mut r = repo(dir.path());
-        r.save(&tracker(), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
         let snap = r.create_snapshot("manual", true).unwrap().unwrap();
         let path = PathBuf::from(snap["path"].as_str().unwrap());
         fs::write(&path, b"{\"schemaVersion\":7,\"categories\":[],\"days\":[{\"date\":\"nope\"}]}\n").unwrap();
@@ -919,7 +944,7 @@ mod tests {
     fn damaged_manifest_cannot_crash_listing_or_retention() {
         let dir = tempfile::tempdir().unwrap();
         let mut r = repo(dir.path());
-        r.save(&tracker(), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
         let snap = r.create_snapshot("manual", false).unwrap().unwrap();
         let path = PathBuf::from(snap["path"].as_str().unwrap());
         fs::write(manifest_path(&path), b"{not json").unwrap();
@@ -934,7 +959,7 @@ mod tests {
         for damage_survivor in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let mut r = repo(dir.path());
-            r.save(&tracker(), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+            r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
             // Two routine recovery points in the same retention bucket: the newer one is the survivor.
             let older = r.create_snapshot("manual", false).unwrap().unwrap();
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -957,7 +982,7 @@ mod tests {
     fn unsaved_edits_are_kept_without_touching_the_tracker() {
         let dir = tempfile::tempdir().unwrap();
         let mut r = repo(dir.path());
-        r.save(&tracker(), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
         let before = fs::read(&r.file_path).unwrap();
         let mut edit = tracker();
         edit["days"][0]["slots"][7] = json!("S");
@@ -972,7 +997,7 @@ mod tests {
     fn external_edit_is_noticed() {
         let dir = tempfile::tempdir().unwrap();
         let mut r = repo(dir.path());
-        r.save(&tracker(), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
         let mut other = tracker();
         other["days"][0]["slots"][9] = json!("S");
         std::thread::sleep(std::time::Duration::from_millis(20));

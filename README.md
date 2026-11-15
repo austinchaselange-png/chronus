@@ -59,7 +59,7 @@ Chronus is built so that the one file holding your history is never lost or half
 
 ```mermaid
 flowchart LR
-  UI["Page · tauri/ui<br/>plain JavaScript, no framework"] -- "Tauri IPC" --> Cmd["Commands · lib.rs"]
+  UI["Page · tauri/ui<br/>plain JavaScript, no framework"] -- "Tauri IPC" --> Cmd["Commands · src/commands/*.rs"]
   Cmd --> Repo["repository.rs<br/>atomic saves, recovery points"]
   Repo --> Check["integrity.rs<br/>validation, load window"]
   Repo --> Disk[("time-tracker.json<br/>+ backups")]

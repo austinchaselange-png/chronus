@@ -442,6 +442,61 @@ pub fn validate_payload(payload: &Value) -> Validation {
     Validation { valid: errors.is_empty(), errors, warnings, summary: summarize(Some(payload)) }
 }
 
+/// A tracker that passed [`validate_payload`] (audit 2026-11-14, #12). Only
+/// [`CheckedTracker::check`] makes one, so code that takes a `&CheckedTracker`, above all
+/// [`crate::repository::Repository::save`], can't be handed data that wasn't validated, and
+/// a save validates the tracker once rather than at every layer.
+///
+/// The tracker stays a JSON value inside: unknown fields round-trip untouched and the file's
+/// key order is kept, which a struct with fixed fields would not do.
+#[derive(Debug, Clone)]
+pub struct CheckedTracker {
+    payload: Value,
+    warnings: Vec<String>,
+}
+
+/// Why a tracker failed [`CheckedTracker::check`]: the validation errors, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invalid {
+    pub errors: Vec<String>,
+}
+
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.errors.join(" "))
+    }
+}
+
+impl std::error::Error for Invalid {}
+
+/// The message the page shows when a save is refused.
+impl From<Invalid> for String {
+    fn from(invalid: Invalid) -> String {
+        format!("Refusing to save invalid tracker data: {invalid}")
+    }
+}
+
+impl CheckedTracker {
+    pub fn check(payload: Value) -> Result<CheckedTracker, Invalid> {
+        let validation = validate_payload(&payload);
+        if validation.valid {
+            Ok(CheckedTracker { payload, warnings: validation.warnings })
+        } else {
+            Err(Invalid { errors: validation.errors })
+        }
+    }
+    pub fn payload(&self) -> &Value {
+        &self.payload
+    }
+    pub fn into_payload(self) -> Value {
+        self.payload
+    }
+    /// Validation warnings (for example a cell using an activity code that isn't defined).
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Comparison {

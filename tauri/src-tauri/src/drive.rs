@@ -877,7 +877,7 @@ impl DriveSync {
         let mut content = payload.as_object().cloned().unwrap_or_default();
         content.remove("_chrono");
         repo.save(
-            &Value::Object(content),
+            &integrity::CheckedTracker::check(Value::Object(content)).map_err(String::from)?,
             SaveOptions { reason: "drive-sync", protected_snapshot: current_hash.is_some() },
         )?;
         let generation = self.host.advance_generation();

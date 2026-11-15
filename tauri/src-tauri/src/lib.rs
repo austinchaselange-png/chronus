@@ -10,7 +10,9 @@
 //! a recovery-folder scan ran.
 
 pub mod activity_sense;
+mod commands;
 pub mod drive;
+pub mod error;
 pub mod folder_sync;
 pub mod gcal;
 pub mod integrity;
@@ -25,7 +27,16 @@ pub mod things;
 pub mod tray;
 pub mod window_state;
 
-use integrity::{compare_payloads, days_before, fill_missing_days, trim_days_before, validate_payload, CURRENT_SCHEMA};
+// Helpers that more than one command module (or `run`) needs.
+use commands::app::request_quit;
+use commands::files::today_local;
+use commands::store::with_stored_history;
+use commands::sync::{DriveHost, SyncRemote};
+use commands::window::{background_for, send_window_state};
+use integrity::{
+    compare_payloads, days_before, fill_missing_days, trim_days_before, validate_payload, CheckedTracker,
+    CURRENT_SCHEMA,
+};
 use platform::Kind;
 use repository::{Repository, SaveOptions};
 use serde_json::{json, Value};
@@ -107,7 +118,7 @@ impl App {
 }
 
 type Shared<'a> = tauri::State<'a, Arc<App>>;
-type Res<T> = Result<T, String>;
+type Res<T> = Result<T, error::Error>;
 
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
@@ -126,1029 +137,17 @@ fn hwnd(window: Option<&WebviewWindow>) -> isize {
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Res<T> + Send + 'static) -> Res<T> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
-}
-
-/// Today's date where the person is, for export file names.
-fn today_local() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| error::Error::Task(e.to_string()))?
 }
 
 fn initial_payload() -> Res<Value> {
     let payload: Value = serde_json::from_str(INITIAL_DATA).map_err(|e| e.to_string())?;
     let validation = validate_payload(&payload);
     if !validation.valid {
-        return Err(format!("The bundled starter tracker is invalid: {}", validation.errors.join(" ")));
+        return Err(format!("The bundled starter tracker is invalid: {}", validation.errors.join(" ")).into());
     }
     Ok(payload)
 }
-
-// ---------- store ----------
-
-#[tauri::command]
-async fn store_load(app: Shared<'_>) -> Res<Option<Value>> {
-    let repo = app.repo.clone();
-    blocking(move || Ok(repo.lock().unwrap().load()?.map(|payload| trim_days_before(&payload, &load_from_today()))))
-        .await
-}
-
-fn load_from_today() -> String {
-    integrity::load_from(chrono::Local::now().date_naive())
-}
-
-#[tauri::command]
-async fn store_load_state(app: Shared<'_>) -> Res<Value> {
-    let app = app.inner().clone();
-    // Read under the repository lock, so the payload and its generation always belong together.
-    blocking(move || {
-        let mut repo = app.repo.lock().unwrap();
-        let generation = app.generation.load(Ordering::SeqCst);
-        let history_from = load_from_today();
-        let payload = repo.load()?.map(|payload| trim_days_before(&payload, &history_from));
-        Ok(json!({ "payload": payload, "generation": generation, "historyFrom": history_from }))
-    })
-    .await
-}
-
-/// The stored days before `before` (the `historyFrom` the page was loaded with),
-/// with the generation they belong to. The page adds them once it has opened.
-#[tauri::command]
-async fn store_load_history(app: Shared<'_>, before: String) -> Res<Value> {
-    let app = app.inner().clone();
-    blocking(move || {
-        let mut repo = app.repo.lock().unwrap();
-        let generation = app.generation.load(Ordering::SeqCst);
-        let days = repo.load()?.map(|payload| days_before(&payload, &before)).unwrap_or_default();
-        Ok(json!({ "days": days, "generation": generation }))
-    })
-    .await
-}
-
-#[tauri::command]
-async fn store_load_initial() -> Res<Value> {
-    initial_payload()
-}
-
-#[tauri::command]
-async fn store_save(handle: AppHandle, app: Shared<'_>, payload: Value, metadata: Option<Value>) -> Res<Value> {
-    let app = app.inner().clone();
-    blocking(move || save_payload(&handle, &app, payload, metadata.unwrap_or(Value::Null))).await
-}
-
-/// The everyday save path. The page sends the tracker as UTF-8 JSON bytes (one
-/// JSON.stringify, no copy of the object) and the metadata in a header; the
-/// bytes are parsed here, off the UI thread, then saved exactly like store_save.
-#[tauri::command]
-async fn store_save_raw(handle: AppHandle, app: Shared<'_>, request: tauri::ipc::Request<'_>) -> Res<Value> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("Expected the tracker as raw JSON bytes.".into());
-    };
-    let bytes = bytes.clone();
-    let metadata = request
-        .headers()
-        .get("x-chrono-metadata")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .unwrap_or(Value::Null);
-    let app = app.inner().clone();
-    blocking(move || {
-        let payload: Value = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("Refusing to save unreadable tracker data: {error}"))?;
-        save_payload(&handle, &app, payload, metadata)
-    })
-    .await
-}
-
-/// Until the page has loaded the older days it holds only recent ones; this adds
-/// the stored days it doesn't hold, so a save, export or recovery point always has
-/// the whole history.
-fn with_stored_history(repo: &Mutex<Repository>, mut payload: Value) -> Res<Value> {
-    if let Some(stored) = repo.lock().unwrap().stored()? {
-        fill_missing_days(stored, &mut payload);
-    }
-    Ok(payload)
-}
-
-/// "\n\nSleep −12 h, Golf +12 h": the activities a large edit moves time between.
-fn activity_moves(before: &Value, after: &Value) -> String {
-    let diff = integrity::describe_changes(before, after);
-    let list: Vec<String> = diff["activities"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(6)
-        .map(|a| {
-            let delta = a["delta"].as_i64().unwrap_or(0) as f64 / 2.0;
-            format!(
-                "{} {}{} h",
-                a["name"].as_str().unwrap_or("?"),
-                if delta > 0.0 { "+" } else { "−" },
-                jsjson::float_to_string(delta.abs())
-            )
-        })
-        .collect();
-    if list.is_empty() {
-        String::new()
-    } else {
-        format!("\n\n{}", list.join(", "))
-    }
-}
-
-fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Value) -> Res<Value> {
-    {
-        // An import is a whole tracker and replaces the history too.
-        let import = metadata.get("source").and_then(Value::as_str) == Some("import");
-        let mut payload = payload;
-        // One look at the stored tracker (by reference, no copy) fills in the days the
-        // page doesn't hold and measures the change.
-        let changes = {
-            let mut repo = app.repo.lock().unwrap();
-            let current = repo.stored()?;
-            if let (false, Some(stored)) = (import, current) {
-                fill_missing_days(stored, &mut payload);
-            }
-            current.map(|current| {
-                let schema_of = |p: &Value| match p.get("schemaVersion") {
-                    Some(v) if jsjson::truthy(Some(v)) => jsjson::to_number(Some(v)),
-                    _ => 1.0,
-                };
-                let upgrade =
-                    schema_of(current) < CURRENT_SCHEMA as f64 && schema_of(&payload) >= CURRENT_SCHEMA as f64;
-                let comparison = compare_payloads(current, &payload);
-                // For the confirmation: which activities gain or lose time, in hours.
-                let moves =
-                    if comparison.requires_confirmation { activity_moves(current, &payload) } else { String::new() };
-                (comparison, upgrade, moves)
-            })
-        };
-        let validation = validate_payload(&payload);
-        if !validation.valid {
-            return Err(format!("Refusing to save invalid tracker data: {}", validation.errors.join(" ")));
-        }
-        if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
-            if generation != app.generation.load(Ordering::SeqCst) {
-                return Ok(
-                    json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }),
-                );
-            }
-        }
-        let source = match metadata.get("source").and_then(Value::as_str) {
-            Some("import") => "import",
-            _ => "save",
-        };
-        let (comparison, schema_upgrade, moves) = match &changes {
-            Some((c, upgrade, moves)) => (Some(c), *upgrade, moves.as_str()),
-            None => (None, false, ""),
-        };
-        if source == "save" && comparison.is_some_and(|c| c.requires_confirmation) {
-            let window = main_window(handle);
-            let detail = format!(
-                "{}{}\n\nChronus will create a protected recovery point before saving. Continue?",
-                comparison.unwrap().warnings.join("\n"),
-                moves
-            );
-            let response = platform::message_box(
-                hwnd(window.as_ref()),
-                Kind::Warning,
-                "Confirm large tracker change",
-                "This edit affects an unusually large amount of tracker data.",
-                &detail,
-                &["Save this edit", "Cancel edit"],
-                1,
-                1,
-            );
-            if response != 0 {
-                return Ok(
-                    json!({ "cancelled": true, "message": "Large edit canceled. Your saved tracker was reloaded." }),
-                );
-            }
-        }
-        let protect = source == "import"
-            || schema_upgrade
-            || comparison.is_some_and(|c| {
-                c.requires_confirmation || c.category_changes || c.changed_values > 1 || c.affected_dates > 1
-            });
-        let reason = if source == "import" {
-            "import"
-        } else if schema_upgrade {
-            "schema-7-upgrade"
-        } else if comparison.is_some_and(|c| c.requires_confirmation) {
-            "confirmed-large-edit"
-        } else if comparison.is_some_and(|c| c.category_changes) {
-            "activity-definition-change"
-        } else if protect {
-            "bulk-edit"
-        } else {
-            "save"
-        };
-        let mut repo = app.repo.lock().unwrap();
-        // Checked again under the lock that the write itself holds: a Drive pull
-        // (or a restore) may have replaced the tracker while this save waited,
-        // or while the confirmation dialog above was open.
-        if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
-            if generation != app.generation.load(Ordering::SeqCst) {
-                return Ok(
-                    json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }),
-                );
-            }
-        }
-        let started = std::time::Instant::now();
-        let result = repo.save(&payload, SaveOptions { reason, protected_snapshot: protect });
-        if std::env::var("CHRONO_TRACE_MAIN_THREAD").as_deref() == Ok("1") {
-            app.log(&format!("save {reason} took {} ms", started.elapsed().as_millis()));
-        }
-        result
-    }
-}
-
-// ---------- recovery ----------
-
-#[tauri::command]
-async fn recovery_list(app: Shared<'_>) -> Res<Vec<Value>> {
-    let repo = app.repo.clone();
-    // Settings shows the newest 25; only those are verified when the list opens.
-    blocking(move || Ok(repo.lock().unwrap().list_revisions(25))).await
-}
-
-#[tauri::command]
-async fn recovery_create(app: Shared<'_>, payload: Option<Value>) -> Res<Option<Value>> {
-    let repo = app.repo.clone();
-    blocking(move || {
-        let mut repo = repo.lock().unwrap();
-        if !repo.exists() {
-            let initial = match payload.filter(|p| !p.is_null()) {
-                Some(p) => p,
-                None => initial_payload()?,
-            };
-            repo.save(&initial, SaveOptions { reason: "manual-initial-checkpoint", protected_snapshot: true })?;
-        }
-        repo.create_snapshot("manual", true)
-    })
-    .await
-}
-
-/// Keeps edits the page couldn't save (e.g. made while Drive replaced the
-/// tracker) as a protected recovery point. The stored tracker is not changed.
-#[tauri::command]
-async fn recovery_keep_unsaved(app: Shared<'_>, payload: Value) -> Res<Value> {
-    let repo = app.repo.clone();
-    blocking(move || {
-        let payload = with_stored_history(&repo, payload)?;
-        let validation = validate_payload(&payload);
-        if !validation.valid {
-            return Err(format!("Those edits can't be kept: {}", validation.errors.join(" ")));
-        }
-        repo.lock().unwrap().snapshot_payload(&payload, "unsaved-edit-during-sync")
-    })
-    .await
-}
-
-#[tauri::command]
-async fn recovery_restore(app: Shared<'_>, revision_id: String) -> Res<Value> {
-    let app = app.inner().clone();
-    blocking(move || {
-        let mut repo = app.repo.lock().unwrap();
-        // The whole restored tracker goes to the page, older days included.
-        let mut restored = repo.restore(&revision_id)?;
-        // A restore replaces the tracker too: saves queued against the old data are refused.
-        // The page adopts the new generation with the restored payload, so its next edit saves.
-        let generation = app.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        restored["generation"] = json!(generation);
-        Ok(restored)
-    })
-    .await
-}
-
-/// Settings › Backups: how many recovery points there are and their total size.
-#[tauri::command]
-async fn recovery_stats(app: Shared<'_>) -> Res<Value> {
-    let repo = app.repo.clone();
-    blocking(move || {
-        let (count, bytes) = repo.lock().unwrap().backup_stats();
-        Ok(json!({ "count": count, "bytes": bytes }))
-    })
-    .await
-}
-
-/// Settings › Backups › Clean Up Now: prunes everything the retention rules allow.
-#[tauri::command]
-async fn recovery_cleanup(app: Shared<'_>) -> Res<Value> {
-    let repo = app.repo.clone();
-    blocking(move || {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
-        let mut repo = repo.lock().unwrap();
-        let removed = repo.clean_up(now);
-        let (count, bytes) = repo.backup_stats();
-        Ok(json!({ "removed": removed, "count": count, "bytes": bytes }))
-    })
-    .await
-}
-
-#[tauri::command]
-async fn recovery_protect(app: Shared<'_>, revision_id: String, is_protected: bool) -> Res<Value> {
-    let repo = app.repo.clone();
-    blocking(move || repo.lock().unwrap().set_protected(&revision_id, is_protected)).await
-}
-
-#[tauri::command]
-async fn recovery_export_revision(handle: AppHandle, app: Shared<'_>, revision_id: String) -> Res<Value> {
-    let repo = app.repo.clone();
-    blocking(move || {
-        let mut dialog = rfd::FileDialog::new()
-            .set_title("Export recovery point")
-            .set_file_name(format!("chronus-recovery-{}.json", today_local()))
-            .add_filter("Chronus tracker backup", &["json"]);
-        if let Some(window) = main_window(&handle) {
-            dialog = dialog.set_parent(&window);
-        }
-        let Some(path) = dialog.save_file() else { return Ok(json!({ "canceled": true })) };
-        repo.lock().unwrap().export_revision(&revision_id, &path)?;
-        Ok(json!({ "canceled": false, "filePath": path.to_string_lossy() }))
-    })
-    .await
-}
-
-#[tauri::command]
-async fn recovery_open_folder(app: Shared<'_>) -> Res<String> {
-    let path = app.backups_path();
-    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    // shell.openPath resolves to "" on success or an error message.
-    Ok(platform::open_path(&path).err().unwrap_or_default())
-}
-
-#[tauri::command]
-async fn recovery_data_path(app: Shared<'_>) -> Res<String> {
-    Ok(app.store_path().to_string_lossy().into_owned())
-}
-
-#[tauri::command]
-fn app_version(handle: AppHandle) -> String {
-    handle.package_info().version.to_string()
-}
-
-/// Settings › About: version, build date and where things are kept.
-#[tauri::command]
-fn app_info(handle: AppHandle, app: Shared<'_>) -> Value {
-    json!({
-        "version": handle.package_info().version.to_string(),
-        "buildDate": env!("CHRONO_BUILD_DATE"),
-        "dataDir": app.data_dir.to_string_lossy(),
-        "exe": std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
-        "startupLog": fs::read_to_string(app.data_dir.join("startup.log")).unwrap_or_default(),
-    })
-}
-
-#[tauri::command]
-async fn app_open_data_folder(app: Shared<'_>) -> Res<String> {
-    Ok(platform::open_path(&app.data_dir).err().unwrap_or_default())
-}
-
-// ---------- files ----------
-
-#[tauri::command]
-async fn file_export(handle: AppHandle, app: Shared<'_>, payload: Value) -> Res<Value> {
-    let repo = app.repo.clone();
-    blocking(move || {
-        let payload = with_stored_history(&repo, payload)?;
-        let validation = validate_payload(&payload);
-        if !validation.valid {
-            return Err(format!("Cannot export invalid tracker data: {}", validation.errors.join(" ")));
-        }
-        let mut dialog = rfd::FileDialog::new()
-            .set_title("Export time tracker backup")
-            .set_file_name(format!("time-tracker-{}.json", today_local()))
-            .add_filter("Time Tracker backup", &["json"]);
-        if let Some(window) = main_window(&handle) {
-            dialog = dialog.set_parent(&window);
-        }
-        let Some(path) = dialog.save_file() else { return Ok(json!({ "canceled": true })) };
-        integrity::atomic_write_verified(&path, &payload)?;
-        Ok(json!({ "canceled": false, "filePath": path.to_string_lossy() }))
-    })
-    .await
-}
-
-#[tauri::command]
-async fn file_import(handle: AppHandle) -> Res<Value> {
-    blocking(move || {
-        let mut dialog = rfd::FileDialog::new().set_title("Restore time tracker backup").add_filter("Time Tracker backup", &["json"]);
-        if let Some(window) = main_window(&handle) {
-            dialog = dialog.set_parent(&window);
-        }
-        let Some(path) = dialog.pick_file() else { return Ok(json!({ "canceled": true })) };
-        let imported = integrity::parse_file(&path)?;
-        Ok(json!({ "canceled": false, "filePath": path.to_string_lossy(), "payload": imported.payload, "validation": imported.validation }))
-    })
-    .await
-}
-
-// ---------- clipboard ----------
-
-#[tauri::command]
-async fn clipboard_read() -> Res<String> {
-    blocking(|| Ok(arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default())).await
-}
-
-#[tauri::command]
-async fn clipboard_write(text: String) -> Res<bool> {
-    blocking(move || {
-        arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| e.to_string())?;
-        Ok(true)
-    })
-    .await
-}
-
-// ---------- window ----------
-
-fn send_window_state(window: &tauri::Window) {
-    let state = json!({
-        "focused": window.is_focused().unwrap_or(true),
-        "maximized": window.is_maximized().unwrap_or(false),
-        "fullscreen": window.is_fullscreen().unwrap_or(false),
-        "onTop": window.is_always_on_top().unwrap_or(false),
-    });
-    let _ = window.emit("window:state", state);
-}
-
-#[tauri::command]
-fn window_control(window: WebviewWindow, action: String) {
-    let ws_state = window.app_handle().try_state::<Arc<window_state::WindowState>>();
-    let ws = ws_state.as_ref().map(|s| s.inner().as_ref());
-    match action.as_str() {
-        // The close button hides the window to the tray (see CloseRequested).
-        "close" => {
-            let _ = window.close();
-        }
-        // File › Quit Chronus: saves, then quits.
-        "quit" => request_quit(window.app_handle()),
-        "minimize" => {
-            let _ = window.minimize();
-        }
-        "zoom" => {
-            if window.is_fullscreen().unwrap_or(false) {
-                window_state::exit_fullscreen(ws, &window);
-            } else if window.is_maximized().unwrap_or(false) {
-                let _ = window.unmaximize();
-            } else {
-                let _ = window.maximize();
-            }
-        }
-        // View › Full Screen (F11): fills the monitor the window is on, no taskbar.
-        "fullscreen" => {
-            if window.is_fullscreen().unwrap_or(false) {
-                window_state::exit_fullscreen(ws, &window);
-            } else {
-                window_state::enter_fullscreen(ws, &window);
-            }
-        }
-        "exit-fullscreen" => window_state::exit_fullscreen(ws, &window),
-        // The pointer rests on the maximize button: Windows 11's snap layouts.
-        "snap-layouts" => {
-            snap_layouts::show(&window);
-            return;
-        }
-        // View › Keep on Top: stays above other windows (handy on a second monitor).
-        "on-top" => {
-            let on = window.is_always_on_top().unwrap_or(false);
-            let _ = window.set_always_on_top(!on);
-        }
-        _ => return,
-    }
-    if let Some(ws) = ws {
-        ws.capture_and_write(&window);
-    }
-    send_window_state(&window.as_ref().window());
-}
-
-fn background_for(theme: tauri::Theme) -> tauri::window::Color {
-    match theme {
-        tauri::Theme::Dark => tauri::window::Color(0x1c, 0x1d, 0x1f, 0xff),
-        _ => tauri::window::Color(0xff, 0xff, 0xff, 0xff),
-    }
-}
-
-/// Appearance preference from Settings: 'system', 'light' or 'dark'.
-#[tauri::command]
-fn app_set_appearance(window: WebviewWindow, value: String) -> String {
-    let source = match value.as_str() {
-        "light" | "dark" => value,
-        _ => "system".to_string(),
-    };
-    let theme = match source.as_str() {
-        "light" => Some(tauri::Theme::Light),
-        "dark" => Some(tauri::Theme::Dark),
-        _ => None,
-    };
-    let _ = window.set_theme(theme);
-    if let Ok(resolved) = window.theme() {
-        let _ = window.set_background_color(Some(background_for(resolved)));
-    }
-    source
-}
-
-#[tauri::command]
-fn app_ready(window: WebviewWindow, app: Shared<'_>) {
-    app.page_ready.store(true, Ordering::SeqCst);
-    if !window.is_visible().unwrap_or(true) {
-        app.log("showing window: page ready");
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-    // Maximized, full screen or on top as it was last closed (once, now that it is on
-    // screen, so it fills the monitor restore() put it on).
-    if let Some(ws) = window.app_handle().try_state::<Arc<window_state::WindowState>>() {
-        ws.apply_mode(&window);
-    }
-}
-
-#[tauri::command]
-fn renderer_log(app: Shared<'_>, message: String) {
-    let message: String = message.chars().take(2000).collect();
-    app.log(&format!("renderer error: {message}"));
-}
-
-// ---------- Google Calendar side panel (read-only, separate from the tracker) ----------
-
-type CalState<'a> = tauri::State<'a, Arc<gcal::GCal>>;
-
-async fn cal_blocking<T: Send + 'static>(
-    c: &CalState<'_>,
-    f: impl FnOnce(&gcal::GCal) -> gcal::Res<T> + Send + 'static,
-) -> gcal::Res<T> {
-    let c = Arc::clone(c.inner());
-    tauri::async_runtime::spawn_blocking(move || f(&c))
-        .await
-        .unwrap_or_else(|e| Err(json!({ "code": "storage", "message": format!("internal error: {e}") })))
-}
-
-#[tauri::command]
-async fn gcal_status(cal: CalState<'_>) -> gcal::Res<gcal::CalStatus> {
-    cal_blocking(&cal, |c| Ok(c.status())).await
-}
-
-#[tauri::command]
-async fn gcal_set_client(cal: CalState<'_>, client_id: String, client_secret: String) -> gcal::Res<gcal::CalStatus> {
-    cal_blocking(&cal, move |c| c.set_client(client_id, client_secret)).await
-}
-
-#[tauri::command]
-async fn gcal_connect(handle: AppHandle, cal: CalState<'_>) -> gcal::Res<gcal::CalStatus> {
-    let result = cal_blocking(&cal, |c| c.connect()).await;
-    if let Some(window) = main_window(&handle) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
-    result
-}
-
-#[tauri::command]
-async fn gcal_disconnect(cal: CalState<'_>) -> gcal::Res<gcal::CalStatus> {
-    cal_blocking(&cal, |c| c.disconnect()).await
-}
-
-#[tauri::command]
-async fn gcal_calendars(cal: CalState<'_>) -> gcal::Res<Vec<gcal::CalendarInfo>> {
-    cal_blocking(&cal, |c| c.calendars()).await
-}
-
-#[tauri::command]
-async fn gcal_set_visible(cal: CalState<'_>, id: String, visible: bool) -> gcal::Res<Vec<gcal::CalendarInfo>> {
-    cal_blocking(&cal, move |c| c.set_visible(id, visible)).await
-}
-
-#[tauri::command]
-async fn gcal_events(cal: CalState<'_>, time_min: String, time_max: String) -> gcal::Res<gcal::EventsResult> {
-    cal_blocking(&cal, move |c| c.events(time_min, time_max)).await
-}
-
-// ---------- Things side panel (Today / Upcoming, check-off only) ----------
-
-type ThingsState<'a> = tauri::State<'a, Arc<things::Things>>;
-
-async fn things_blocking<T: Send + 'static>(
-    t: &ThingsState<'_>,
-    f: impl FnOnce(&things::Things) -> things::Res<T> + Send + 'static,
-) -> things::Res<T> {
-    let t = Arc::clone(t.inner());
-    tauri::async_runtime::spawn_blocking(move || f(&t))
-        .await
-        .unwrap_or_else(|e| Err(json!({ "code": "storage", "message": format!("internal error: {e}") })))
-}
-
-#[tauri::command]
-async fn things_status(t: ThingsState<'_>) -> things::Res<things::ThingsStatus> {
-    things_blocking(&t, |t| Ok(t.status())).await
-}
-
-#[tauri::command]
-async fn things_connect(t: ThingsState<'_>, email: String, password: String) -> things::Res<things::ThingsStatus> {
-    things_blocking(&t, move |t| t.connect(email, password)).await
-}
-
-#[tauri::command]
-async fn things_connect_from_things3(t: ThingsState<'_>) -> things::Res<things::ThingsStatus> {
-    things_blocking(&t, |t| t.connect_from_things3()).await
-}
-
-#[tauri::command]
-async fn things_disconnect(t: ThingsState<'_>) -> things::Res<things::ThingsStatus> {
-    things_blocking(&t, |t| t.disconnect()).await
-}
-
-#[tauri::command]
-async fn things_view(t: ThingsState<'_>) -> things::Res<things::ThingsView> {
-    things_blocking(&t, |t| Ok(t.view())).await
-}
-
-#[tauri::command]
-async fn things_refresh(t: ThingsState<'_>) -> things::Res<things::ThingsView> {
-    things_blocking(&t, |t| t.refresh()).await
-}
-
-#[tauri::command]
-async fn things_set_done(
-    t: ThingsState<'_>,
-    id: String,
-    done: bool,
-    base_rev: Option<u64>,
-) -> things::Res<things::ThingsView> {
-    things_blocking(&t, move |t| t.set_done(id, done, base_rev)).await
-}
-
-#[tauri::command]
-async fn things_set_checklist(
-    t: ThingsState<'_>,
-    id: String,
-    done: bool,
-    base_rev: Option<u64>,
-) -> things::Res<things::ThingsView> {
-    things_blocking(&t, move |t| t.set_checklist(id, done, base_rev)).await
-}
-
-#[tauri::command]
-async fn things_schedule(
-    t: ThingsState<'_>,
-    id: String,
-    when: String,
-    base_rev: Option<u64>,
-) -> things::Res<things::ThingsView> {
-    things_blocking(&t, move |t| t.schedule(id, when, base_rev)).await
-}
-
-#[tauri::command]
-async fn things_create(
-    t: ThingsState<'_>,
-    title: String,
-    evening: bool,
-    when: Option<String>,
-    notes: Option<String>,
-) -> things::Res<things::ThingsView> {
-    things_blocking(&t, move |t| t.create(title, evening, when, notes)).await
-}
-
-/// `deadline`: left out keeps it, null clears it, "YYYY-MM-DD" sets it.
-#[tauri::command]
-async fn things_update(
-    t: ThingsState<'_>,
-    id: String,
-    base_rev: Option<u64>,
-    title: Option<String>,
-    notes: Option<String>,
-    deadline: Option<Value>,
-) -> things::Res<things::ThingsView> {
-    let deadline = deadline.map(|d| d.as_str().map(str::to_string));
-    things_blocking(&t, move |t| t.update(id, base_rev, title, notes, deadline)).await
-}
-
-#[tauri::command]
-async fn things_set_trashed(
-    t: ThingsState<'_>,
-    id: String,
-    trashed: bool,
-    base_rev: Option<u64>,
-) -> things::Res<things::ThingsView> {
-    things_blocking(&t, move |t| t.set_trashed(id, trashed, base_rev)).await
-}
-
-#[tauri::command]
-async fn things_set_canceled(
-    t: ThingsState<'_>,
-    id: String,
-    canceled: bool,
-    base_rev: Option<u64>,
-) -> things::Res<things::ThingsView> {
-    things_blocking(&t, move |t| t.set_canceled(id, canceled, base_rev)).await
-}
-
-#[tauri::command]
-async fn things_add_checklist(t: ThingsState<'_>, task_id: String, title: String) -> things::Res<things::ThingsView> {
-    things_blocking(&t, move |t| t.add_checklist(task_id, title)).await
-}
-
-/// Weekly Review › Export PNG: asks where to save the image the page drew.
-#[tauri::command]
-async fn save_png(handle: AppHandle, name: String, data: String) -> Res<bool> {
-    use base64::Engine as _;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).map_err(|e| e.to_string())?;
-    if bytes.len() > 20_000_000 || !bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        return Err("That isn't a PNG image.".into());
-    }
-    let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(80).collect();
-    blocking(move || {
-        let mut dialog = rfd::FileDialog::new()
-            .set_title("Save weekly review")
-            .set_file_name(&name)
-            .add_filter("PNG image", &["png"]);
-        if let Some(window) = main_window(&handle) {
-            dialog = dialog.set_parent(&window);
-        }
-        let Some(path) = dialog.save_file() else { return Ok(false) };
-        integrity::write_file_atomic(&path, &bytes)?;
-        Ok(true)
-    })
-    .await
-}
-
-#[tauri::command]
-fn tray_set_recent(handle: AppHandle, items: Vec<tray::RecentActivity>) -> Res<()> {
-    tray::set_recent(&handle, items)
-}
-
-#[tauri::command]
-async fn things_open(id: String) -> Res<()> {
-    platform::open_things(&id)
-}
-
-#[tauri::command]
-async fn open_external(url: String) -> Res<()> {
-    platform::open_url(&url)
-}
-
-#[tauri::command]
-async fn app_close_ready(handle: AppHandle, app: Shared<'_>, result: Option<Value>) -> Res<bool> {
-    let app = app.inner().clone();
-    let result = result.unwrap_or(Value::Null);
-    // Windows is ending the session (F-02): the page has saved what it could. No dialog and
-    // no window close; Windows ends the process once WM_ENDSESSION returns.
-    if jsjson::truthy(result.get("sessionEnding")) {
-        app.log(&format!("session end: page saved={}", jsjson::truthy(result.get("saved"))));
-        app.session_done.store(true, Ordering::SeqCst);
-        return Ok(true);
-    }
-    if jsjson::truthy(result.get("cancelled")) {
-        app.close_pending.store(false, Ordering::SeqCst);
-        app.quit_requested.store(false, Ordering::SeqCst);
-        return Ok(false);
-    }
-    let Some(window) = main_window(&handle) else { return Ok(false) };
-    if jsjson::truthy(result.get("saved")) {
-        app.close_approved.store(true, Ordering::SeqCst);
-        app.close_pending.store(false, Ordering::SeqCst);
-        let _ = window.close();
-        return Ok(true);
-    }
-    let parent = hwnd(Some(&window));
-    let choice = blocking(move || {
-        Ok(platform::message_box(
-            parent,
-            Kind::Error,
-            "Chronus could not finish saving",
-            "Your latest changes may not be saved.",
-            "Keep Chronus open to retry the save, or close without saving those changes.",
-            &["Keep Chronus open", "Close without saving"],
-            0,
-            0,
-        ))
-    })
-    .await?;
-    if choice == 1 {
-        app.close_approved.store(true, Ordering::SeqCst);
-        app.close_pending.store(false, Ordering::SeqCst);
-        let _ = window.close();
-    } else {
-        app.close_pending.store(false, Ordering::SeqCst);
-        app.quit_requested.store(false, Ordering::SeqCst);
-    }
-    Ok(true)
-}
-
-/// Quits Chronus through the normal save-before-close handshake. The close
-/// button only hides the window to the tray; this is how the app really ends.
-pub(crate) fn request_quit(handle: &AppHandle) {
-    if let Some(app) = handle.try_state::<Arc<App>>() {
-        app.quit_requested.store(true, Ordering::SeqCst);
-    }
-    if let Some(window) = main_window(handle) {
-        let _ = window.show();
-        let _ = window.close();
-    }
-}
-
-// ---------- Google Drive ----------
-
-fn drive_err(error: drive::DriveError) -> String {
-    error.message
-}
-
-#[tauri::command]
-async fn drive_status(app: Shared<'_>) -> Res<Value> {
-    Ok(app.drive().status())
-}
-
-#[tauri::command]
-async fn drive_set_credentials(app: Shared<'_>, value: Value) -> Res<Value> {
-    let id = value.get("clientId").map(jsjson::js_string).unwrap_or_default();
-    let secret = value.get("clientSecret").map(jsjson::js_string).unwrap_or_default();
-    app.drive().set_credentials(&id, &secret).map_err(drive_err)
-}
-
-#[tauri::command]
-async fn drive_set_auto(app: Shared<'_>, enabled: bool) -> Res<Value> {
-    app.drive().set_auto_sync(enabled).map_err(drive_err)
-}
-
-#[tauri::command]
-async fn drive_connect(app: Shared<'_>) -> Res<Value> {
-    app.drive().connect().await.map_err(drive_err)
-}
-
-#[tauri::command]
-async fn drive_disconnect(app: Shared<'_>) -> Res<Value> {
-    app.drive().disconnect().await.map_err(drive_err)
-}
-
-#[tauri::command]
-async fn drive_sync(app: Shared<'_>, options: Option<Value>) -> Res<Value> {
-    let options = options.unwrap_or(Value::Null);
-    let interactive = jsjson::truthy(options.get("interactive"));
-    let push_only = jsjson::truthy(options.get("pushOnly"));
-    // Settings › Beta › Merge changes from both sides.
-    let merge = jsjson::truthy(options.get("merge"));
-    Ok(app.drive().sync(interactive, push_only, merge).await)
-}
-
-// ---------- Folder sync (Beta: Google Drive for desktop, no sign-in) ----------
-
-type FolderState<'a> = tauri::State<'a, Arc<folder_sync::FolderSync>>;
-
-#[tauri::command]
-async fn folder_sync_status(folder: FolderState<'_>) -> Res<Value> {
-    Ok(folder.status())
-}
-
-#[tauri::command]
-async fn folder_sync_set(folder: FolderState<'_>, path: Option<String>) -> Res<Value> {
-    let folder = Arc::clone(folder.inner());
-    blocking(move || folder.set_folder(path)).await
-}
-
-/// Lets the person pick the folder (Drive for desktop's "My Drive", or any synced folder).
-#[tauri::command]
-async fn folder_sync_pick(handle: AppHandle, folder: FolderState<'_>) -> Res<Value> {
-    let folder = Arc::clone(folder.inner());
-    blocking(move || {
-        let mut dialog = rfd::FileDialog::new().set_title("Choose the folder to sync Chronus through");
-        if let Some(start) =
-            folder_sync::suggest().and_then(|s| std::path::Path::new(&s).parent().map(|p| p.to_path_buf()))
-        {
-            dialog = dialog.set_directory(start);
-        }
-        if let Some(window) = main_window(&handle) {
-            dialog = dialog.set_parent(&window);
-        }
-        match dialog.pick_folder() {
-            Some(path) => folder.set_folder(Some(path.to_string_lossy().into_owned())),
-            None => Ok(folder.status()),
-        }
-    })
-    .await
-}
-
-#[tauri::command]
-async fn folder_sync_run(folder: FolderState<'_>, options: Option<Value>) -> Res<Value> {
-    let options = options.unwrap_or(Value::Null);
-    let (interactive, push_only, merge) = (
-        jsjson::truthy(options.get("interactive")),
-        jsjson::truthy(options.get("pushOnly")),
-        jsjson::truthy(options.get("merge")),
-    );
-    let folder = Arc::clone(folder.inner());
-    blocking(move || Ok(folder.sync(interactive, push_only, merge))).await
-}
-
-#[tauri::command]
-async fn folder_sync_open_conflicts(folder: FolderState<'_>) -> Res<String> {
-    let path = folder.conflicts_path.clone();
-    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    Ok(platform::open_path(&path).err().unwrap_or_default())
-}
-
-// ---------- Active-app suggestions (Beta) ----------
-
-type SenseState<'a> = tauri::State<'a, Arc<activity_sense::Sense>>;
-
-#[tauri::command]
-fn app_sense_set(sense: SenseState<'_>, enabled: bool) {
-    sense.set_enabled(enabled);
-}
-
-#[tauri::command]
-async fn app_sense_get(sense: SenseState<'_>, from: String, to: String) -> Res<Value> {
-    let sense = Arc::clone(sense.inner());
-    blocking(move || Ok(sense.between(&from, &to))).await
-}
-
-#[tauri::command]
-async fn app_sense_clear(sense: SenseState<'_>) -> Res<()> {
-    let sense = Arc::clone(sense.inner());
-    blocking(move || sense.clear()).await
-}
-
-// ---------- Recovery: what changed ----------
-
-/// Compares a recovery point with the tracker now (or with another recovery point).
-#[tauri::command]
-async fn recovery_compare(app: Shared<'_>, revision_id: String, against: Option<String>) -> Res<Value> {
-    let repo = app.repo.clone();
-    blocking(move || {
-        let mut repo = repo.lock().unwrap();
-        let (_, revision) = repo.resolve_revision(&revision_id)?;
-        let other = match against.filter(|a| !a.is_empty()) {
-            Some(id) => repo.resolve_revision(&id)?.1.payload,
-            None => repo.load()?.ok_or("There is no saved tracker to compare with.")?,
-        };
-        Ok(integrity::describe_changes(&revision.payload, &other))
-    })
-    .await
-}
-
-#[tauri::command]
-async fn drive_open_conflicts(app: Shared<'_>) -> Res<String> {
-    let path = app.drive().conflicts_path.clone();
-    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    Ok(platform::open_path(&path).err().unwrap_or_default())
-}
-
-struct DriveHost {
-    handle: AppHandle,
-    app: Arc<App>,
-    remote: SyncRemote,
-}
-
-/// Where the other copy lives, so the conflict dialog names it correctly.
-enum SyncRemote {
-    GoogleDrive,
-    Folder,
-}
-
-impl drive::Host for DriveHost {
-    fn repository(&self) -> Arc<Mutex<Repository>> {
-        self.app.repo.clone()
-    }
-    fn ask_conflict(&self, message: String, detail: String) -> usize {
-        let window = main_window(&self.handle);
-        let (title, use_remote) = match self.remote {
-            SyncRemote::GoogleDrive => ("Google Drive sync", "Use Google Drive version"),
-            SyncRemote::Folder => ("Folder sync", "Use sync folder version"),
-        };
-        platform::message_box(
-            hwnd(window.as_ref()),
-            Kind::Question,
-            title,
-            &message,
-            &detail,
-            &[use_remote, "Keep this computer’s version", "Decide later"],
-            0,
-            2,
-        )
-    }
-    fn focus_window(&self) {
-        if let Some(window) = main_window(&self.handle) {
-            if window.is_minimized().unwrap_or(false) {
-                let _ = window.unminimize();
-            }
-            let _ = window.set_focus();
-        }
-    }
-    fn advance_generation(&self) -> u64 {
-        self.app.generation.fetch_add(1, Ordering::SeqCst) + 1
-    }
-    fn on_applied(&self, generation: u64) {
-        let _ = self.handle.emit("drive:applied", json!({ "generation": generation }));
-    }
-    fn on_status(&self, status: Value) {
-        let _ = self.handle.emit("drive:status", status);
-    }
-    fn log(&self, message: &str) {
-        self.app.log(message);
-    }
-}
-
-// ---------- startup ----------
 
 /// Installer test builds only (`build-installer.ps1 -TestFlavor` sets
 /// CHRONUS_TEST_PROFILE when compiling): the data folder gets this name instead of
@@ -1434,9 +433,10 @@ pub fn run() {
             });
             tauri_app.manage(Arc::new(folder_sync::FolderSync::new(&app.data_dir, folder_host)));
             tauri_app.manage(activity_sense::Sense::start(app.data_dir.clone(), app.isolated));
-            let loaded = migrate_legacy_store(&app).and_then(|_| app.repo.lock().unwrap().load().map(|_| ()));
+            let loaded = migrate_legacy_store(&app)
+                .and_then(|_| app.repo.lock().unwrap().load().map(|_| ()).map_err(Into::into));
             if let Err(error) = loaded {
-                match prompt_for_recovery(&app, &error) {
+                match prompt_for_recovery(&app, &error.to_string()) {
                     Ok(true) => {}
                     Ok(false) => {
                         tauri_app.handle().exit(0);
@@ -1447,7 +447,7 @@ pub fn run() {
                             0,
                             Kind::Error,
                             "Chronus could not restore a recovery point",
-                            &recovery_error,
+                            &recovery_error.to_string(),
                             "",
                             &["OK"],
                             0,
@@ -1551,85 +551,85 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
-            store_load,
-            store_load_state,
-            store_load_history,
-            store_load_initial,
-            store_save,
-            store_save_raw,
-            recovery_list,
-            recovery_create,
-            recovery_keep_unsaved,
-            recovery_restore,
-            recovery_protect,
-            recovery_stats,
-            recovery_cleanup,
-            recovery_export_revision,
-            recovery_open_folder,
-            app_info,
-            idle_seconds,
-            set_quick_log_hotkey,
-            set_app_icon,
-            save_text,
-            open_text,
-            app_open_data_folder,
-            recovery_data_path,
-            app_version,
-            file_export,
-            file_import,
-            clipboard_read,
-            clipboard_write,
-            window_control,
-            app_set_appearance,
-            app_ready,
-            renderer_log,
-            open_external,
-            app_close_ready,
-            drive_status,
-            drive_set_credentials,
-            drive_set_auto,
-            drive_connect,
-            drive_disconnect,
-            drive_sync,
-            drive_open_conflicts,
-            folder_sync_status,
-            folder_sync_set,
-            folder_sync_pick,
-            folder_sync_run,
-            folder_sync_open_conflicts,
-            app_sense_set,
-            app_sense_get,
-            app_sense_clear,
-            recovery_compare,
-            gcal_status,
-            gcal_set_client,
-            gcal_connect,
-            gcal_disconnect,
-            gcal_calendars,
-            gcal_set_visible,
-            gcal_events,
-            things_status,
-            things_connect,
-            things_connect_from_things3,
-            things_disconnect,
-            things_view,
-            things_refresh,
-            things_set_done,
-            things_set_checklist,
-            things_schedule,
-            things_create,
-            things_update,
-            things_set_trashed,
-            things_set_canceled,
-            things_add_checklist,
-            things_open,
+            commands::store::store_load,
+            commands::store::store_load_state,
+            commands::store::store_load_history,
+            commands::store::store_load_initial,
+            commands::store::store_save,
+            commands::store::store_save_raw,
+            commands::recovery::recovery_list,
+            commands::recovery::recovery_create,
+            commands::recovery::recovery_keep_unsaved,
+            commands::recovery::recovery_restore,
+            commands::recovery::recovery_protect,
+            commands::recovery::recovery_stats,
+            commands::recovery::recovery_cleanup,
+            commands::recovery::recovery_export_revision,
+            commands::recovery::recovery_open_folder,
+            commands::app::app_info,
+            commands::app::idle_seconds,
+            commands::app::set_quick_log_hotkey,
+            commands::window::set_app_icon,
+            commands::files::save_text,
+            commands::files::open_text,
+            commands::files::app_open_data_folder,
+            commands::recovery::recovery_data_path,
+            commands::app::app_version,
+            commands::files::file_export,
+            commands::files::file_import,
+            commands::app::clipboard_read,
+            commands::app::clipboard_write,
+            commands::window::window_control,
+            commands::window::app_set_appearance,
+            commands::app::app_ready,
+            commands::app::renderer_log,
+            commands::app::open_external,
+            commands::app::app_close_ready,
+            commands::sync::drive_status,
+            commands::sync::drive_set_credentials,
+            commands::sync::drive_set_auto,
+            commands::sync::drive_connect,
+            commands::sync::drive_disconnect,
+            commands::sync::drive_sync,
+            commands::sync::drive_open_conflicts,
+            commands::sync::folder_sync_status,
+            commands::sync::folder_sync_set,
+            commands::sync::folder_sync_pick,
+            commands::sync::folder_sync_run,
+            commands::sync::folder_sync_open_conflicts,
+            commands::app::app_sense_set,
+            commands::app::app_sense_get,
+            commands::app::app_sense_clear,
+            commands::recovery::recovery_compare,
+            commands::calendar::gcal_status,
+            commands::calendar::gcal_set_client,
+            commands::calendar::gcal_connect,
+            commands::calendar::gcal_disconnect,
+            commands::calendar::gcal_calendars,
+            commands::calendar::gcal_set_visible,
+            commands::calendar::gcal_events,
+            commands::things::things_status,
+            commands::things::things_connect,
+            commands::things::things_connect_from_things3,
+            commands::things::things_disconnect,
+            commands::things::things_view,
+            commands::things::things_refresh,
+            commands::things::things_set_done,
+            commands::things::things_set_checklist,
+            commands::things::things_schedule,
+            commands::things::things_create,
+            commands::things::things_update,
+            commands::things::things_set_trashed,
+            commands::things::things_set_canceled,
+            commands::things::things_add_checklist,
+            commands::things::things_open,
             macrotrack::macro_load,
             macrotrack::macro_apply,
             macrotrack::macro_fetch,
             macrotrack::macro_usda_key,
             macrotrack::macro_open_app,
-            tray_set_recent,
-            save_png,
+            commands::app::tray_set_recent,
+            commands::files::save_png,
         ])
         .build(tauri::generate_context!());
     let tauri_app = match result {
@@ -1654,104 +654,4 @@ pub fn run() {
             }
         }
     });
-}
-
-/// Seconds since the last keyboard or mouse input anywhere in Windows.
-#[tauri::command]
-fn idle_seconds() -> u64 {
-    #[cfg(windows)]
-    unsafe {
-        use windows_sys::Win32::System::SystemInformation::GetTickCount;
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-        let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-        if GetLastInputInfo(&mut info) != 0 {
-            return (GetTickCount().wrapping_sub(info.dwTime) / 1000) as u64;
-        }
-    }
-    0
-}
-
-/// Save text (CSV export, phone summary) where the user picks. Only csv/html/txt.
-#[tauri::command]
-async fn save_text(handle: AppHandle, name: String, kind: String, text: String) -> Res<bool> {
-    let ext = match kind.as_str() {
-        "csv" => "csv",
-        "html" => "html",
-        _ => "txt",
-    };
-    if text.len() > 50_000_000 {
-        return Err("That's too large to save.".into());
-    }
-    let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "-_.".contains(*c)).take(80).collect();
-    blocking(move || {
-        let label = match ext {
-            "csv" => "CSV spreadsheet",
-            "html" => "Web page",
-            _ => "Text",
-        };
-        let mut dialog = rfd::FileDialog::new().set_title("Save").set_file_name(&name).add_filter(label, &[ext]);
-        if let Some(window) = main_window(&handle) {
-            dialog = dialog.set_parent(&window);
-        }
-        let Some(path) = dialog.save_file() else { return Ok(false) };
-        integrity::write_file_atomic(&path, text.as_bytes())?;
-        Ok(true)
-    })
-    .await
-}
-
-/// Pick a CSV file and return its text (read-only).
-#[tauri::command]
-async fn open_text(handle: AppHandle) -> Res<Option<String>> {
-    blocking(move || {
-        let mut dialog = rfd::FileDialog::new().set_title("Import CSV").add_filter("CSV spreadsheet", &["csv"]);
-        if let Some(window) = main_window(&handle) {
-            dialog = dialog.set_parent(&window);
-        }
-        let Some(path) = dialog.pick_file() else { return Ok(None) };
-        let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-        if meta.len() > 50_000_000 {
-            return Err("That file is too large.".into());
-        }
-        let bytes = fs::read(&path).map_err(|e| e.to_string())?;
-        Ok(Some(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string()))
-    })
-    .await
-}
-
-/// Use a PNG (base64, drawn by the UI from the chosen design) as the window
-/// and tray icon. The .exe's own icon doesn't change.
-#[tauri::command]
-fn set_app_icon(handle: AppHandle, png: String) -> Res<()> {
-    use base64::Engine as _;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(png.as_bytes()).map_err(|e| e.to_string())?;
-    if bytes.len() > 2_000_000 || !bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        return Err("That isn't a PNG image.".into());
-    }
-    let image = tauri::image::Image::from_bytes(&bytes).map_err(|e| e.to_string())?.to_owned();
-    if let Some(window) = main_window(&handle) {
-        window.set_icon(image.clone()).map_err(|e| e.to_string())?;
-    }
-    if let Some(tray) = handle.tray_by_id(tray::TRAY_ID) {
-        let _ = tray.set_icon(Some(image));
-    }
-    Ok(())
-}
-
-/// Turn the system-wide Ctrl+Alt+L quick-log shortcut on or off (Settings › General).
-#[tauri::command]
-fn set_quick_log_hotkey(handle: AppHandle, app: Shared<'_>, enabled: bool) -> Res<bool> {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-    // Test windows must never register a system-wide shortcut beside the real app.
-    if app.isolated || TEST_PROFILE.is_some() {
-        return Ok(false);
-    }
-    let gs = handle.global_shortcut();
-    let on = gs.is_registered("ctrl+alt+l");
-    if enabled && !on {
-        gs.register("ctrl+alt+l").map_err(|e| format!("Ctrl+Alt+L is in use by another app ({e})."))?;
-    } else if !enabled && on {
-        gs.unregister("ctrl+alt+l").map_err(|e| e.to_string())?;
-    }
-    Ok(gs.is_registered("ctrl+alt+l"))
 }
