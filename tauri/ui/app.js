@@ -320,6 +320,9 @@ function setRangeFromKeys(keys) {
   selectionCacheGrid = $('.time-grid');
   selectionCache = new Set(EditorState.selectionKeys(editorState, days, Core.SLOT_COUNT));
 }
+// The editor state lives in EditorState; these window properties let other scripts read and
+// set it by its old names. The setters are arrows whose return value is ignored.
+/* eslint-disable no-setter-return */
 Object.defineProperties(window, {
   selection: { configurable: false, get: selectionForCurrentGrid, set: value => setRangeFromKeys(value || []) },
   selectionBounds: {
@@ -390,6 +393,7 @@ Object.defineProperties(window, {
     set: value => dispatchEditor({ type: 'SET_HISTORY', value }),
   },
 });
+/* eslint-enable no-setter-return */
 editorState.editHistory = Core.createEditHistory(100);
 // Code → category, rebuilt whenever the category list is replaced or resized.
 let catMapSource = null,
@@ -968,40 +972,13 @@ function setActivePoint(point) {
   activePoint = point ? { row: Number(point.row), slot: Number(point.slot) } : null;
   paintSelection();
 }
-// Per-cell extras (Beta): planned code and project tag. Arrays are created only when needed.
+// Cell edits go through EditEngine (edit-engine.js): snapshot, apply, diff, validate, and roll
+// back on any error. These wrappers keep the names other scripts already call.
 function setCellExtras(day, index, plan, project) {
-  if (plan !== undefined && (plan !== null || Array.isArray(day.plan))) {
-    if (!Array.isArray(day.plan)) day.plan = Array(48).fill(null);
-    day.plan[index] = plan;
-  }
-  if (project !== undefined && (project !== null || Array.isArray(day.projects))) {
-    if (!Array.isArray(day.projects)) day.projects = Array(48).fill(null);
-    day.projects[index] = project;
-  }
+  EditEngine.setCellExtras(day, index, plan, project);
 }
 function snapshotKeys(keys) {
-  return [...new Set(keys)]
-    .map(key => {
-      const [date, raw] = String(key).split('|'),
-        day = dayByDate(date),
-        index = Number(raw);
-      return day && index >= 0 && index < Core.SLOT_COUNT
-        ? {
-            key,
-            day,
-            index,
-            before: {
-              slot: day.slots[index] ?? null,
-              secondarySlot: day.secondarySlots?.[index] ?? null,
-              note: day.notes[index] ?? null,
-              planned: Boolean(day.planned?.[index]),
-              plan: day.plan?.[index] ?? null,
-              project: day.projects?.[index] ?? null,
-            },
-          }
-        : null;
-    })
-    .filter(Boolean);
+  return EditEngine.snapshot(keys, dayByDate);
 }
 function updateHistoryControls() {
   const undo = $('#undo-edit'),
@@ -1011,73 +988,35 @@ function updateHistoryControls() {
 }
 function performEdit({ label, affectedKeys, apply, recordHistory = true, persist = true, saveMetadata = {} }) {
   if (closingInProgress) return [];
-  const snapshots = snapshotKeys(affectedKeys),
-    categoriesBefore = state.categories.map(category => ({ ...category }));
-  try {
-    apply(snapshots);
-    const changes = snapshots
-      .map(item => ({
-        key: item.key,
-        before: item.before,
-        after: {
-          slot: item.day.slots[item.index] ?? null,
-          secondarySlot: item.day.secondarySlots?.[item.index] ?? null,
-          note: item.day.notes[item.index] ?? null,
-          planned: Boolean(item.day.planned?.[item.index]),
-          plan: item.day.plan?.[item.index] ?? null,
-          project: item.day.projects?.[item.index] ?? null,
-        },
-      }))
-      .filter(
-        change =>
-          change.before.slot !== change.after.slot ||
-          change.before.secondarySlot !== change.after.secondarySlot ||
-          change.before.note !== change.after.note ||
-          change.before.planned !== change.after.planned ||
-          change.before.plan !== change.after.plan ||
-          change.before.project !== change.after.project,
-      );
-    for (const change of changes) {
-      if (change.after.slot !== null && change.after.slot !== undefined && !cat(change.after.slot))
-        throw new Error(`Edit contains unknown activity code “${change.after.slot}”.`);
-      if (
-        change.after.secondarySlot !== null &&
-        (!cat(change.after.secondarySlot) || !Core.validSecondary(change.after.slot, change.after.secondarySlot))
-      )
-        throw new Error('Edit contains an invalid secondary activity.');
-      if (change.after.note !== null && typeof change.after.note !== 'string')
-        throw new Error('Edit contains an invalid note.');
-      if (typeof change.after.planned !== 'boolean') throw new Error('Edit contains an invalid planned flag.');
-    }
-    const categoriesChanged = JSON.stringify(categoriesBefore) !== JSON.stringify(state.categories);
-    const changedKeys = new Set(changes.map(change => change.key));
-    for (const item of snapshots) if (changedKeys.has(item.key)) syncCell(item.day, item.index);
-    if (recordHistory && (changes.length || categoriesChanged))
-      Core.recordEdit(editHistory, {
-        label,
-        changes,
-        metadata: categoriesChanged
-          ? { categoriesBefore, categoriesAfter: state.categories.map(category => ({ ...category })) }
-          : null,
-      });
-    updateHistoryControls();
-    if (selection.size) paintSelectionShapes();
-    if (persist && (changes.length || categoriesChanged)) save('Saving…', saveMetadata);
-    window.ChronoBeta?.refreshAway();
-    return changes;
-  } catch (error) {
-    for (const item of snapshots) {
-      item.day.slots[item.index] = item.before.slot;
-      Core.ensureSecondarySlots(item.day)[item.index] = item.before.secondarySlot;
-      item.day.notes[item.index] = item.before.note;
-      item.day.planned[item.index] = item.before.planned;
-      setCellExtras(item.day, item.index, item.before.plan, item.before.project);
-    }
-    state.categories = categoriesBefore;
-    for (const item of snapshots) syncCell(item.day, item.index);
-    updateHistoryControls();
-    throw error;
-  }
+  return EditEngine.perform(
+    {
+      dayByDate,
+      isKnown: code => Boolean(cat(code)),
+      validSecondary: Core.validSecondary,
+      ensureSecondarySlots: Core.ensureSecondarySlots,
+      syncCell,
+      getCategories: () => state.categories,
+      setCategories: categories => {
+        state.categories = categories;
+      },
+      commit({ changes, categoriesChanged, categoriesBefore }) {
+        if (recordHistory && (changes.length || categoriesChanged))
+          Core.recordEdit(editHistory, {
+            label,
+            changes,
+            metadata: categoriesChanged
+              ? { categoriesBefore, categoriesAfter: EditEngine.copyCategories(state.categories) }
+              : null,
+          });
+        updateHistoryControls();
+        if (selection.size) paintSelectionShapes();
+        if (persist && (changes.length || categoriesChanged)) save('Saving…', saveMetadata);
+        window.ChronoBeta?.refreshAway();
+      },
+      onRollback: updateHistoryControls,
+    },
+    { affectedKeys, apply },
+  );
 }
 function editChanges(keys, mutate, label) {
   return performEdit({ label, affectedKeys: keys, apply: mutate, persist: false });
@@ -1447,7 +1386,6 @@ function finishFill() {
   const origin = { row: fill.source.top, slot: fill.source.left },
     target = { anchor: origin, current: fill.target },
     days = fill.days,
-    bounds = Core.selectionBounds(target.anchor, target.current),
     keys = Core.rectangleKeys(days, target.anchor, target.current);
   const changes = performEdit({
     label: 'Fill selection',
@@ -1461,92 +1399,16 @@ function finishFill() {
   if (changes.length) toast('Selection filled');
   return true;
 }
-const CLIPBOARD_PREFIX = 'CHRONO_CELLS_V2:',
-  LEGACY_CLIPBOARD_PREFIX = 'CHRONO_CELLS_V1:';
+// Cell copy and paste: the format and its checks live in cell-clipboard.js.
 function encodeClipboard(value) {
-  return `${CLIPBOARD_PREFIX}${JSON.stringify({ width: value.width, height: value.height, rows: value.rows, categories: value.categories || [] })}`;
+  return CellClipboard.encode(value);
 }
 function decodeClipboard(text) {
-  const raw = String(text || ''),
-    prefix = raw.startsWith(CLIPBOARD_PREFIX)
-      ? CLIPBOARD_PREFIX
-      : raw.startsWith(LEGACY_CLIPBOARD_PREFIX)
-        ? LEGACY_CLIPBOARD_PREFIX
-        : null;
-  if (prefix) {
-    try {
-      const value = JSON.parse(raw.slice(prefix.length));
-      if (!Array.isArray(value.rows) || !value.rows.length) return null;
-      if (value.categories !== undefined && !Array.isArray(value.categories)) return null;
-      // Clipboard text is untrusted: validate every field before it can reach state or markup.
-      const isCode = code => typeof code === 'string' || (typeof code === 'number' && Number.isFinite(code));
-      const colorPattern = /^#[\da-f]{6}$/i;
-      const categories = (value.categories || []).map(category => {
-        if (
-          !category ||
-          typeof category !== 'object' ||
-          !isCode(category.code) ||
-          !String(category.code).trim() ||
-          ['name', 'group', 'notes'].some(key => category[key] !== undefined && typeof category[key] !== 'string') ||
-          ['color', 'textColor'].some(
-            key => category[key] !== undefined && !colorPattern.test(String(category[key])),
-          ) ||
-          (category.active !== undefined && typeof category.active !== 'boolean')
-        )
-          throw new Error('Invalid clipboard activity');
-        const code = Core.normalizeCode(category.code);
-        return {
-          code,
-          name: category.name || code,
-          group: category.group || 'Other',
-          color: category.color || '#636366',
-          textColor: category.textColor || '#ffffff',
-          active: category.active !== false,
-          notes: category.notes || '',
-        };
-      });
-      if (new Set(categories.map(category => category.code)).size !== categories.length) return null;
-      const validCodes = new Set([
-        ...state.categories.map(category => category.code),
-        ...categories.map(category => category.code),
-      ]);
-      const rows = value.rows.map(row => {
-        if (!Array.isArray(row) || row.length > Core.SLOT_COUNT) throw new Error('Invalid clipboard row');
-        return row.map(cell => {
-          if (cell !== null && (!cell || typeof cell !== 'object' || Array.isArray(cell)))
-            throw new Error('Invalid clipboard cell');
-          const primary = cell?.slot,
-            secondary = prefix === CLIPBOARD_PREFIX ? cell?.secondarySlot : null;
-          if (
-            [primary, secondary].some(code => code != null && !isCode(code)) ||
-            (cell?.note != null && typeof cell.note !== 'string') ||
-            (cell?.planned != null && typeof cell.planned !== 'boolean' && cell.planned !== 0 && cell.planned !== 1)
-          )
-            throw new Error('Invalid clipboard cell values');
-          const slot = primary === '' || primary == null ? null : Core.normalizeCode(primary);
-          const secondarySlot = secondary === '' || secondary == null ? null : Core.normalizeCode(secondary);
-          if ((slot !== null && !validCodes.has(slot)) || (secondarySlot !== null && !validCodes.has(secondarySlot)))
-            throw new Error('Invalid clipboard activity assignment');
-          return { slot, secondarySlot, note: cell?.note ?? null, planned: Boolean(cell?.planned) };
-        });
-      });
-      let width = 0;
-      for (const row of rows) width = Math.max(width, row.length);
-      return width ? { width, height: rows.length, rows, categories } : null;
-    } catch {
-      return null;
-    }
-  }
-  const lines = raw.trim().split(/\r?\n/);
-  if (!raw.trim() || (!raw.includes('\t') && lines.length === 1)) return null;
-  const rows = lines.map(line =>
-    line.split('\t').map(value => {
-      const code = value.trim();
-      return { slot: code === '' ? null : cat(code) ? code : null, secondarySlot: null, note: null };
-    }),
-  );
-  const width = Math.max(0, ...rows.map(row => row.length));
-  return width ? { width, height: rows.length, rows } : null;
+  return CellClipboard.decode(text, {
+    knownCodes: state.categories.map(category => category.code),
+    isKnown: code => Boolean(cat(code)),
+    normalizeCode: Core.normalizeCode,
+  });
 }
 function systemClipboard() {
   try {
@@ -1629,8 +1491,7 @@ function fillSelection(direction = 'down', sourceOverride = null, targetOverride
     }
   }
   if (!target) target = targetOverride || base;
-  const b = Core.selectionBounds(target.anchor, target.current),
-    keys = Core.rectangleKeys(days, target.anchor, target.current),
+  const keys = Core.rectangleKeys(days, target.anchor, target.current),
     changes = performEdit({
       label: direction === 'right' ? 'Fill right' : 'Fill down',
       affectedKeys: keys,
@@ -2520,33 +2381,17 @@ function openCellContextMenu(event, cell) {
   );
   menu.querySelector('button:not([disabled])')?.focus({ preventScroll: true });
 }
+// Matching for the type-a-code popup lives in quick-entry.js.
+const quickRanker = () =>
+  window.ChronoAutocomplete ? (items, q, keys) => window.ChronoAutocomplete.rank(items, q, keys) : null;
 function quickMatches(query) {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
-  const active = state.categories.filter(c => c.active && c.code !== 'X');
-  if (window.ChronoAutocomplete) return window.ChronoAutocomplete.rank(active, q, c => [c.code, c.name]).slice(0, 6);
-  return active
-    .filter(c => c.code.toLowerCase().startsWith(q) || c.name.toLowerCase().includes(q))
-    .sort((a, b) => {
-      const score = c =>
-        c.code.toLowerCase() === q ? 0 : c.name.toLowerCase() === q ? 1 : c.code.toLowerCase().startsWith(q) ? 2 : 3;
-      return score(a) - score(b) || a.name.localeCompare(b.name);
-    })
-    .slice(0, 6);
+  return QuickEntry.matches(state.categories, query, quickRanker());
 }
-// "s+r" in the type-a-code popup means primary S with secondary R.
 function quickEntryParts(buffer) {
-  const plus = buffer.indexOf('+');
-  return plus < 0 ? { first: buffer, second: null } : { first: buffer.slice(0, plus), second: buffer.slice(plus + 1) };
+  return QuickEntry.parts(buffer);
 }
 function quickEntryPrimary(buffer) {
-  const { first } = quickEntryParts(buffer),
-    q = first.trim().toLowerCase();
-  return (
-    state.categories.find(c => c.active && c.code !== 'X' && c.code.toLowerCase() === q) ||
-    quickMatches(first)[0] ||
-    null
-  );
+  return QuickEntry.primary(state.categories, buffer, quickRanker());
 }
 function closeQuickEntry() {
   if (quickEntry?.timer) clearTimeout(quickEntry.timer);
@@ -2959,8 +2804,8 @@ function openNoteEditor(preferredScope) {
           ].join('\n')
         : shared,
       key = draftIndex ? `${draftKey}#${draftIndex}` : draftKey,
-      _next = draftIndex++,
       draft = sessionStorage.getItem(key);
+    draftIndex++;
     const act = noteActivity(section.keys);
     const head =
       scope === 'separate'
@@ -3491,7 +3336,6 @@ function renderDashboardV3() {
     coverage,
     focus,
     sleepHoursPerLoggedDay,
-    longestCompleteStreak,
     averageMood,
     averageEnergy,
     moodEntries,
@@ -3894,9 +3738,6 @@ document.addEventListener('click', e => {
     setPreference('totalsStrip', state.preferences.totalsStrip === false, { rerender: true });
 });
 function gridV3(days, { leading = '', monthDividers = true, earlierDays = 0, laterDays = 0, footer = '' } = {}) {
-  const zoom = state.preferences.timelineZoom,
-    today = localDateKey(),
-    railHidden = state.preferences.showActivityRail === false;
   const rows = gridRowsHTML(days, monthDividers);
   return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${leading}</div><div class="toolbar-group"><button class="button" id="jump-today" title="Scroll to today">Today</button><div class="segmented icon-segmented history-controls"><button id="undo-edit" title="Undo (${shortcutLabel('Mod+Z')})" aria-label="Undo" ${editHistory.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button id="redo-edit" title="Redo (${shortcutLabel(isMac ? 'Shift+Mod+Z' : 'Mod+Y')})" aria-label="Redo" ${editHistory.redo.length ? '' : 'disabled'}>${icon('redo')}</button></div>${state.preferences.autoFit === false ? `<label class="tl-zoom" title="Timeline zoom"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h4"/></svg><input type="range" id="grid-zoom" min="20" max="150" step="2" value="${state.preferences.timelineZoom}" aria-label="Timeline zoom"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg><span class="zoom-value">${state.preferences.timelineZoom}%</span></label>` : ''}</div><div class="toolbar-spacer"></div><div id="selection-summary" class="selection-summary" aria-live="polite"></div></div><div class="tracker-scroll" id="tracker-scroll"><div class="time-grid" role="grid" aria-label="Half-hour timeline"><div class="grid-head" role="row"><div class="day-head" aria-label="Weekday"></div><div class="date-head" aria-label="Date"></div>${slotLabels.map((l, i) => `<div class="time-head${i % 4 === 0 ? ' labeled' : ''}${i % 12 === 0 ? ' quarter' : ''}" title="${l}"><span>${timeAxisLabel(i)}</span></div>`).join('')}<div class="mood-head" title="Mood and energy"><span>Mood</span></div></div><div class="grid-body">${earlierDays ? `<div class="load-earlier" id="load-earlier"><button type="button" class="load-more" id="show-earlier">${moreDaysLabel(earlierDays, 'earlier')}</button></div>` : ''}${rows}${laterDays ? `<div class="load-later" id="load-later"><button type="button" class="load-more" id="show-later">${moreDaysLabel(laterDays, 'more')}</button></div>` : ''}</div></div></div>${footer}</section><div class="rail-resizer" id="rail-resizer" role="separator" aria-orientation="vertical" aria-label="Resize activities pane"></div><aside class="activity-rail" aria-label="Activities"><div class="rail-head"><div class="rail-title">Activities<button type="button" class="rail-close" data-rail-close title="Hide Activities" aria-label="Hide Activities"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div><label class="search-field">${icon('search', 14)}<input class="activity-search" id="rail-search" type="search" placeholder="Search" aria-label="Search activities"></label></div><div class="activity-list" id="rail-list">${groupedActivities()}</div><div class="rail-foot">Select time, then click an activity or type its code. Right-click for more.</div></aside></div>${picker()}`;
 }
@@ -4394,8 +4235,7 @@ function bindV3() {
         render();
       }),
   );
-  const visibleDays = visibleGridDays(),
-    grid = $('.time-grid');
+  const grid = $('.time-grid');
   if (grid) {
     grid.ondblclick = e => {
       const cell = e.target.closest('.slot') || document.elementFromPoint(e.clientX, e.clientY)?.closest('.slot');

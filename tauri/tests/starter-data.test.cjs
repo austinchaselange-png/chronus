@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Core = require('../ui/core.js');
 const FirstRun = require('../ui/first-run.js');
+const { functionSource } = require('./source.cjs');
 
 const starter = JSON.parse(fs.readFileSync(path.join(__dirname, '../ui/data/initial-data.json'), 'utf8'));
 
@@ -170,9 +171,6 @@ test('app.js shows the card only when no tracker was loaded, and saves the dismi
   const app = fs.readFileSync(path.join(__dirname, '../ui/app.js'), 'utf8');
   assert.match(app, /const storedTrackerFound = Boolean\(payload\)/);
   assert.match(app, /showFirstRunCard\(storedTrackerFound\)/);
-  const fn = app.slice(
-    app.indexOf('async function showFirstRunCard'),
-    app.indexOf('boot();', app.indexOf('async function showFirstRunCard')),
-  );
+  const fn = functionSource(app, 'showFirstRunCard');
   assert.match(fn, /welcomeDismissed = true;\s*save\(/);
 });

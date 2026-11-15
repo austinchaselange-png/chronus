@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../ui/beta-features.js'), 'utf8');
+const EditEngine = require('../ui/edit-engine.js');
 
 function fixture(start, days) {
   let now = +new Date(start),
@@ -150,39 +151,25 @@ function fixture(start, days) {
       await banner.handlers.click({ stopPropagation() {}, target: { closest: () => ({ dataset: { idle: value } }) } });
     },
     installEditPath() {
-      Object.assign(context, {
-        closingInProgress: false,
-        editHistory: {},
-        snapshotKeys(keys) {
-          return keys.map(key => {
-            const [date, index] = key.split('|'),
-              day = state.days.find(d => d.date === date);
-            return {
-              key,
-              day,
-              index: +index,
-              before: {
-                slot: day.slots[+index],
-                secondarySlot: null,
-                note: null,
-                planned: false,
-                plan: null,
-                project: null,
-              },
-            };
-          });
-        },
-        cat(code) {
-          return state.categories.find(c => c.code === code);
-        },
-        Core: { recordEdit() {} },
-        updateHistoryControls() {},
-        syncCell() {},
-        paintSelectionShapes() {},
-        save() {},
-      });
-      const app = fs.readFileSync(path.join(__dirname, '../ui/app.js'), 'utf8');
-      vm.runInContext(app.slice(app.indexOf('function performEdit('), app.indexOf('function editChanges(')), context);
+      // The real edit path: the same EditEngine the page uses, with this fixture's state.
+      context.performEdit = ({ affectedKeys, apply }) =>
+        EditEngine.perform(
+          {
+            dayByDate: date => state.days.find(d => d.date === date),
+            isKnown: code => state.categories.some(c => c.code === code),
+            validSecondary: () => true,
+            ensureSecondarySlots: day => (day.secondarySlots ||= Array(48).fill(null)),
+            syncCell() {},
+            getCategories: () => state.categories,
+            setCategories: categories => {
+              state.categories = categories;
+            },
+            commit() {
+              context.window.ChronoBeta?.refreshAway();
+            },
+          },
+          { affectedKeys, apply },
+        );
     },
   };
 }

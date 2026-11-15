@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const SaveRetry = require('../ui/save-retry.js');
+const { functionSource } = require('./source.cjs');
 
 // A fake clock: timers run only when the test advances time.
 function clock() {
@@ -115,7 +116,7 @@ test('app.js wires the retry into the save path and the page loads the module fi
   const app = fs.readFileSync(path.join(ui, 'app.js'), 'utf8');
   const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8');
   assert.ok(html.indexOf('save-retry.js') > 0 && html.indexOf('save-retry.js') < html.indexOf('src="app.js"'));
-  const persist = app.slice(app.indexOf('async function persistPendingSave'), app.indexOf('async function saveNow'));
+  const persist = functionSource(app, 'persistPendingSave');
   assert.match(persist, /saveRetry\.failed\(\)/);
   assert.match(persist, /saveRetry\.succeeded\(\)/);
 });

@@ -10,6 +10,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ui = path.join(__dirname, '../ui');
+const { functionSource, callSource } = require('./source.cjs');
 
 function loadBridge() {
   const listeners = {},
@@ -86,12 +87,9 @@ test('the bridge passes the session-end request through to the page', async () =
 
 test('the page answers a session end by saving, without dialogs or freezing input', () => {
   const app = fs.readFileSync(path.join(ui, 'app.js'), 'utf8');
-  const handler = app.slice(app.indexOf('Storage.onPrepareClose('), app.indexOf('if (preparingToClose) return;'));
+  const handler = callSource(app, 'Storage.onPrepareClose(');
   assert.match(handler, /request\?\.sessionEnding\)\s*\{?\s*await saveBeforeSessionEnd\(\)/);
-  const body = app.slice(
-    app.indexOf('async function saveBeforeSessionEnd'),
-    app.indexOf('async function reloadAfterDrivePull'),
-  );
+  const body = functionSource(app, 'saveBeforeSessionEnd');
   assert.match(body, /saveNow\(/);
   assert.match(body, /completeClose\(\{ saved, sessionEnding: true \}\)/);
   assert.doesNotMatch(body, /showDialog|confirmLeaveSettings|inert = true|closingInProgress = true/);
