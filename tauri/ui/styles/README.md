@@ -14,6 +14,7 @@ matters: a later rule wins over an earlier one of the same specificity.
 | `pages.css` | Overview, Insights, Month and Range, Weekly Review, and later page fixes |
 | `settings.css` | Settings layout |
 | `macrotrack-panel.css` | MacroTrack side panel (`mt-` classes) |
+| `forced-colors.css` | Windows High Contrast: keeps activity colours, marks state with Highlight |
 
 These were one 13,842-line `app.css`, split at its own section banners without changing a
 rule. `node tauri/tests/readme-shots.mjs --all --out <dir>` captures every page, Settings

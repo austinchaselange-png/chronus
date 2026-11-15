@@ -1,0 +1,89 @@
+/* =========================================================================
+   Windows High Contrast (forced colours). Audit 2026-11-14, #16.
+   Windows swaps every colour for a handful of system colours. Without these
+   rules the Timeline was blank: activity colours, list swatches, chart bars
+   and the selection all disappeared, and the selected page in the sidebar
+   looked like the others.
+   Activity colours are data, like a chart's series, so they keep their
+   colours. Everything that marks state (selection, focus, the current page,
+   a switch that is on) uses the system Highlight colour.
+   ========================================================================= */
+@media (forced-colors: active) {
+  /* Activity and group colours: Timeline, Month and Range cells, swatches and
+     dots in lists, and the bars on Overview, Insights, Weekly Review and the
+     sidebar tiles (which set their colour inline). */
+  .time-grid .slot.filled,
+  .swatch,
+  .group-dot,
+  .qf-dot,
+  .cal-swatch,
+  [style*='background'] {
+    forced-color-adjust: none;
+  }
+
+  /* Empty cells keep a faint frame, so the grid still reads as a grid. */
+  .time-grid .slot:not(.filled) {
+    outline: 1px solid GrayText;
+    outline-offset: -2px;
+  }
+
+  /* Selection: drawn with a box-shadow, which forced colours removes. */
+  .sel-shape {
+    forced-color-adjust: none;
+    background: transparent;
+    box-shadow: none;
+    outline: 3px solid Highlight;
+    outline-offset: -1px;
+  }
+
+  .time-grid .slot:focus-visible,
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+
+  /* The current page in the sidebar, the open Settings tab and the chosen
+     option in a segmented control. */
+  /* :root raises these above the themed rules they replace (e.g. .sidebar
+     .nav-button.active); they still use only system colours. */
+  :root .sidebar .nav-button[aria-current='page'],
+  :root .segmented button.active,
+  :root [role='tab'][aria-selected='true'],
+  :root [role='radio'][aria-checked='true'] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+  }
+  :root .sidebar .nav-button[aria-current='page'] svg {
+    color: HighlightText;
+    stroke: HighlightText;
+  }
+
+  /* Switches: on is Highlight, off is an outlined track. */
+  input.switch {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+  }
+  input.switch::after {
+    background: ButtonText;
+  }
+  input.switch:checked {
+    border-color: Highlight;
+    background: Highlight;
+  }
+  input.switch:checked::after {
+    background: HighlightText;
+  }
+
+  /* Caption buttons: Close keeps its meaning without the red. */
+  .wc:hover,
+  .wc:focus-visible {
+    color: HighlightText;
+    background: Highlight;
+  }
+
+  /* Primary buttons stand out from the others. */
+  .button.primary {
+    border: 2px solid ButtonText;
+  }
+}

@@ -337,6 +337,28 @@ await step(
   v => v === 'ok' || v === 'before the day starts',
 );
 
+// Audit 2026-11-14, #16: every control in Settings has an accessible name (its own label,
+// or the row label that form-labels.js links), and the Timeline's focusable cell is named.
+await step(
+  'settings controls are named',
+  `const name = el => { const by = el.getAttribute('aria-labelledby'); if (by) return by.split(' ').map(id => document.getElementById(id)?.textContent || '').join(' ').trim(); return (el.getAttribute('aria-label') || el.closest('label')?.textContent || (el.id && document.querySelector('label[for="' + el.id + '"]')?.textContent) || '').trim(); }; const missing = []; for (const tab of ['general', 'timeline', 'goals', 'activities', 'sidebar', 'accounts', 'data', 'recurring', 'beta', 'about']) { await openSettings(tab); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); for (const el of document.querySelectorAll('[data-pane="' + tab + '"]:not([hidden]) .form-control :is(input:not([type="hidden"]), select, textarea)')) if (!name(el)) missing.push(tab + ':' + (el.id || el.className)); } return missing.length ? missing.join(', ') : 'ok'`,
+  v => v === 'ok',
+);
+await step(
+  'focused timeline cell is named',
+  `await switchView('tracker'); await new Promise(r => setTimeout(r, 200)); const cell = document.querySelector('.time-grid .slot[tabindex="0"]'); return cell?.getAttribute('aria-label') || 'none'`,
+  v => /\d{1,2}:\d{2}\s?(AM|PM)/i.test(v),
+);
+// Windows High Contrast: activity colours stay, and the selection gets a Highlight outline
+// (it was a box-shadow, which forced colours removes).
+await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+await step(
+  'high contrast keeps activity colours and shows the selection',
+  `await switchView('tracker'); const filled = document.querySelector('.time-grid .slot.filled'); const day = filled.dataset.key.split('|')[0]; await selectSlots(day, 0, 3); await new Promise(r => setTimeout(r, 200)); const cs = getComputedStyle(filled); const shape = document.querySelector('.sel-shape'); const out = shape && getComputedStyle(shape); return JSON.stringify({ adjust: cs.forcedColorAdjust, shape: out ? out.outlineStyle + ' ' + out.outlineWidth : 'none' })`,
+  v => v === JSON.stringify({ adjust: 'none', shape: 'solid 3px' }),
+);
+await send('Emulation.setEmulatedMedia', { features: [] });
+
 ws.close();
 browser.kill();
 server.close();
