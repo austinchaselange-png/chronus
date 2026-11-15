@@ -1146,6 +1146,16 @@ then note dot, planned stripes and the split diagonal inside the block. */
   --block: color-mix(in srgb, var(--cell-color) 70%, var(--grid-bg));
 }
 
+/* A split cell is painted by its diagonal alone. With the primary colour as a base layer
+   under it, each layer anti-aliased the rounded edge on its own, and at 125 % or 150 %
+   display scaling the primary showed through as a thin fringe along the secondary half's
+   bottom and right edges. The diagonal already covers the whole block. */
+.time-grid .slot.filled.split,
+.time-grid .slot.filled.split:hover,
+.time-grid .slot.filled.split.preplanned {
+  --block: transparent;
+}
+
 /* Codes (Settings → Show activity codes) */
 .time-grid .slot.split {
   flex-direction: column;
