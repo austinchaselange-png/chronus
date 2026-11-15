@@ -59,6 +59,28 @@
     stroke: HighlightText;
   }
 
+  /* Accent colour choices are colours to pick from, so they keep them. */
+  .accent-swatch {
+    forced-color-adjust: none;
+    border: 1px solid ButtonText;
+  }
+  .accent-swatch.active {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  /* Sliders (text size, timeline zoom): a GrayText track and a ButtonText thumb. */
+  input[type='range'] {
+    forced-color-adjust: none;
+  }
+  input[type='range']::-webkit-slider-runnable-track {
+    background: GrayText;
+  }
+  input[type='range']::-webkit-slider-thumb {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+  }
+
   /* Switches: on is Highlight, off is an outlined track. */
   input.switch {
     border: 1px solid ButtonText;
