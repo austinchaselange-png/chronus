@@ -10,8 +10,10 @@
 #     kept as Chrono.previous.exe), and points Start menu, desktop and taskbar
 #     shortcuts that ran Chrono from the build folder at the installed copy.
 #  4. Starts Chrono and checks it loaded and the tracker is unchanged.
+# The default is where the README's build command puts the exe. (It used to be an older
+# second build folder, so a fresh build could be skipped and the older one installed.)
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot 'src-tauri\target-release-2.4\release\Chrono.exe'),
+    [string]$Exe = (Join-Path $PSScriptRoot 'src-tauri\target\release\Chrono.exe'),
     [switch]$FullBackup
 )
 $ErrorActionPreference = 'Stop'
@@ -24,6 +26,8 @@ $backup = Join-Path (Split-Path $PSScriptRoot -Parent) "install-backups\$stamp"
 
 function Step($text) { Write-Host "-> $text" -ForegroundColor Cyan }
 if (-not (Test-Path $Exe)) { throw "No build found at $Exe. Build first: cargo build --release --bin Chrono" }
+$built = Get-Item $Exe
+Step "Installing $($built.FullName), built $($built.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))"
 
 # 1. close politely
 $remaining = @(Get-Process Chrono -ErrorAction SilentlyContinue)
@@ -59,7 +63,10 @@ if (@(Get-Process Chrono -ErrorAction SilentlyContinue).Count -gt 0) {
 # 2. back up
 Step "Backing up to $backup"
 New-Item -ItemType Directory -Force "$backup\data", "$backup\app" | Out-Null
-foreach ($f in 'time-tracker.json', 'calendar-account.dat', 'calendar-cache.json', 'things-account.dat', 'drive-sync.json', 'startup.log') {
+# Every file Chronus keeps in its data folder (recovery points too with -FullBackup).
+foreach ($f in 'time-tracker.json', 'calendar-account.dat', 'calendar-cache.json', 'things-account.dat',
+    'drive-sync.json', 'drive-base.json', 'folder-sync.json', 'folder-base.json', 'app-activity.dat',
+    'window-state.json', 'startup.log') {
     if (Test-Path "$data\$f") { Copy-Item "$data\$f" "$backup\data\$f" }
 }
 if ($FullBackup -and (Test-Path "$data\backups")) { Copy-Item "$data\backups" "$backup\data" -Recurse }
