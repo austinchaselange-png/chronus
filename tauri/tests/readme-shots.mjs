@@ -282,9 +282,9 @@ await shot('timeline-dark');
 await theme('light');
 await view('tracker');
 await shot('timeline-light');
-// Overview is left out until it handles trackers without a "Productive" group: with the
-// starter activities it shows 0 h productive and the same day as most and least productive.
 await theme('dark');
+await view('dashboard');
+await shot('overview-dark');
 await view('analysis');
 await shot('insights-dark');
 await view('review');

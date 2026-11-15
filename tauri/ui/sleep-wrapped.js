@@ -187,7 +187,7 @@
   function wrappedHTML() {
     const w = wrappedData(wrappedYear);
     const monthName = i => new Date(w.year, i, 1).toLocaleDateString(undefined, { month: 'long' });
-    const head = `<header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-red)">${icon('flagUp', 18)}</span>${w.year} Wrapped</h1><div class="page-sub">Your year in Chronus</div></div><div class="toolbar"><div class="segmented icon-segmented"><button data-wrapped-year="${w.year - 1}" aria-label="Previous year">${icon('chevronLeft')}</button><button data-wrapped-year="${w.year + 1}" aria-label="Next year" ${w.year >= new Date().getFullYear() ? 'disabled' : ''}>${icon('chevronRight')}</button></div><button class="button" id="wrapped-close">Back to review</button><button class="button primary" id="wrapped-export">Export image…</button></div></header>`;
+    const head = `<header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-red)">${icon('calendarCheck', 18)}</span>${w.year} Wrapped</h1><div class="page-sub">Your year in Chronus</div></div><div class="toolbar"><div class="segmented icon-segmented"><button data-wrapped-year="${w.year - 1}" aria-label="Previous year">${icon('chevronLeft')}</button><button data-wrapped-year="${w.year + 1}" aria-label="Next year" ${w.year >= new Date().getFullYear() ? 'disabled' : ''}>${icon('chevronRight')}</button></div><button class="button" id="wrapped-close">Back to review</button><button class="button primary" id="wrapped-export">Export image…</button></div></header>`;
     if (!w.total)
       return `<div class="page page-overview page-wrapped">${head}${emptyPageCard(`Nothing logged in ${w.year}`, 'Wrapped fills in as you log time.', '')}</div>`;
     const maxM = Math.max(1, ...w.months);

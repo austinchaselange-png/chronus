@@ -117,6 +117,21 @@
       })
       .filter(group => group.value > 0)
       .sort((a, b) => b.value - a.value);
+    // What the Overview's second ring and its day highlights measure. A group named
+    // "Productive" (older trackers) wins; otherwise the biggest waking group, because the
+    // starter activities have no "Productive" group and a ring stuck at 0 % says nothing.
+    const productiveCodes = categories.filter(category => category.group === 'Productive').map(c => c.code);
+    const biggestAwake = groups.find(group => group.label !== 'Sleep' && group.label !== 'Excluded');
+    const focus = productiveCodes.length
+      ? { label: 'Productive', productive: true, codes: productiveCodes, hours: productiveHours }
+      : biggestAwake
+        ? {
+            label: biggestAwake.label,
+            productive: false,
+            codes: categories.filter(category => category.group === biggestAwake.label).map(c => c.code),
+            hours: biggestAwake.value,
+          }
+        : null;
 
     const participationSummary = participation(core, days, categories, now, true);
     return {
@@ -127,6 +142,7 @@
       completeDays,
       coverage: days.length ? (hours / (days.length * 24)) * 100 : 0,
       productiveHours,
+      focus,
       sleepHours,
       sleepHoursPerLoggedDay: sleepHours / (loggedDays.length || 1),
       longestCompleteStreak: core.longestCompleteStreak(days),

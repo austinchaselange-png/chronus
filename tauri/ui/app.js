@@ -48,6 +48,9 @@ const ICONS = {
   notes:
     '<g transform="scale(.6667)" stroke-width="2"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></g>',
   flagUp: '<g transform="scale(.6667)" stroke-width="2"><path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/></g>',
+  // Same drawing as Weekly Review's sidebar icon (index.html), so the page header matches it.
+  calendarCheck:
+    '<g transform="scale(.6667)" stroke-width="2"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M3.5 9.5h17M8 3v3M16 3v3M7.5 15.5l2.5 2 5-5"/></g>',
   plus: '<path d="M8 3.25v9.5M3.25 8h9.5"/>',
   layers: '<rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M2.9 13.1 13.1 2.9"/>',
   minusCircle: '<circle cx="8" cy="8" r="5.75"/><path d="M5.5 8h5"/>',
@@ -3476,7 +3479,7 @@ function renderDashboardV3() {
     loggedDays,
     completeDays,
     coverage,
-    productiveHours,
+    focus,
     sleepHoursPerLoggedDay,
     longestCompleteStreak,
     averageMood,
@@ -3488,7 +3491,7 @@ function renderDashboardV3() {
   } = report;
   const sleep = report.sleepHours || 0,
     awake = hours - sleep,
-    productiveShare = awake > 0 ? Math.min(1, productiveHours / awake) : 0;
+    focusShare = focus && awake > 0 ? Math.min(1, focus.hours / awake) : 0;
   const range = days.length ? dateLabel(days[0].date) + ' – ' + dateLabel(days.at(-1).date) : '';
   const spanDays = days.length ? Math.round((dateObj(days.at(-1).date) - dateObj(days[0].date)) / 86400000) + 1 : 0,
     missingDates = Math.max(0, spanDays - days.length);
@@ -3607,7 +3610,7 @@ function renderDashboardV3() {
       completeDays === 1 ? 'day' : 'days',
       'complete of ' + days.length + (missingDates ? ' · ' + missingDates + ' missing' : ''),
     ) +
-    ring('Productive', productiveShare, productiveHours.toFixed(1), 'h', 'of waking time') +
+    ring(focus ? esc(focus.label) : 'Productive', focusShare, (focus?.hours || 0).toFixed(1), 'h', 'of waking time') +
     small(
       'Sleep',
       sleepHoursPerLoggedDay.toFixed(1),
@@ -3638,8 +3641,9 @@ function renderDashboardV3() {
         : 'No check-ins yet',
       spark(lastDays.map(d => (typeof d.mood === 'number' ? d.mood : null))),
     );
-  // Highlights: most and least productive day, and where most waking time went.
-  const prodCodes = new Set(state.categories.filter(c => c.group === 'Productive').map(c => c.code));
+  // Highlights: the days with the most and least time in the focus group (productive
+  // time, or the biggest waking group), and where most waking time went.
+  const prodCodes = new Set(focus ? focus.codes : []);
   const sleepCodes = new Set(
     state.categories.filter(c => c.group === 'Sleep' || /sleep/i.test(c.name)).map(c => c.code),
   );
@@ -3647,7 +3651,12 @@ function renderDashboardV3() {
     .filter(d => d.slots.some(v => v && v !== 'X'))
     .map(d => ({ date: d.date, h: d.slots.filter(v => prodCodes.has(v)).length / 2 }));
   const most = prodDays.reduce((m, d) => (!m || d.h > m.h ? d : m), null),
-    least = prodDays.reduce((m, d) => (!m || d.h < m.h ? d : m), null);
+    least = prodDays.reduce((m, d) => (!m || d.h < m.h ? d : m), null),
+    // One day is never both; with no spread (every day equal) there is no "least".
+    hasLeast = least && most && least.date !== most.date && least.h < most.h;
+  const focusTitle = (word, label) =>
+    focus?.productive ? word + ' productive day' : word + ' time on ' + esc(label || '');
+  const focusUnit = focus?.productive ? ' h productive' : ' h';
   const awakeTop = activities.find(x => !sleepCodes.has(x.code) && !/sleep/i.test(x.label));
   const weekday = d => esc(dateObj(d).toLocaleDateString(undefined, { weekday: 'long' }));
   const hl = (label, value, sub) =>
@@ -3658,29 +3667,34 @@ function renderDashboardV3() {
     '</div><div class="ov-foot">' +
     sub +
     '</div></div>';
-  const highlights = prodDays.length
-    ? '<section class="panel ovl"><div class="panel-head"><h2>Highlights</h2></div><div class="ovl-grid">' +
-      hl(
-        'Most productive day',
-        weekday(most.date),
-        dateLabel(most.date) + ' · ' + most.h.toFixed(1) + ' h productive',
-      ) +
-      hl(
-        'Least productive day',
-        prodDays.length > 1 ? weekday(least.date) : '—',
-        prodDays.length > 1 ? dateLabel(least.date) + ' · ' + least.h.toFixed(1) + ' h productive' : '',
-      ) +
-      hl(
-        'Most waking time on',
-        awakeTop
-          ? '<span class="swatch" style="background:' + uiColor(awakeTop.color) + '"></span>' + esc(awakeTop.label)
-          : '—',
-        awakeTop
-          ? awakeTop.value.toFixed(1) + ' h · ' + Math.round((awakeTop.value / (awake || 1)) * 100) + '% of waking time'
-          : '',
-      ) +
-      '</div></section>'
-    : '';
+  const hasMost = focus && most && most.h > 0;
+  const highlights =
+    prodDays.length && focus
+      ? '<section class="panel ovl"><div class="panel-head"><h2>Highlights</h2></div><div class="ovl-grid">' +
+        hl(
+          focusTitle('Most', focus.label),
+          hasMost ? weekday(most.date) : '—',
+          hasMost ? dateLabel(most.date) + ' · ' + most.h.toFixed(1) + focusUnit : '',
+        ) +
+        hl(
+          focusTitle('Least', focus.label),
+          hasLeast ? weekday(least.date) : '—',
+          hasLeast ? dateLabel(least.date) + ' · ' + least.h.toFixed(1) + focusUnit : '',
+        ) +
+        hl(
+          'Top waking activity',
+          awakeTop
+            ? '<span class="swatch" style="background:' + uiColor(awakeTop.color) + '"></span>' + esc(awakeTop.label)
+            : '—',
+          awakeTop
+            ? awakeTop.value.toFixed(1) +
+                ' h · ' +
+                Math.round((awakeTop.value / (awake || 1)) * 100) +
+                '% of waking time'
+            : '',
+        ) +
+        '</div></section>'
+      : '';
   const moodPanel = moodPoints.length
     ? '<section class="panel"><div class="panel-head"><h2>Mood trend</h2><span class="panel-meta">' +
       moodEntries +

@@ -76,7 +76,7 @@ function renderPeriodReview() {
   const Cap = mode === 'month' ? 'Month' : 'Year';
   const head =
     '<header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-red)">' +
-    icon('flagUp', 18) +
+    icon('calendarCheck', 18) +
     '</span>' +
     (mode === 'month' ? 'Monthly' : 'Yearly') +
     ' Review</h1><div class="page-sub">' +
@@ -420,7 +420,7 @@ function renderReviewV3() {
   if (!total)
     return (
       '<div class="page page-overview page-review"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-red)">' +
-      icon('flagUp', 18) +
+      icon('calendarCheck', 18) +
       '</span>Weekly Review</h1><div class="page-sub">' +
       esc(title) +
       ' · ' +
@@ -448,7 +448,7 @@ function renderReviewV3() {
   );
   return (
     '<div class="page page-overview page-review"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-red)">' +
-    icon('flagUp', 18) +
+    icon('calendarCheck', 18) +
     '</span>Weekly Review</h1><div class="page-sub">' +
     esc(title) +
     ' · ' +
