@@ -945,7 +945,7 @@
      Drag a page in the sidebar to move it, as in a Mac source list: it lifts,
      the others slide aside, and it settles into the gap. Section labels stay put
      but pages can cross them. Alt+↑/↓ moves the focused page. The order is kept
-     in preferences.sidebarOrder; Ctrl+1…6 stay tied to their pages. */
+     in preferences.sidebarOrder; Ctrl+1…8 stay tied to their pages. */
   const nav = $('.side-nav');
   const tokenOf = el => (el.matches('.nav-button') ? el.dataset.view : `label:${el.textContent.trim()}`);
   const movable = () => [...nav.children].filter(el => el.matches('.nav-button, .side-label'));

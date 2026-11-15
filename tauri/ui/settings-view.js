@@ -214,9 +214,9 @@ function sidebarTileRowsHTML() {
 const SIDEBAR_PAGES = [
   ['monthly', 'Month', 'Ctrl+2'],
   ['range', 'Range', 'Ctrl+3'],
-  ['events', 'Upcoming', 'Ctrl+6'],
-  ['dashboard', 'Overview', 'Ctrl+4'],
-  ['analysis', 'Insights', 'Ctrl+5'],
+  ['events', 'Upcoming', 'Ctrl+4'],
+  ['dashboard', 'Overview', 'Ctrl+5'],
+  ['analysis', 'Insights', 'Ctrl+6'],
   ['notes', 'Notes', 'Ctrl+7'],
   ['review', 'Weekly Review', 'Ctrl+8'],
 ];

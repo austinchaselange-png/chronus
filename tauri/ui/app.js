@@ -5697,8 +5697,8 @@ const SHORTCUTS = [
   [
     'Views',
     [
-      ['Mod+1 … Mod+5', 'Timeline, Month, Range, Overview, Insights'],
-      ['Mod+6 · Mod+7 · Mod+8', 'Upcoming · Notes · Weekly Review'],
+      ['Mod+1 … Mod+4', 'Timeline, Month, Range, Upcoming'],
+      ['Mod+5 … Mod+8', 'Overview, Insights, Notes, Weekly Review'],
       ['Mod+K', 'Quick Find'],
       ['Mod+,', 'Settings'],
       ['?', 'This list'],
@@ -5803,7 +5803,9 @@ function showShortcuts() {
   });
   scrim.querySelector('[data-close]').focus({ preventScroll: true });
 }
-const VIEW_ORDER = ['tracker', 'monthly', 'range', 'dashboard', 'analysis', 'events', 'notes', 'review'];
+// Ctrl+1 … Ctrl+8, in the sidebar's default order (Settings › Sidebar can reorder the pages;
+// each page keeps its number).
+const VIEW_ORDER = ['tracker', 'monthly', 'range', 'events', 'dashboard', 'analysis', 'notes', 'review'];
 // Timeline and Range render recent days first; earlier days load as you scroll toward them,
 // with the scroll position anchored so nothing jumps.
 // About one screen of days paints first; earlier weeks are added just after, in place.
