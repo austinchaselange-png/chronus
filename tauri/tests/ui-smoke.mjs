@@ -322,6 +322,13 @@ await step(
   `state.preferences.sidebarTiles = ['today','week','upcoming','now','month','sleep','streak','goals','things','macro']; window.ChronoGlance.refresh(); await new Promise(r => setTimeout(r, 300)); return document.querySelectorAll('#side-glance .sg-tile').length`,
   n => n >= 9,
 );
+// Audit 2026-11-14, #7: the Today tile and the unlogged-time note measure the same span,
+// so logged + unlogged adds up to the tile's "of the N h since …".
+await step(
+  'today tile and unlogged note agree',
+  `state.preferences.gapNudge = true; try { sessionStorage.removeItem('chrono.nudge'); } catch {} window.ChronoGlance.refresh(); await new Promise(r => setTimeout(r, 300)); const t = document.querySelector('[data-tile="today"]'); const span = t?.querySelector('.sg-sub')?.textContent.match(/of the ([0-9.]+) h since/); const sub = t?.querySelector('.sg-sub')?.textContent || ''; if (!span) return /day starts at/.test(sub) ? 'before the day starts' : 'no span: ' + sub; const logged = parseFloat(t.querySelector('.sg-big').textContent), n = document.querySelector('.sg-nudge b'), unlogged = n ? parseFloat(n.textContent) : 0, total = parseFloat(span[1]); return (n ? logged + unlogged === total : total - logged < 1.5) ? 'ok' : logged + ' + ' + unlogged + ' vs ' + total`,
+  v => v === 'ok' || v === 'before the day starts',
+);
 
 ws.close();
 browser.kill();

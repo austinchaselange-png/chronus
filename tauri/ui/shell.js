@@ -176,6 +176,28 @@
     const wake = last ? last.wake - 24 : avgWake;
     return { hours: Math.max(6, Math.min(22, bed - wake)), bed, wake, sleep, nights: nights.length };
   }
+  // Where today starts for the Today tile and the unlogged-time note, so the two always
+  // agree (audit 2026-11-14, #7): when you woke (last night's logged sleep, else the
+  // average of the last week), or 8 AM when neither is known. Anything other than sleep
+  // logged before that moves the start earlier. Returns a half-hour slot index.
+  function dayStartSlot(s, byDate, today) {
+    const sleep = new Set(
+      (s.categories || [])
+        .filter(c => c.code !== 'X' && (/sleep/i.test(c.group) || /sleep/i.test(c.name)))
+        .map(c => c.code),
+    );
+    let wake = 8;
+    if (sleep.size) {
+      const last = nightOf(byDate, addDays(today, -1), sleep);
+      const average = last ? null : wakingDay(s, byDate, today);
+      if (last) wake = last.wake - 24;
+      else if (average) wake = average.wake;
+    }
+    let from = Math.max(0, Math.min(47, Math.round(wake * 2)));
+    const firstAwake = (byDate.get(today)?.slots || []).findIndex(v => v && v !== 'X' && !sleep.has(v));
+    if (firstAwake >= 0 && firstAwake < from) from = firstAwake;
+    return from;
+  }
   const TILE_IDS = ['today', 'week', 'upcoming', 'now', 'month', 'sleep', 'streak', 'goals', 'things', 'macro'];
   const DEFAULT_TILES = ['today', 'week', 'upcoming'];
   function tileOrder(s) {
@@ -229,20 +251,25 @@
     const categories = new Map((s.categories || []).map(c => [c.code, c]));
     const elapsedToday = now.getHours() + now.getMinutes() / 60;
 
-    const todaySlots = loggedSlots(byDate.get(today));
-    const loggedToday = todaySlots.length / 2;
-    const counts = new Map();
-    for (const code of todaySlots) counts.set(code, (counts.get(code) || 0) + 1);
-    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-    const waking = wakingDay(s, byDate, today);
-    const awakeLogged = waking ? todaySlots.filter(code => !waking.sleep.has(code)).length / 2 : 0;
+    // Today so far: from the day's start to the last finished half-hour, the same span the
+    // unlogged-time note counts, so logged + unlogged always adds up to it.
+    const dayFrom = dayStartSlot(s, byDate, today);
+    const dayUpto = Math.min(47, now.getHours() * 2 + Math.floor(now.getMinutes() / 30) - 1);
+    const daySpan = Math.max(0, dayUpto - dayFrom + 1);
+    const spanCells = (byDate.get(today)?.slots || []).slice(dayFrom, dayFrom + daySpan);
+    const spanLogged = spanCells.filter(v => v && v !== 'X');
+    // Half-hours marked "Not tracked" (X) are neither logged nor unlogged.
+    const spanOpen = daySpan - spanCells.filter(v => v === 'X').length;
+    const spanCounts = new Map();
+    for (const code of spanLogged) spanCounts.set(code, (spanCounts.get(code) || 0) + 1);
+    const spanRanked = [...spanCounts.entries()].sort((a, b) => b[1] - a[1]);
     // Sleep stays in the bar but not in the activity list.
     const sleepCodes = new Set(
       (s.categories || [])
         .filter(c => c.code !== 'X' && (/sleep/i.test(c.group) || /sleep/i.test(c.name)))
         .map(c => c.code),
     );
-    const awakeRanked = ranked.filter(([code]) => !sleepCodes.has(code));
+    const awakeRanked = spanRanked.filter(([code]) => !sleepCodes.has(code));
     const segment = ([code, n]) => {
       const c = categories.get(code);
       return `<i style="flex:${n};background:${esc(c?.color || 'var(--label-3)')}" title="${esc(c?.name || code)} · ${hours(n / 2)} h"></i>`;
@@ -280,10 +307,10 @@
       today: () => `
       <button type="button" class="sg-block" data-go="tracker" title="Open the timeline">
         <div class="sg-head"><span>Today</span><span>${esc(dateLabel)}</span></div>
-        <div class="sg-big">${hours(loggedToday)}<small>h logged</small></div>
-        ${ranked.length ? `<div class="sg-stack">${ranked.map(segment).join('')}<i style="flex:${Math.max(0, elapsedToday * 2 - todaySlots.length)};background:transparent;box-shadow:none"></i></div>` : '<div class="sg-bar"></div>'}
-        <div class="sg-sub"${waking ? ` title="Awake from ${clock(waking.wake)} to a projected ${clock(waking.bed)} bedtime (average of the last ${waking.nights} nights). Sleep isn't counted toward the percentage."` : ''}>${waking ? `${Math.round(Math.min(1, awakeLogged / waking.hours) * 100)}% of ${hours(waking.hours)} h waking day` : elapsedToday > 0 ? `${Math.round(Math.min(1, loggedToday / elapsedToday) * 100)}% of the ${hours(elapsedToday)} h so far` : 'The day has just started'}</div>
-        ${topCount === 0 ? '' : awakeRanked.length ? `<div class="sg-rows">${awakeRanked.slice(0, topCount).map(row).join('')}</div>` : `<div class="sg-empty">${ranked.length ? 'Only sleep logged so far today.' : 'Nothing logged yet today.'}</div>`}
+        <div class="sg-big">${hours(spanLogged.length / 2)}<small>h logged</small></div>
+        ${spanRanked.length ? `<div class="sg-stack">${spanRanked.map(segment).join('')}<i style="flex:${spanOpen - spanLogged.length};background:transparent;box-shadow:none"></i></div>` : '<div class="sg-bar"></div>'}
+        <div class="sg-sub" title="Today counts from ${clock(dayFrom / 2)}: when you woke, going by your logged sleep, or 8 AM. Sleep before then isn’t included.">${spanOpen ? `${Math.round((spanLogged.length / spanOpen) * 100)}% of the ${hours(spanOpen / 2)} h since ${clock(dayFrom / 2)}` : daySpan ? 'Not tracked so far today' : `Your day starts at ${clock(dayFrom / 2)}`}</div>
+        ${topCount === 0 ? '' : awakeRanked.length ? `<div class="sg-rows">${awakeRanked.slice(0, topCount).map(row).join('')}</div>` : `<div class="sg-empty">${spanRanked.length ? 'Only sleep logged so far today.' : 'Nothing logged yet today.'}</div>`}
       </button>`,
       // The week (or month) so far as one bar: each activity's share of the time
       // that has passed, untracked time left clear. Hovering a piece names it.
@@ -542,16 +569,14 @@
     // Unlogged-time nudge above the tiles (Settings › General › Reminders).
     let nudge = '';
     if (s.preferences.gapNudge !== false && typeof unloggedRunsToday === 'function') {
-      const raw = historicalByDate.get(today)?.slots || [];
-      const first = raw.findIndex(v => v && v !== 'X');
-      const runs = unloggedRunsToday(first >= 0 ? first : 16);
+      const runs = unloggedRunsToday(dayFrom);
       const slots = runs.reduce((n, r) => n + r.to - r.from + 1, 0);
       let dismissed = '';
       try {
         dismissed = sessionStorage.getItem('chrono.nudge') || '';
       } catch {}
       if (slots >= 3 && dismissed !== `${today}:${slots}`)
-        nudge = `<div class="sg-nudge" data-nudge-key="${today}:${slots}"><span><b>${hours(slots / 2)} h</b> unlogged today</span><button type="button" data-nudge="fill" title="Select the latest unlogged time and choose an activity">Fill</button><button type="button" class="x" data-nudge="x" aria-label="Dismiss">×</button></div>`;
+        nudge = `<div class="sg-nudge" data-nudge-key="${today}:${slots}" data-nudge-from="${dayFrom}"><span title="Since ${clock(dayFrom / 2)}, the start of your day in the Today tile"><b>${hours(slots / 2)} h</b> unlogged today</span><button type="button" data-nudge="fill" title="Select the latest unlogged time and choose an activity">Fill</button><button type="button" class="x" data-nudge="x" aria-label="Dismiss">×</button></div>`;
     }
     // Each tile sits in a wrapper that can be dragged to reorder (saved to sidebarTiles).
     const markup =
@@ -657,9 +682,7 @@
         box.remove();
         return;
       }
-      const raw = appState()?.days.find(d => d.date === Core.localDateKey(new Date()))?.slots || [];
-      const first = raw.findIndex(v => v && v !== 'X');
-      const run = unloggedRunsToday(first >= 0 ? first : 16).at(-1);
+      const run = unloggedRunsToday(Number(box.dataset.nudgeFrom) || 0).at(-1);
       if (run) selectSlots(Core.localDateKey(new Date()), run.from, run.to, { pick: true });
       return;
     }
