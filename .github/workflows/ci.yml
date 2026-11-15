@@ -24,7 +24,7 @@ jobs:
             tauri/crates/things-sync
 
       # Formatting first: it is the fastest check and the most common miss.
-      - name: Install developer tools (Prettier)
+      - name: Install developer tools (Prettier, ESLint)
         run: npm ci
       - name: JavaScript and CSS formatting
         run: npm run format:check
@@ -35,6 +35,8 @@ jobs:
             cargo fmt --manifest-path "$crate/Cargo.toml" --check
           done
 
+      - name: JavaScript lint (ESLint)
+        run: npm run lint
       - name: UI scripts parse
         shell: bash
         run: for f in tauri/ui/*.js; do node --check "$f"; done

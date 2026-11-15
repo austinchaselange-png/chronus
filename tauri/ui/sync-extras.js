@@ -116,7 +116,6 @@
   // Before quitting, after Drive's push: copy this computer's edits to the folder (8 s cap).
   if (typeof flushDriveBeforeClose === 'function') {
     const drivePush = flushDriveBeforeClose;
-    // eslint-disable-next-line no-global-assign
     flushDriveBeforeClose = async function () {
       await drivePush();
       if (beta('folderSync') && status?.folder && !status.conflict) {

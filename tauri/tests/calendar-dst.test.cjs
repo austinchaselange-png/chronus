@@ -34,8 +34,7 @@ function fixture() {
       this.children.push(child);
     },
   });
-  const panel = node(),
-    control = { parentNode: node() },
+  const control = { parentNode: node() },
     app = node();
   const document = {
     body: { ...node(), dataset: { page: 'tracker' } },

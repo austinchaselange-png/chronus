@@ -203,8 +203,7 @@ function renderEventsV3() {
     upcoming = upcomingEvents(now),
     past = all.filter(e => !eventIsUpcoming(e, now)).reverse();
   const next = upcoming[0],
-    rest = upcoming.slice(1),
-    count = state.preferences.sidebarEventCount ?? 3;
+    rest = upcoming.slice(1);
   let hero = '';
   if (next) {
     const kind = eventKind(next),
@@ -230,7 +229,6 @@ function renderEventsV3() {
     'Add an exam, deadline or trip to count down to. You can also right-click a future day on the Timeline or Month view.',
     '<button class="button primary" id="ev-new-empty">' + icon('plus', 14) + ' New Event</button>',
   );
-  const sidebarSetting = `<section class="setting-section ev-settings"><h2>Sidebar</h2><div class="form-group">${settingsRow('Upcoming events in the sidebar', 'The next events by date. Pinned events always show as well, however far away they are.', `<select id="ev-sidebar-count" aria-label="Number of upcoming events in the sidebar">${EVENT_SIDEBAR_COUNTS.map(n => `<option value="${n}" ${n === count ? 'selected' : ''}>${n === 0 ? 'Pinned only' : `Next ${n}`}</option>`).join('')}</select>`)}</div></section>`;
   const hidden = hiddenEvents(now);
   const hiddenBlock = hidden.length
     ? `<details class="ev-past ev-hidden"><summary>Hidden (${hidden.length})</summary><div class="ev-list">${hidden.map(e => eventRowHTML(e, now)).join('')}</div></details>`

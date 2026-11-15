@@ -97,7 +97,7 @@
     chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'smart-fill app-sense-chip';
-    chip.innerHTML = `<i style="background:${typeof colorOf === 'function' ? colorOf(best[0]) : '#888'}"></i>Apps: <b>${esc(cat(best[0])?.name || best[0])}</b><span>${esc(best[1].app.replace(/\.exe$/i, ''))}</span>`;
+    chip.innerHTML = `<i style="background:${esc(cat(best[0])?.color || '#888')}"></i>Apps: <b>${esc(cat(best[0])?.name || best[0])}</b><span>${esc(best[1].app.replace(/\.exe$/i, ''))}</span>`;
     chip.title = 'What the apps you used then suggest (Settings › Beta › Active-app rules). Click to log it.';
     chip.addEventListener('click', () => {
       assignSelection(best[0]);

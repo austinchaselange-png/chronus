@@ -125,7 +125,6 @@
     return best && best.score >= 45 ? best.category : null;
   }
 
-  const MERIDIEM = /^(a|am|a\.m\.|p|pm|p\.m\.)$/i;
   const isPm = m => /^p/i.test(m || '');
 
   /** 12-hour clock with or without am/pm (and 24-hour times) → minutes after midnight. */

@@ -81,7 +81,7 @@ test('the panels refuse to open while switched off and wait for the tracker befo
     assert.match(src, new RegExp(`isOn\\('${name}'\\)`), file);
     assert.match(src, /if \(open && !panelOn\(\)\) return;/, file);
     assert.match(src, /open: false,/, `${file} no longer opens before the tracker is loaded`);
-    assert.doesNotMatch(src, /\n  if \(S\.open\) setOpen\(true\);/, file);
+    assert.doesNotMatch(src, /\n {2}if \(S\.open\) setOpen\(true\);/, file);
   }
   const css = fs.readFileSync(path.join(ui, 'styles/app.css'), 'utf8');
   assert.match(css, /body\.things-off #toggle-things/);

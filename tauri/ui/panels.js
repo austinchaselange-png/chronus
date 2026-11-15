@@ -27,7 +27,6 @@
 
   // In the page: reads the live tracker's preferences (state is app.js's global).
   function isOn(name) {
-    // eslint-disable-next-line no-undef
     const prefs = typeof state !== 'undefined' && state ? state.preferences : null;
     return enabled(prefs, name);
   }

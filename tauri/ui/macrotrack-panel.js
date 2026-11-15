@@ -171,12 +171,6 @@
   const fmt = (n, dp = 0) =>
     (Number.isFinite(n) ? n : 0).toLocaleString(undefined, { maximumFractionDigits: dp, minimumFractionDigits: 0 });
   const asMessage = e => (e && typeof e === 'object' && 'message' in e ? String(e.message) : String(e));
-  const timeLabel = t => {
-    const [h, m] = (t || '12:00').split(':').map(Number);
-    const x = new Date();
-    x.setHours(h, m, 0, 0);
-    return x.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  };
   const PERIODS = [
     ['Morning', h => h >= 4 && h < 11],
     ['Midday', h => h >= 11 && h < 15],

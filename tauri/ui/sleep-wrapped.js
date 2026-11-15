@@ -2,7 +2,6 @@
 
 // Sleep consistency (Insights) and Year Wrapped (Weekly Review › Year › Wrapped).
 (function () {
-  const $ = (s, r = document) => r.querySelector(s);
   const esc = v =>
     String(v ?? '').replace(
       /[&<>"']/g,

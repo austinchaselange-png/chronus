@@ -12,8 +12,6 @@
     );
   const appState = () => (typeof state !== 'undefined' && state?.days ? state : null);
   const GRID_VIEWS = ['tracker', 'monthly', 'range'];
-  const dayKey = d =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const time = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const asked = new Set();
 

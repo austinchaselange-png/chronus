@@ -1,15 +1,20 @@
 {
   "name": "chronus",
   "private": true,
-  "description": "Developer tooling for Chronus. The app itself has no npm dependencies.",
+  "description": "Developer tooling for Chronus (formatting, linting, tests). The app itself has no npm dependencies.",
   "scripts": {
     "format": "prettier --write \"tauri/ui/**/*.{js,css}\" \"tauri/tests/**/*.{js,cjs,mjs}\"",
     "format:check": "prettier --check \"tauri/ui/**/*.{js,css}\" \"tauri/tests/**/*.{js,cjs,mjs}\"",
+    "lint": "eslint .",
     "test": "node --test tauri/tests/*.test.cjs",
     "smoke": "node tauri/tests/ui-smoke.mjs",
     "shots": "node tauri/tests/readme-shots.mjs"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.15.0",
+    "espree": "11.2.0",
+    "globals": "17.14.0",
     "prettier": "3.9.10"
   }
 }

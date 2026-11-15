@@ -295,7 +295,6 @@ function renderReviewV3() {
         ),
       )
     : 0;
-  const complete = days.filter(d => Core.completion(d).ratio === 1).length;
   const rows = [...counts.entries()].sort((a, b) => b[1] - a[1]);
   const col = code => uiColor(cat(code)?.color) || '#8e8e93',
     name = code => esc(cat(code)?.name || code);
@@ -374,36 +373,8 @@ function renderReviewV3() {
     d.notes?.forEach((n, i) => {
       if (n && (i === 0 || d.notes[i - 1] !== n)) notes.push({ date: d.date, i, n });
     });
-  const notesHTML = notes.length
-    ? notes
-        .slice(0, 8)
-        .map(
-          x =>
-            '<button class="rv-note" data-review-note="' +
-            x.date +
-            '|' +
-            x.i +
-            '"><span>' +
-            esc(dateObj(x.date).toLocaleDateString(undefined, { weekday: 'short' })) +
-            ' ' +
-            slotLabels[x.i] +
-            '</span>' +
-            esc(x.n.split('\n')[0].slice(0, 120)) +
-            '</button>',
-        )
-        .join('') + (notes.length > 8 ? '<div class="ov-foot">and ' + (notes.length - 8) + ' more</div>' : '')
-    : '<div class="panel-empty">No notes this week.</div>';
   const report = Analysis.dashboard(Core, days, state.categories, state.goals, state.preferences.accent);
   const moods = days.filter(d => typeof d.mood === 'number');
-  const card = (label, value, unit, foot) =>
-    '<div class="ov-card"><div class="ov-label">' +
-    label +
-    '</div><div class="ov-value">' +
-    value +
-    (unit ? '<span class="ov-unit">' + unit + '</span>' : '') +
-    '</div><div class="ov-foot">' +
-    foot +
-    '</div></div>';
   // Coverage and mood share one compact card; Goals runs from the top beside them.
   const cov = elapsed ? Math.round(Math.min(1, total / elapsed) * 100) : 0;
   const moodAvg = moods.length

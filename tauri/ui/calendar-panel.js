@@ -13,7 +13,6 @@
     );
 
   /* ---------- backend ---------- */
-  const SAMPLE = !tauri && /[?&]sample\b/.test(location.search);
   const api = tauri
     ? {
         status: () => tauri.core.invoke('gcal_status'),
@@ -390,8 +389,6 @@
   panel.className = 'cal-panel';
   panel.id = 'cal-panel';
   panel.setAttribute('aria-label', 'Google Calendar');
-  const wc = $('#window-controls');
-  const wcHome = wc.parentNode;
 
   // The calendar button sits in the Timeline/Range toolbar beside "Fit day" (app.js draws it);
   // clicks reach it here, since the toolbar is redrawn often.

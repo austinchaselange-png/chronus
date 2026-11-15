@@ -298,11 +298,8 @@
     };
 
     const weekDays = realizedDays.filter(d => d.date >= start && d.date <= today);
-    const weekLogged = weekDays.reduce((sum, d) => sum + loggedSlots(d).length, 0) / 2;
     const daysBefore = Math.round((new Date(`${today}T12:00:00`) - new Date(`${start}T12:00:00`)) / 86400000);
     const weekElapsed = daysBefore * 24 + elapsedToday;
-    const coverage = weekElapsed > 0 ? Math.min(1, weekLogged / weekElapsed) : 0;
-    const complete = weekDays.filter(d => Core.completion(d).ratio === 1).length;
     let streak = 0;
     const cursor = new Date(`${today}T12:00:00`);
     if (!(byDate.get(today) && Core.completion(byDate.get(today)).ratio === 1)) cursor.setDate(cursor.getDate() - 1);
@@ -820,7 +817,10 @@
     tileMenu = document.createElement('div');
     tileMenu.className = 'menu-pop tile-menu';
     tileMenu.setAttribute('role', 'menu');
-    tileMenu.setAttribute('aria-label', `${(window.ChronoGlance.tiles.find(t => t[0] === id) || [, 'Tile'])[1]} tile`);
+    tileMenu.setAttribute(
+      'aria-label',
+      `${(window.ChronoGlance.tiles.find(t => t[0] === id) || [null, 'Tile'])[1]} tile`,
+    );
     tileMenu.innerHTML = items
       .map((item, i) =>
         item === 'sep'

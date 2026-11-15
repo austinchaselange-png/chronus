@@ -748,7 +748,6 @@ function renderSettingsV3() {
   const pane = (id, body) =>
     `<section class="settings-pane" data-pane="${id}" role="tabpanel" aria-labelledby="settings-tab-${id}"${id === settingsTab ? '' : ' hidden'}>${body}</section>`;
   const tabBar = `<nav class="settings-tabs" role="tablist" aria-label="Settings">${tabs.map(([id, label, tint, glyph]) => `<button type="button" role="tab" class="settings-tab" id="settings-tab-${id}" data-settings-tab="${id}" aria-selected="${id === settingsTab}" tabindex="${id === settingsTab ? 0 : -1}"><span class="st-icon" style="--tint:${tint}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyph}</svg></span><span class="st-label">${label}</span></button>`).join('')}</nav>`;
-  const version = esc(document.querySelector('.brand-version')?.textContent || '');
   const panes = [
     pane(
       'general',
