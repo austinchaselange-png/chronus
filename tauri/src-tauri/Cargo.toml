@@ -45,7 +45,7 @@ tokio = { version = "1", features = ["net", "io-util", "time", "sync", "macros"]
 rand = "0.8"
 base64 = "0.22"
 url = "2"
-gethostname = "0.5"
+gethostname = "1"
 arboard = { version = "3", default-features = false }
 # Things side panel: the Things Cloud connector and sync engine, copied from the
 # Things 3 app (thing3thing/crates) into ../crates so Chrono builds on its own.
