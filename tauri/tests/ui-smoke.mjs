@@ -322,6 +322,13 @@ await step(
   `state.preferences.sidebarTiles = ['today','week','upcoming','now','month','sleep','streak','goals','things','macro']; window.ChronoGlance.refresh(); await new Promise(r => setTimeout(r, 300)); return document.querySelectorAll('#side-glance .sg-tile').length`,
   n => n >= 9,
 );
+// Audit 2026-11-14, #3: Windows caption buttons, 46 px wide and as tall as the title bar,
+// flush with the window's right edge, with Maximize / Restore Down following the window.
+await step(
+  'windows caption buttons',
+  `const bar = document.querySelector('.app-titlebar').getBoundingClientRect(); const r = [...document.querySelectorAll('.wc')].map(b => b.getBoundingClientRect()); const sized = r.length === 3 && r.every(x => Math.round(x.width) === 46 && Math.abs(x.height - bar.height) < 1); const flush = Math.abs(r[2].right - innerWidth) < 1; document.body.classList.add('is-maximized'); const restore = getComputedStyle(document.querySelector('.wc-glyph-restore')).display !== 'none' && getComputedStyle(document.querySelector('.wc-glyph-max')).display === 'none'; document.body.classList.remove('is-maximized'); return sized && flush && restore ? 'ok' : JSON.stringify({ bar: bar.height, r: r.map(x => [x.width, x.height, x.right]), innerWidth, restore })`,
+  v => v === 'ok',
+);
 // Audit 2026-11-14, #7: the Today tile and the unlogged-time note measure the same span,
 // so logged + unlogged adds up to the tile's "of the N h since …".
 await step(

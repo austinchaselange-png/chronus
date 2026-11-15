@@ -3501,75 +3501,6 @@ Windows never mistakes a click on a control for the start of a window drag. */
   display: flex;
 }
 
-/* Each control has a 24px hit target around its 13px light. */
-.wc {
-  position: relative;
-  display: grid;
-  place-items: center;
-  flex: none;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  -webkit-app-region: no-drag;
-}
-
-.wc::before {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  border-radius: 50%;
-  background: var(--light);
-  transition:
-    filter 0.12s,
-    transform 0.12s var(--ease);
-}
-
-.wc svg {
-  position: relative;
-  opacity: 0;
-  fill: none;
-  stroke-linecap: round;
-  transition: opacity 0.1s;
-}
-
-.wc svg .fill {
-  stroke: none;
-}
-
-.wc-close {
-  --light: #ff5f57;
-}
-
-.wc-min {
-  --light: #febc2e;
-}
-
-.wc-zoom {
-  --light: #28c840;
-}
-
-.window-controls:hover .wc svg,
-.wc:focus-visible svg {
-  opacity: 1;
-}
-
-.wc:hover::before {
-  filter: brightness(1.06);
-}
-
-.wc:focus-visible {
-  outline: none;
-}
-
-.wc:focus-visible::before {
-  box-shadow: 0 0 0 2.5px var(--focus-ring);
-}
-
-body.window-inactive .window-controls:hover .wc::before {
-  background: var(--light);
-}
-
 /* Narrow timeline panes: keep the toolbar to one row by dropping the idle hint
 and letting the selection pill size itself. */
 .tracker-panel {
@@ -5763,45 +5694,6 @@ body[data-compact-nav='true'] .sidebar .nav-icon {
   margin-top: 4px;
 }
 
-.window-controls {
-  gap: 8px;
-  padding: 0 18px 0 10px;
-}
-
-.wc {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-}
-
-.wc::before {
-  width: 12px;
-  height: 12px;
-  margin: -6px 0 0 -6px;
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.2);
-}
-
-.wc svg {
-  width: 8px;
-  height: 8px;
-  stroke: rgba(0, 0, 0, 0.55);
-  stroke-width: 1.4;
-}
-
-.wc svg .fill {
-  fill: rgba(0, 0, 0, 0.55);
-}
-
-.wc:active::before {
-  filter: brightness(0.82);
-  transform: none;
-}
-
-body.window-inactive .wc::before {
-  background: var(--fill-press);
-  box-shadow: none;
-}
-
 /* ---------- Calendar button and panel ---------- */
 .cal-toggle {
   position: absolute;
@@ -7522,14 +7414,78 @@ body:is([data-page='tracker'], [data-page='monthly'], [data-page='range']) .app-
   opacity: 0.35;
 }
 
-/* window lights live at the bar's right edge */
+/* Windows caption buttons at the bar's right edge: 46 px wide, full bar height, thin
+   Windows 11 glyphs, a red Close on hover (audit 2026-11-14, #3). macOS draws its own
+   traffic lights, so these are hidden there (see .window-controls above). */
 .app-titlebar .window-controls {
   position: static;
   display: flex;
   width: auto;
   height: 100%;
-  padding: 0 16px 0 8px;
-  gap: 8px;
+  padding: 0 0 0 8px;
+  gap: 0;
+  align-self: stretch;
+}
+
+.wc {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--label);
+  -webkit-app-region: no-drag;
+  transition: background-color 0.1s;
+}
+
+.wc svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.wc-glyph-restore,
+body.is-maximized .wc-glyph-max {
+  display: none;
+}
+
+body.is-maximized .wc-glyph-restore {
+  display: block;
+}
+
+.wc:hover {
+  background: var(--fill-hover);
+}
+
+.wc:active {
+  background: var(--fill-press);
+}
+
+.wc-close:hover,
+.wc-close:focus-visible {
+  background: #c42b1c;
+  color: #fff;
+}
+
+.wc-close:active {
+  background: color-mix(in srgb, #c42b1c 88%, #fff);
+  color: #fff;
+}
+
+.wc:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+body.window-inactive .wc:not(:hover) {
+  color: var(--label-3);
 }
 
 :root:not([data-frame='darwin']):not([data-frame='native']):not([data-platform='darwin'])

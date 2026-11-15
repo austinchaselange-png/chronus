@@ -20,6 +20,7 @@ pub mod merge;
 pub mod platform;
 pub mod repository;
 pub mod session_end;
+pub mod snap_layouts;
 pub mod things;
 pub mod tray;
 pub mod window_state;
@@ -604,6 +605,11 @@ fn window_control(window: WebviewWindow, action: String) {
             }
         }
         "exit-fullscreen" => window_state::exit_fullscreen(ws, &window),
+        // The pointer rests on the maximize button: Windows 11's snap layouts.
+        "snap-layouts" => {
+            snap_layouts::show(&window);
+            return;
+        }
         // View › Keep on Top: stays above other windows (handy on a second monitor).
         "on-top" => {
             let on = window.is_always_on_top().unwrap_or(false);

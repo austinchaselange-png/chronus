@@ -31,6 +31,18 @@
     const button = event.target.closest('[data-window]');
     if (button && desktop.windowControl) desktop.windowControl(button.dataset.window);
   });
+  // Windows 11 snap layouts: resting on the maximize button opens the layout flyout, as
+  // it does on a native window (snap_layouts.rs explains why the page has to ask).
+  let snapTimer = 0;
+  const maxButton = document.querySelector('.wc-max');
+  if (maxButton && desktop.windowControl) {
+    maxButton.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'mouse') return;
+      clearTimeout(snapTimer);
+      snapTimer = setTimeout(() => desktop.windowControl('snap-layouts'), 450);
+    });
+    for (const type of ['pointerleave', 'pointerdown']) maxButton.addEventListener(type, () => clearTimeout(snapTimer));
+  }
   document.addEventListener('dblclick', event => {
     if (!desktop.windowControl || event.target.closest('button, input, select, label, a, .slot, .time-grid')) return;
     if (event.target.closest('.app-titlebar, .titlebar, .side-top, .tracker-toolbar, .rail-title'))
@@ -43,6 +55,12 @@
       window.chronoWindowState = s;
       document.body.classList.toggle('window-inactive', !s.focused);
       document.body.classList.toggle('is-fullscreen', !!s.fullscreen);
+      document.body.classList.toggle('is-maximized', !!s.maximized);
+      const max = document.querySelector('.wc-max');
+      if (max) {
+        max.title = s.maximized ? 'Restore Down' : 'Maximize';
+        max.setAttribute('aria-label', max.title);
+      }
       document.body.classList.toggle('is-on-top', !!s.onTop);
       const zoom = document.querySelector('.wc-zoom');
       if (zoom) {
