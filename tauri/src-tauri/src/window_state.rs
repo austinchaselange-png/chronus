@@ -145,6 +145,39 @@ impl WindowState {
     }
 }
 
+/// First launch, with no saved placement: the window's usual size, or 90 % of the
+/// monitor's work area when that is smaller, centred in the work area. Without this a
+/// 1366×768 laptop, or a 1080p screen at 150 %, opened it larger than the screen.
+pub fn place_first(window: &WebviewWindow, logical: (f64, f64), min_logical: (f64, f64)) {
+    let monitor = window.current_monitor().ok().flatten().or_else(|| window.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else { return };
+    let area = monitor.work_area();
+    let work = (area.position.x, area.position.y, area.size.width, area.size.height);
+    place(window, &first_rect(work, monitor.scale_factor(), logical, min_logical));
+}
+
+/// The rectangle `place_first` uses, in physical pixels. `work` is the work area as
+/// (x, y, width, height); sizes are logical and scaled by `scale`. The minimum size wins
+/// over the 90 % cap, as the window can't be smaller than that anyway.
+fn first_rect(work: (i32, i32, u32, u32), scale: f64, logical: (f64, f64), min_logical: (f64, f64)) -> Saved {
+    let (wx, wy, ww, wh) = work;
+    let fit = |want: f64, min: f64, avail: u32| {
+        let cap = (f64::from(avail) * 0.9).floor();
+        (want * scale).round().min(cap).max((min * scale).round()) as u32
+    };
+    let (width, height) = (fit(logical.0, min_logical.0, ww), fit(logical.1, min_logical.1, wh));
+    let centre = |origin: i32, avail: u32, size: u32| origin + ((i64::from(avail) - i64::from(size)) / 2).max(0) as i32;
+    Saved {
+        x: centre(wx, ww, width),
+        y: centre(wy, wh, height),
+        width,
+        height,
+        maximized: false,
+        fullscreen: false,
+        on_top: false,
+    }
+}
+
 /// Full screen from a maximized window leaves the page at the maximized height on
 /// Windows (a black bar where the taskbar was), so it is un-maximized first and
 /// maximized again when full screen ends.
@@ -205,4 +238,34 @@ fn on_a_monitor(window: &WebviewWindow, saved: &Saved) -> bool {
         let h = bottom.min(mb) - top.max(mt);
         w >= 120 && h >= 24
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_rect;
+
+    #[test]
+    fn first_window_fits_a_small_laptop_and_is_centred() {
+        // 1366×768 at 100 %, taskbar 48 px: the work area is 1366×720.
+        let r = first_rect((0, 0, 1366, 720), 1.0, (1680.0, 980.0), (720.0, 600.0));
+        assert_eq!((r.width, r.height), (1229, 648));
+        assert_eq!((r.x, r.y), (68, 36));
+    }
+
+    #[test]
+    fn first_window_keeps_its_size_on_a_big_screen() {
+        // 2560×1440 at 100 %: 1680×980 fits, centred.
+        let r = first_rect((0, 0, 2560, 1392), 1.0, (1680.0, 980.0), (720.0, 600.0));
+        assert_eq!((r.width, r.height, r.x, r.y), (1680, 980, 440, 206));
+    }
+
+    #[test]
+    fn first_window_scales_with_the_display_and_respects_the_minimum() {
+        // 1920×1080 at 150 % (1280×720 logical): capped at 90 % of the physical work area.
+        let r = first_rect((0, 0, 1920, 1032), 1.5, (1680.0, 980.0), (720.0, 600.0));
+        assert_eq!((r.width, r.height), (1728, 928));
+        // A work area smaller than 800×667: the minimum size wins over the 90 % cap.
+        let r = first_rect((100, 50, 800, 600), 1.0, (1680.0, 980.0), (720.0, 600.0));
+        assert_eq!((r.width, r.height, r.x, r.y), (720, 600, 140, 50));
+    }
 }

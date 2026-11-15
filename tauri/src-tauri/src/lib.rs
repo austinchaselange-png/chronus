@@ -1257,9 +1257,10 @@ fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWin
             fallback
         }
     };
+    let size = (test_size("CHRONO_TEST_WIDTH", 1680.0, 720.0), test_size("CHRONO_TEST_HEIGHT", 980.0, 600.0));
     let mut builder = WebviewWindowBuilder::new(handle, "main", WebviewUrl::App("index.html".into()))
         .title("Chronus")
-        .inner_size(test_size("CHRONO_TEST_WIDTH", 1680.0, 720.0), test_size("CHRONO_TEST_HEIGHT", 980.0, 600.0))
+        .inner_size(size.0, size.1)
         .min_inner_size(720.0, 600.0)
         .decorations(false)
         .shadow(true)
@@ -1272,11 +1273,13 @@ fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWin
         builder = builder.data_directory(app.data_dir.join("webview"));
     }
     let window = builder.build()?;
-    // Back on the monitor, position and size it was last closed at.
-    if let Some(ws) = handle.try_state::<Arc<window_state::WindowState>>() {
-        if ws.restore(&window) {
-            app.log("window placement restored");
-        }
+    // Back on the monitor, position and size it was last closed at; on first launch,
+    // sized to fit the screen and centred.
+    let restored = handle.try_state::<Arc<window_state::WindowState>>().is_some_and(|ws| ws.restore(&window));
+    if restored {
+        app.log("window placement restored");
+    } else {
+        window_state::place_first(&window, size, (720.0, 600.0));
     }
     if let Ok(theme) = window.theme() {
         let _ = window.set_background_color(Some(background_for(theme)));

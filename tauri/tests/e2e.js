@@ -167,6 +167,23 @@ async function firstrun() {
   if (!first.calendar) errors.push('the Calendar button should stay');
   if (first.codes.length > 12 || first.groups.length !== 5)
     errors.push(`starter set is not the neutral one: ${first.codes.join(',')}`);
+  // Audit 2026-11-14, #8: with no saved placement the window fits the work area, centred.
+  // The page sees the visible frame, which sits inside the window's invisible resize border
+  // (8 px at the sides and bottom, 1 px at the top), so centring is checked to within 8 px.
+  const place = await app.run(
+    `({ x: screenX, y: screenY, w: outerWidth, h: outerHeight, ax: screen.availLeft, ay: screen.availTop, aw: screen.availWidth, ah: screen.availHeight })`,
+  );
+  first.placement = place;
+  const inside =
+    place.x >= place.ax &&
+    place.y >= place.ay &&
+    place.x + place.w <= place.ax + place.aw &&
+    place.y + place.h <= place.ay + place.ah;
+  const centred =
+    Math.abs(place.x - place.ax - (place.aw - place.w) / 2) <= 8 &&
+    Math.abs(place.y - place.ay - (place.ah - place.h) / 2) <= 8;
+  if (!inside || !centred)
+    errors.push(`first window not inside and centred in the work area: ${JSON.stringify(place)}`);
   await app.run(`document.querySelector('.first-run-dismiss').click(); true`);
   for (let i = 0; i < 40 && !fs.existsSync(path.join(profile, 'time-tracker.json')); i++) await wait(250);
   await wait(1000);
