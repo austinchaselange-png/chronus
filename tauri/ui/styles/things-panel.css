@@ -1,0 +1,873 @@
+/* =========================================================================
+Things side panel (things-panel.js). Shares the calendar's spot on the right
+and its look; classes are prefixed th-.
+========================================================================= */
+body.things-open {
+  --wc-width: 0px;
+}
+
+body.things-open .main-col {
+  border-top-right-radius: var(--sheet-r);
+  box-shadow:
+    inset 1px 1px 0 var(--sep),
+    inset -1px 0 0 var(--sep);
+}
+
+body.things-open #toggle-things {
+  color: var(--accent);
+}
+
+.th-panel {
+  --th-bg: var(--sidebar);
+  --th-blue: var(--t-blue);
+  position: relative;
+  z-index: 40;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--th-bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  animation: calIn 0.18s var(--ease, ease);
+}
+
+:where(.th-panel button) {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: default;
+}
+
+.th-grow {
+  flex: 1;
+}
+
+.th-top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 44px;
+  padding: 0 8px 0 14px;
+}
+
+.th-logo {
+  display: block;
+  flex: none;
+  border-radius: 22%;
+  -webkit-user-drag: none;
+}
+
+.th-brand {
+  margin-right: 8px;
+}
+
+.th-top-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.th-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--muted);
+}
+
+.th-icon-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.th-spin {
+  display: inline-grid;
+  animation: calSpin 0.9s linear infinite;
+}
+
+.th-menu-wrap {
+  position: relative;
+}
+
+.th-menu {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  z-index: 20;
+  width: 220px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+}
+
+.th-menu-head {
+  padding: 4px 8px 6px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-menu-btn {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+}
+
+.th-menu-btn.danger {
+  color: var(--danger);
+}
+
+.th-menu-btn.danger:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+.th-banner {
+  flex: none;
+  margin: 0 12px 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.th-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 10px 24px;
+}
+
+.th-foot {
+  flex: none;
+  padding: 7px 16px 9px;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+/* headings, Things-style: icon + bold title */
+.th-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 6px 6px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.th-h-icon {
+  display: inline-grid;
+}
+
+.th-h-today .th-h-icon {
+  color: var(--t-yellow);
+}
+
+.th-h-upcoming {
+  margin-top: 22px;
+}
+
+.th-h-upcoming .th-h-icon {
+  color: var(--cal-red, var(--red));
+}
+
+.th-count {
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.th-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 14px 6px 4px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--sep);
+  color: var(--t-heading);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.th-sub-evening svg {
+  color: #8fb3ff;
+}
+
+.th-day {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 14px 6px 4px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--sep);
+  font-size: 13px;
+}
+
+.th-day b {
+  font-weight: 700;
+}
+
+.th-day span {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.th-empty,
+.th-later {
+  margin: 4px 8px 6px 34px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.th-later {
+  margin-top: 12px;
+}
+
+/* a to-do */
+.th-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 10px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  transition:
+    background-color 0.12s,
+    opacity 0.2s,
+    box-shadow 0.15s,
+    margin 0.15s;
+}
+
+/* an open to-do lifts into a card */
+.th-item.open {
+  margin: 6px -2px 10px;
+  padding: 9px 10px 10px;
+  background: var(--cal-open, var(--box-2));
+  box-shadow: var(--things-shadow-card);
+}
+
+.th-item.open:hover {
+  background: var(--cal-open, var(--box-2));
+}
+
+.th-item:hover {
+  background: var(--hover);
+}
+
+.th-check {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border: 1.5px solid var(--label-3);
+  border-radius: 4.5px;
+  color: transparent;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    transform 0.15s var(--ease-spring, ease);
+}
+
+.th-check:not(:disabled):hover {
+  border-color: var(--th-blue);
+}
+
+.th-check:not(:disabled):active {
+  transform: scale(0.9);
+}
+
+.th-check:disabled {
+  opacity: 0.5;
+}
+
+.th-check:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--th-blue) 60%, transparent);
+  outline-offset: 2px;
+}
+
+.th-item.done .th-check {
+  border-color: var(--th-blue);
+  background: var(--th-blue);
+  color: #fff;
+}
+
+.th-item.saving .th-check {
+  opacity: 0.6;
+}
+
+.th-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  text-align: left;
+}
+
+.th-body:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--th-blue) 55%, transparent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.th-item.open .th-title {
+  font-weight: 600;
+}
+
+.th-detail {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.th-notes {
+  margin: 0;
+  max-height: 200px;
+  overflow-y: auto;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.th-notes a {
+  color: var(--t-heading);
+  text-decoration: none;
+}
+
+.th-notes a:hover {
+  text-decoration: underline;
+}
+
+.th-cl {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hair);
+}
+
+.th-cl-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  border-bottom: 1px solid var(--hair) !important;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.th-cl-item i {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1.3px solid var(--label-3);
+  border-radius: 50%;
+  color: transparent;
+}
+
+.th-cl-item i svg {
+  width: 8px;
+  height: 8px;
+}
+
+.th-cl-item.done i {
+  border-color: var(--th-blue);
+  background: var(--th-blue);
+  color: #fff;
+}
+
+.th-cl-item.done span {
+  color: var(--muted);
+}
+
+.th-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.th-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px !important;
+  border-radius: 11px;
+  background: var(--fill) !important;
+  color: var(--text-2) !important;
+  font-size: 11.5px !important;
+  font-weight: 500;
+}
+
+.th-chip:hover {
+  background: var(--fill-2) !important;
+  color: var(--text) !important;
+}
+
+.th-chip-today svg {
+  color: var(--t-yellow);
+}
+
+.th-chip-evening svg {
+  color: #8fb3ff;
+}
+
+.th-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  color: var(--t-heading) !important;
+  font-size: 12px !important;
+}
+
+.th-open:hover {
+  text-decoration: underline;
+}
+
+/* adding a to-do */
+.th-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 2px 0;
+  padding: 6px 8px !important;
+  border-radius: 8px;
+  color: var(--faint) !important;
+  font-size: 12.5px !important;
+}
+
+.th-add:hover {
+  background: var(--hover) !important;
+  color: var(--text-2) !important;
+}
+
+.th-add svg {
+  margin: 0 2px;
+}
+
+.th-add-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  margin: 2px 0;
+  padding: 4px 4px 4px 8px;
+  border-radius: 8px;
+  background: var(--cal-open, var(--box-2));
+  box-shadow: var(--things-shadow-card);
+}
+
+.th-check-ghost {
+  margin: 0;
+}
+
+.th-new {
+  min-width: 0;
+  height: 26px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+}
+
+.th-icon-btn.sm {
+  width: 24px;
+  height: 24px;
+}
+
+.th-icon-btn.on {
+  background: var(--fill);
+  color: #8fb3ff;
+}
+
+/* progress pie beside Today */
+.th-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.th-pie {
+  color: var(--th-blue);
+}
+
+/* inbox heading folds */
+.th-h-inbox {
+  width: calc(100% - 12px);
+  margin-top: 22px !important;
+  text-align: left;
+}
+
+.th-h-inbox .th-h-icon {
+  color: var(--th-blue);
+}
+
+.th-h-inbox .th-count {
+  margin-left: auto;
+}
+
+.th-fold {
+  display: inline-grid;
+  margin-left: 6px;
+  color: var(--faint);
+}
+
+/* menu extras */
+.th-menu-label {
+  padding: 8px 8px 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.th-menu-sep {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--sep);
+}
+
+.th-menu-btn {
+  gap: 7px;
+}
+
+.th-menu-btn:not(.danger):hover {
+  background: var(--t-blue);
+  color: #fff;
+}
+
+.th-tick {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+/* undo notice */
+.th-toast {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin: 0 12px 6px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px;
+  animation: calPop 0.14s var(--ease, ease);
+}
+
+.th-toast span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.th-toast button {
+  flex: none;
+  color: var(--t-heading) !important;
+  font-weight: 600;
+}
+
+.th-title {
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.th-item.done .th-title {
+  color: var(--muted);
+}
+
+.th-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.th-m {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.th-tag {
+  padding: 0 6px;
+  border-radius: 7px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+}
+
+.th-due {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.th-due.soon,
+.th-due.late {
+  color: var(--red);
+}
+
+.th-due.late {
+  font-weight: 600;
+}
+
+/* sign-in */
+.th-setup {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding: 18px 22px 24px;
+}
+
+.th-setup-art {
+  margin: 10px auto 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+
+.th-setup h2 {
+  margin: 0;
+  font-size: 17px;
+  text-align: center;
+}
+
+.th-lead,
+.th-fine {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.45;
+  text-align: center;
+}
+
+.th-fine {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.th-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.th-field input {
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--ctl-border);
+  border-radius: 7px;
+  background: var(--ctl);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.th-field input:focus {
+  border-color: var(--th-blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--th-blue) 35%, transparent);
+}
+
+.th-btn {
+  height: 32px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.th-btn.primary {
+  background: var(--th-blue) !important;
+  color: #fff !important;
+}
+
+.th-btn:disabled {
+  opacity: 0.6;
+}
+
+.th-link {
+  align-self: center;
+  color: var(--t-heading) !important;
+  font-size: 12px;
+}
+
+.th-link:hover {
+  text-decoration: underline;
+}
+
+.th-error-text {
+  margin: 0;
+  color: var(--danger);
+  font-size: 12px;
+  text-align: center;
+}
+
+.th-center {
+  display: grid;
+  flex: 1;
+  place-items: center;
+}
+
+.th-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2.5px solid var(--fill-2);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+  animation: calSpin 0.8s linear infinite;
+}
+
+/* Google Calendar's own icon in the calendar panel */
+.cal-gicon {
+  display: block;
+  -webkit-user-drag: none;
+}
+
+.cal-setup-art .cal-gicon {
+  width: 40px;
+  height: 40px;
+}
+
+/* Timeline start date: a pill like the other controls, not the bare Windows field */
+.settings-v2 input[type='date'] {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--fill);
+  color: var(--label);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  color-scheme: inherit;
+}
+
+.settings-v2 input[type='date']:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.settings-v2 input[type='date']:invalid,
+.settings-v2 input[type='date']:not(:focus):placeholder-shown {
+  color: var(--label-2);
+}
+
+/* Settings › Accounts */
+.settings-v2 .acct-row {
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 58px;
+}
+
+.settings-v2 .acct-row .form-label {
+  flex: 1;
+}
+
+.settings-v2 .acct-row + .acct-row::before {
+  left: 54px;
+}
+
+.settings-v2 .acct-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.settings-v2 .acct-icon img {
+  display: block;
+}
+
+.settings-v2 .acct-glyph {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--tint);
+  color: #fff;
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.25),
+    0 0.5px 1.5px rgba(0, 0, 0, 0.25);
+}
+
+.settings-v2 .acct-glyph svg {
+  width: 17px;
+  height: 17px;
+}
+
+.settings-v2 .acct-detail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-v2 .acct-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--label-3);
+}
+
+.settings-v2 .acct-dot.on {
+  background: var(--t-green);
+}
+
+.settings-v2 .acct-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.settings-v2 .acct-wait {
+  color: var(--label-3);
+}
+
+/* Settings › About */
+.settings-v2 .about-version {
+  min-height: 1.2em;
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+

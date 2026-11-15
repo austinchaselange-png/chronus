@@ -83,7 +83,11 @@ test('the panels refuse to open while switched off and wait for the tracker befo
     assert.match(src, /open: false,/, `${file} no longer opens before the tracker is loaded`);
     assert.doesNotMatch(src, /\n {2}if \(S\.open\) setOpen\(true\);/, file);
   }
-  const css = fs.readFileSync(path.join(ui, 'styles/app.css'), 'utf8');
+  const css = fs
+    .readdirSync(path.join(ui, 'styles'))
+    .filter(f => f.endsWith('.css'))
+    .map(f => fs.readFileSync(path.join(ui, 'styles', f), 'utf8'))
+    .join('\n');
   assert.match(css, /body\.things-off #toggle-things/);
   assert.match(css, /body\.macro-off #toggle-macro/);
   const settings = fs.readFileSync(path.join(ui, 'settings-view.js'), 'utf8');

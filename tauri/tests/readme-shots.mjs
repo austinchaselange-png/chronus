@@ -3,6 +3,10 @@
 // draws the same picture, and saves the shots to docs/images.
 // Synthetic data only; it never touches %APPDATA%\Chrono.
 //   node tauri/tests/readme-shots.mjs        (or: npm run shots)
+//   node tauri/tests/readme-shots.mjs --all --out <dir>
+//     every page, Settings tab and panel in both themes, with the clock stopped and
+//     animations off, so two runs give byte-identical PNGs. Used to prove a CSS change
+//     draws nothing differently: run before and after, then compare the folders.
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,7 +16,9 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', 'ui');
-const out = join(here, '..', '..', 'docs', 'images');
+const args = process.argv.slice(2);
+const all = args.includes('--all');
+const out = args.includes('--out') ? args[args.indexOf('--out') + 1] : join(here, '..', '..', 'docs', 'images');
 const starter = JSON.parse(readFileSync(join(root, 'data', 'initial-data.json'), 'utf8'));
 
 // "Now" in the pictures: Thursday 12 November 2026, 4:10 PM in New York.
@@ -250,14 +256,20 @@ const run = async expr => {
 await send('Page.enable');
 await send('Runtime.enable');
 await send('Emulation.setTimezoneOverride', { timezoneId: TIME_ZONE });
-await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
+await send('Emulation.setDeviceMetricsOverride', {
+  width: 1440,
+  height: 900,
+  deviceScaleFactor: all ? 1 : 2,
+  mobile: false,
+});
 // Fix "now" (time still moves, so timers behave) and seed the tracker before any app script runs.
 await send('Page.addScriptToEvaluateOnNewDocument', {
   source: `(() => {
-    const Real = Date, shift = new Real(${NOW.join(', ')}).getTime() - Real.now();
+    const Real = Date, start = Real.now(), shift = new Real(${NOW.join(', ')}).getTime() - start;
+    const now = () => (${all} ? start : Real.now()) + shift;
     class Fixed extends Real {
-      constructor(...a) { if (a.length) super(...a); else super(Real.now() + shift); }
-      static now() { return Real.now() + shift; }
+      constructor(...a) { if (a.length) super(...a); else super(now()); }
+      static now() { return now(); }
     }
     window.Date = Fixed;
     try { localStorage.setItem('time-tracker-state', ${JSON.stringify(JSON.stringify(tracker))}); } catch {}
@@ -268,27 +280,81 @@ await sleep(2500);
 
 mkdirSync(out, { recursive: true });
 const shot = async name => {
+  // In --all mode no element keeps focus: whether a focus ring shows depends on timing.
+  if (all) await run(`document.activeElement?.blur?.();`);
   await sleep(600);
   const r = await send('Page.captureScreenshot', { format: 'png' });
   writeFileSync(join(out, `${name}.png`), Buffer.from(r.result.data, 'base64'));
-  console.log(`saved docs/images/${name}.png`);
+  console.log(`saved ${join(out, name)}.png`);
 };
 const theme = name => run(`state.preferences.appearance = '${name}'; applyTheme(); render();`);
 const view = name => run(`await switchView('${name}');`);
 
-await theme('dark');
-await view('tracker');
-await shot('timeline-dark');
-await theme('light');
-await view('tracker');
-await shot('timeline-light');
-await theme('dark');
-await view('dashboard');
-await shot('overview-dark');
-await view('analysis');
-await shot('insights-dark');
-await view('review');
-await shot('weekly-review-dark');
+if (all) {
+  // No animation or caret blink, and no save status or toast (they depend on when the
+  // last save ran), so a frame is the same whenever it is taken.
+  await run(
+    `const s = document.createElement('style'); s.textContent = '*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; } #save-state, #toast { visibility: hidden !important; }'; document.head.appendChild(s);`,
+  );
+  for (const t of ['dark', 'light']) {
+    await theme(t);
+    for (const v of ['tracker', 'monthly', 'range', 'events', 'dashboard', 'analysis', 'notes', 'review']) {
+      await view(v);
+      await shot(`${t}-${v}`);
+    }
+    await run(`await switchView('tracker'); await selectSlots('2026-11-11', 18, 23); return true;`);
+    await shot(`${t}-selection`);
+    for (const tab of [
+      'general',
+      'timeline',
+      'goals',
+      'activities',
+      'sidebar',
+      'accounts',
+      'data',
+      'recurring',
+      'beta',
+      'about',
+    ]) {
+      await run(`await openSettings('${tab}');`);
+      await shot(`${t}-settings-${tab}`);
+    }
+    await run(
+      `await switchView('tracker'); document.getElementById('toggle-calendar')?.click(); await new Promise(r => setTimeout(r, 900));`,
+    );
+    await shot(`${t}-calendar-panel`);
+    await run(`document.getElementById('toggle-calendar')?.click(); showShortcuts?.();`);
+    await shot(`${t}-shortcuts`);
+    await run(
+      `document.querySelector('.dialog-backdrop, .sheet-backdrop')?.click(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));`,
+    );
+  }
+  // Windows High Contrast (forced colours), dark.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
+  await theme('dark');
+  for (const v of ['tracker', 'monthly', 'dashboard', 'analysis', 'review']) {
+    await view(v);
+    await shot(`forced-${v}`);
+  }
+  await run(`await switchView('tracker'); await selectSlots('2026-11-11', 18, 23); return true;`);
+  await shot('forced-selection');
+  await run(`await openSettings('general');`);
+  await shot('forced-settings-general');
+} else {
+  await theme('dark');
+  await view('tracker');
+  await shot('timeline-dark');
+  await theme('light');
+  await view('tracker');
+  await shot('timeline-light');
+  await theme('dark');
+  await view('dashboard');
+  await shot('overview-dark');
+  await view('analysis');
+  await shot('insights-dark');
+  await view('review');
+  await shot('weekly-review-dark');
+}
 
 ws.close();
 browser.kill();

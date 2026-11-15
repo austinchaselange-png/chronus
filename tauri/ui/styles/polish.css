@@ -1,0 +1,1873 @@
+/* ==========================================================================
+Chrono 2.1 polish. Loaded last; refines the shared look without changing
+the earlier sheets, so each rule here is easy to find and undo.
+========================================================================== */
+/* ---------- Loading more days (Timeline, Range) ---------- */
+.load-earlier,
+.load-later {
+  display: flex;
+  align-items: center;
+  width: var(--grid-width);
+  height: 40px;
+  padding: 0;
+  background: var(--grid-bg);
+}
+
+.load-later {
+  height: 64px;
+  align-items: flex-start;
+  padding-top: 12px;
+}
+
+.load-more {
+  position: sticky;
+  left: calc(var(--day-col) + var(--date-col) - 6px);
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--label-3);
+  font: 500 var(--t12)/1 var(--font);
+  white-space: nowrap;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+
+.load-more:hover {
+  background: var(--control-hover);
+  color: var(--label-2);
+}
+
+.load-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---------- Range popover ---------- */
+.range-controls {
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+
+.range-presets button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 6px;
+}
+
+.range-presets button::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background: currentColor;
+  opacity: 0;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 6.3 2.3 2.2 4.7-5' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 6.3 2.3 2.2 4.7-5' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+
+.range-presets button[aria-pressed='true']::before {
+  opacity: 1;
+}
+
+.range-custom-label {
+  padding: 2px 8px 2px;
+  color: var(--label-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+@keyframes view-enter {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- Timeline rows ---------- */
+/* The hovered day's weekday and date brighten, so it is easy to follow a row across. */
+.grid-row:hover > .day {
+  color: var(--label-2);
+}
+
+.grid-row:hover > .date {
+  color: var(--label);
+}
+
+.grid-row.weekend:hover > .date {
+  color: var(--label);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .load-more {
+    transition: none;
+  }
+}
+/* ---------- Notes ---------- */
+.note-sheet {
+  width: 360px;
+  max-height: calc(100vh - 70px);
+  display: flex;
+  flex-direction: column;
+}
+
+.note-sheet-head {
+  margin-bottom: 10px;
+}
+
+.note-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.note-title-wrap h2 {
+  margin: 0 0 2px;
+}
+
+.note-sheet .eyebrow {
+  font-variant-numeric: tabular-nums;
+}
+
+.note-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 3px;
+  border-radius: 3px;
+  background: var(--label-4);
+}
+
+.note-scope {
+  display: flex;
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.note-scope button {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -4px;
+  padding: 0 4px;
+}
+
+.note-field textarea {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.note-field textarea#note-text {
+  min-height: 88px;
+}
+
+.note-block-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+  font-size: var(--t12);
+}
+
+.note-block-head .note-swatch {
+  margin-top: 0;
+}
+
+.note-block-head strong {
+  font-weight: 600;
+  color: var(--label);
+}
+
+.note-block-head span:last-child {
+  margin-left: auto;
+  color: var(--label-3);
+  font-size: var(--t11);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-existing {
+  margin-bottom: 8px;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--fill);
+}
+
+.note-existing-title {
+  padding: 2px 4px 6px;
+  color: var(--label-2);
+  font-size: var(--t11);
+  line-height: 1.35;
+}
+
+.note-existing-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 12px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--label);
+  text-align: left;
+  font: var(--t12)/1.3 var(--font);
+}
+
+.note-existing-row:hover {
+  background: var(--control-hover);
+}
+
+.note-existing-row svg {
+  color: var(--label-3);
+}
+
+.note-existing-time {
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-existing-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-actions {
+  flex: none;
+}
+
+.note-card {
+  position: fixed;
+  z-index: 60;
+  color: var(--label);
+  pointer-events: none;
+  animation: note-card-in 0.12s ease-out;
+}
+
+.note-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 4px;
+  font-size: var(--t11);
+}
+
+.note-card-head .note-swatch {
+  margin-top: 0;
+  width: 8px;
+  height: 8px;
+}
+
+.note-card-head strong {
+  font-weight: 600;
+}
+
+.note-card-head span:last-child {
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-card p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@keyframes note-card-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note-card {
+    animation: none;
+  }
+}
+body {
+  background: var(--sidebar);
+  flex-direction: column;
+}
+
+.app-titlebar {
+  position: relative;
+  z-index: 70;
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: var(--app-tb-h);
+  padding: 0 0 0 10px;
+  background: var(--sidebar);
+  color: var(--label);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tb-left,
+.tb-right,
+.tb-center {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+}
+
+.tb-left {
+  gap: 4px;
+}
+
+.tb-right {
+  justify-content: flex-end;
+}
+
+.tb-center {
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+.app-titlebar .titlebar-title {
+  opacity: 1;
+  transform: none;
+  color: var(--label-2);
+  font: 600 var(--t13) var(--font);
+  letter-spacing: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body:is([data-page='tracker'], [data-page='monthly'], [data-page='range']) .app-titlebar .titlebar-title {
+  opacity: 0;
+}
+
+/* brand */
+.app-titlebar .brand {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 4px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.app-titlebar .brand-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
+
+.app-titlebar .brand-mark img {
+  width: 20px;
+  height: 20px;
+}
+
+.app-titlebar .brand-title {
+  color: var(--label);
+  font: 650 var(--t13) var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.app-titlebar .brand-version {
+  display: none;
+}
+
+/* menu bar */
+.menubar {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 100%;
+}
+
+.menu-btn {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-2);
+  font: 500 var(--t13) var(--font);
+  transition:
+    background-color 0.1s,
+    color 0.1s;
+}
+
+.menu-btn:hover,
+.menu-btn.open {
+  background: var(--side-hover, var(--fill-hover));
+  color: var(--label);
+}
+
+.menu-btn.open {
+  background: var(--side-sel, var(--fill));
+}
+
+.menu-btn:focus-visible,
+.tb-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tb-sep {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  margin: 0 8px;
+  background: var(--sep-strong, var(--sep));
+}
+
+.tb-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tb-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-2);
+  transition:
+    background-color 0.1s,
+    color 0.1s;
+}
+
+.tb-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.tb-btn:hover:not(:disabled) {
+  background: var(--side-hover, var(--fill-hover));
+  color: var(--label);
+}
+
+.tb-btn:active:not(:disabled) {
+  background: var(--side-sel, var(--fill));
+}
+
+.tb-btn[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+.tb-btn:disabled {
+  opacity: 0.35;
+}
+
+/* Windows caption buttons at the bar's right edge: 46 px wide, full bar height, thin
+   Windows 11 glyphs, a red Close on hover (audit 2026-11-14, #3). macOS draws its own
+   traffic lights, so these are hidden there (see .window-controls above). */
+.app-titlebar .window-controls {
+  position: static;
+  display: flex;
+  width: auto;
+  height: 100%;
+  padding: 0 0 0 8px;
+  gap: 0;
+  align-self: stretch;
+}
+
+.wc {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--label);
+  -webkit-app-region: no-drag;
+  transition: background-color 0.1s;
+}
+
+.wc svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.wc-glyph-restore,
+body.is-maximized .wc-glyph-max {
+  display: none;
+}
+
+body.is-maximized .wc-glyph-restore {
+  display: block;
+}
+
+.wc:hover {
+  background: var(--fill-hover);
+}
+
+.wc:active {
+  background: var(--fill-press);
+}
+
+.wc-close:hover,
+.wc-close:focus-visible {
+  background: #c42b1c;
+  color: #fff;
+}
+
+.wc-close:active {
+  background: color-mix(in srgb, #c42b1c 88%, #fff);
+  color: #fff;
+}
+
+.wc:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+body.window-inactive .wc:not(:hover) {
+  color: var(--label-3);
+}
+
+:root:not([data-frame='darwin']):not([data-frame='native']):not([data-platform='darwin'])
+  .app-titlebar
+  .window-controls {
+  display: flex;
+}
+
+body.cal-open {
+  --wc-width: 0px;
+}
+
+:root:not([data-platform='darwin']):not([data-frame='native']) .tracker-toolbar,
+:root:not([data-platform='darwin']):not([data-frame='native']) body[data-rail='off'] .tracker-toolbar,
+:root:not([data-platform='darwin']):not([data-frame='native']) .rail-title {
+  margin-right: 0;
+}
+
+body[data-rail='off']:is([data-page='tracker'], [data-page='monthly'], [data-page='range']) .window-controls {
+  border-bottom: 0;
+}
+
+/* body: sidebar + sheet */
+.shell-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  min-width: 0;
+  background: var(--sidebar);
+}
+
+.sidebar {
+  background: transparent;
+  border-right: 0;
+}
+
+.main-col {
+  background: var(--window);
+  min-width: 0;
+  border-top-left-radius: var(--sheet-r);
+  box-shadow: inset 1px 1px 0 var(--sep);
+  overflow: hidden;
+}
+
+body.cal-open .main-col {
+  border-top-right-radius: var(--sheet-r);
+  /* right hairline drawn by the sheet so it follows the rounded corner */
+  box-shadow:
+    inset 1px 1px 0 var(--sep),
+    inset -1px 0 0 var(--sep);
+}
+
+.main-col > .titlebar {
+  display: none;
+}
+
+/* the calendar panel starts under the bar now */
+.cal-panel {
+  height: 100%;
+  z-index: 40;
+  background: var(--sidebar);
+}
+
+.cal-top {
+  --tb-h: 44px;
+}
+
+.cal-top .cal-wc-slot {
+  display: none;
+}
+
+.side-nav {
+  padding-top: 2px;
+}
+
+/* menus */
+.menu-pop {
+  position: fixed;
+  z-index: 200;
+  min-width: 236px;
+  max-width: 320px;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--material-solid, var(--window));
+  color: var(--label);
+  box-shadow:
+    0 0 0 0.5px var(--sep-strong, rgba(255, 255, 255, 0.14)),
+    0 14px 38px rgba(0, 0, 0, 0.42);
+  animation: menu-in 0.1s ease-out;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+}
+
+.menu-item {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: 400 var(--t13) var(--font);
+  white-space: nowrap;
+}
+
+.menu-item .mi-check {
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.menu-item.checked .mi-check {
+  opacity: 1;
+}
+
+.menu-item kbd {
+  color: var(--label-3);
+  font: 500 var(--t11) var(--font);
+  letter-spacing: 0.01em;
+}
+
+.menu-item:hover:not(:disabled),
+.menu-item.active:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-text, #fff);
+}
+
+.menu-item:hover:not(:disabled) kbd,
+.menu-item.active:not(:disabled) kbd {
+  color: color-mix(in srgb, var(--accent-text, #fff) 75%, transparent);
+}
+
+.menu-item:disabled {
+  color: var(--label-3);
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 5px 8px;
+  background: var(--sep);
+}
+
+@media (max-width: 1040px) {
+  .tb-center {
+    display: none;
+  }
+
+  .app-titlebar {
+    grid-template-columns: 1fr auto;
+  }
+}
+/* Page titles (Overview, Insights, Upcoming, Settings) */
+.page-head h1,
+.settings-head h1 {
+  font-size: var(--t26);
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  line-height: 1.15;
+}
+
+/* Bar titles: the grid toolbars, the activities pane and month dividers */
+.toolbar-title h1,
+.rail-title {
+  font-size: var(--t15);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.month-divider span {
+  font-size: var(--t15);
+  font-weight: 600;
+}
+
+/* Activity lists (the pane beside the grid and the floating picker) read like
+Things 3 list rows: 13 px names, 11.5 px group labels, 11 px code badges. */
+.activity-rail .activity-name,
+.floating-picker .activity-name {
+  font-size: var(--t13);
+  line-height: 1.25;
+}
+
+/* Long names wrap to a second line rather than ending in "…" (very long ones stop at two). */
+.activity-rail .activity-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.activity-rail .activity-item {
+  align-items: start;
+}
+
+.activity-rail .activity-item .swatch {
+  margin-top: 3px;
+}
+
+.activity-rail .activity-item .activity-code {
+  margin-top: 1px;
+}
+
+.activity-rail .activity-item {
+  min-height: 26px;
+}
+
+.activity-group,
+.activity-rail .activity-group {
+  font-size: var(--t11-5);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.activity-code,
+.activity-rail .activity-code {
+  font-size: var(--t11);
+}
+
+.rail-foot {
+  font-size: var(--t11-5);
+  line-height: 1.45;
+}
+
+/* Secondary text */
+.form-detail,
+.section-foot,
+.kpi-delta {
+  font-size: var(--t11-5);
+  line-height: 1.45;
+}
+
+.panel-meta,
+.toolbar-meta {
+  font-size: var(--t12);
+}
+
+/* Panel and section titles */
+.panel-head h2 {
+  font-size: var(--t13);
+  font-weight: 600;
+}
+
+/* ---------- Motion: switch views instantly, as Things 3 does ---------- */
+#app.view-enter > * {
+  animation: none;
+}
+
+.side-sel.ready {
+  transition:
+    transform 0.14s cubic-bezier(0.3, 0.7, 0.2, 1),
+    height 0.14s;
+}
+
+/* ---------- 2. Settings ----------
+A toolbar of icon tabs (like Things 3's preferences window) over grouped cards. */
+.settings-v2 {
+  --set-card: var(--box);
+  --set-card-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.09), 0 1px 2px rgba(0, 0, 0, 0.04);
+  --set-row-sep: rgba(0, 0, 0, 0.08);
+  max-width: none;
+  margin: 0;
+  padding: 0 0 120px;
+}
+
+:root[data-theme='dark'] .settings-v2 {
+  --set-card-edge: 0 0 0 0.5px rgba(255, 255, 255, 0.07);
+  --set-row-sep: rgba(255, 255, 255, 0.08);
+}
+
+/* Tab bar */
+.settings-v2 .settings-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+  padding: 14px 16px 12px;
+  background: var(--window);
+  border-bottom: 1px solid var(--sep);
+}
+
+.settings-v2 .settings-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  min-width: 74px;
+  padding: 7px 8px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--label-2);
+  font: 500 var(--t11-5)/1.1 var(--font);
+  cursor: default;
+  transition:
+    background-color 0.1s,
+    color 0.1s;
+}
+
+.settings-v2 .settings-tab:hover {
+  background: var(--fill-hover);
+  color: var(--label);
+}
+
+.settings-v2 .settings-tab[aria-selected='true'] {
+  background: var(--fill);
+  color: var(--label);
+}
+
+.settings-v2 .settings-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.settings-v2 .st-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--tint);
+  color: #fff;
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.25),
+    0 0.5px 1.5px rgba(0, 0, 0, 0.25);
+}
+
+.settings-v2 .st-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* Panes */
+.settings-v2 .settings-body {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 22px 28px 0;
+}
+
+.settings-v2 .settings-pane[hidden] {
+  display: none;
+}
+
+.settings-v2 .settings-group {
+  margin: 0 0 22px;
+  padding: 0;
+  border: 0;
+}
+
+.settings-v2 .settings-group > h2,
+.settings-v2 .settings-group .section-title-row h2,
+.settings-v2 .recovery-panel h3 {
+  margin: 0 0 7px 2px;
+  padding: 0;
+  border: 0;
+  color: var(--label);
+  font: 600 var(--t13)/1.2 var(--font);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.settings-v2 .section-title-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 7px;
+  padding: 0;
+  border: 0;
+}
+
+.settings-v2 .section-title-row h2,
+.settings-v2 .section-title-row h3 {
+  margin-bottom: 0;
+}
+
+/* Cards */
+.settings-v2 .form-group {
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--set-card);
+  box-shadow: var(--set-card-edge);
+}
+
+.settings-v2 .form-group > * + * {
+  border-top: 0;
+}
+
+.settings-v2 .form-row {
+  position: relative;
+  min-height: 44px;
+  padding: 9px 14px;
+  gap: 20px;
+  box-shadow: none;
+}
+
+.settings-v2 .form-row + .form-row::before,
+.settings-v2 .category-editor + .category-editor::before,
+.settings-v2 .recovery-row + .recovery-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 0;
+  height: 1px;
+  background: var(--set-row-sep);
+}
+
+.settings-v2 .form-label > div:first-child {
+  color: var(--label);
+  font-size: var(--t13);
+  font-weight: 400;
+}
+
+.settings-v2 .form-row.is-muted .form-label > div:first-child {
+  color: var(--label-2);
+}
+
+.settings-v2 .form-detail {
+  margin-top: 2px;
+  color: var(--label-2);
+}
+
+.settings-v2 .section-foot {
+  margin: 7px 14px 0;
+  color: var(--label-2);
+}
+
+/* Activities editor */
+.settings-v2 .category-editor {
+  position: relative;
+  box-shadow: none;
+}
+
+.settings-v2 .category-columns {
+  background: transparent;
+  box-shadow: inset 0 -1px 0 var(--set-row-sep);
+  color: var(--label-2);
+  font-size: var(--t11);
+}
+
+/* Recovery list */
+.settings-v2 .recovery-panel {
+  margin-top: 0;
+}
+
+.settings-v2 .recovery-row {
+  position: relative;
+  box-shadow: none;
+}
+
+.settings-v2 .recovery-path {
+  word-break: break-all;
+}
+
+/* Backups tab: recovery points grouped by day, actions on hover */
+.settings-v2 .rv-count {
+  margin-left: 8px;
+  color: var(--label-2);
+  font-size: var(--t12);
+  font-weight: 400;
+}
+
+.settings-v2 .rv-day {
+  margin: 16px 2px 6px;
+  color: var(--label-2);
+  font: 600 var(--t11-5)/1.2 var(--font);
+}
+
+.settings-v2 .section-title-row + .rv-day {
+  margin-top: 6px;
+}
+
+.settings-v2 .rv {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 10px 8px 14px;
+}
+
+.settings-v2 .rv + .rv::before {
+  left: 52px;
+}
+
+.settings-v2 .rv-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--tint);
+  color: #fff;
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.25),
+    0 0.5px 1.5px rgba(0, 0, 0, 0.25);
+}
+
+.settings-v2 .rv-icon svg,
+.settings-v2 .rv-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.settings-v2 .rv-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-v2 .rv-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--label);
+  font-size: var(--t13);
+}
+
+.settings-v2 .rv-meta {
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--label-2);
+  font-size: var(--t12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.settings-v2 .rv.is-invalid .rv-meta {
+  color: var(--danger);
+  white-space: normal;
+}
+
+.settings-v2 .rv-tag {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+  font-size: var(--t11);
+  font-weight: 600;
+}
+
+.settings-v2 .rv-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.settings-v2 .rv-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-2);
+  cursor: default;
+  transition:
+    background-color 0.1s,
+    color 0.1s,
+    opacity 0.12s;
+}
+
+.settings-v2 .rv-btn:hover {
+  background: var(--fill-hover);
+  color: var(--label);
+}
+
+.settings-v2 .rv-lock {
+  opacity: 0;
+}
+
+.settings-v2 .rv:hover .rv-actions,
+.settings-v2 .rv:focus-within .rv-actions,
+.settings-v2 .rv:hover .rv-lock,
+.settings-v2 .rv-lock:focus-visible,
+.settings-v2 .rv-lock.on {
+  opacity: 1;
+}
+
+.settings-v2 .rv-lock.on {
+  color: var(--t-indigo);
+}
+
+.settings-v2 .rv-lock.on svg rect {
+  fill: currentColor;
+}
+
+.settings-v2 .rv-empty {
+  padding: 20px 14px;
+  color: var(--label-2);
+  text-align: center;
+}
+
+.settings-v2 .rv-inline {
+  width: 12px;
+  height: 12px;
+  vertical-align: -2px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.settings-v2 .form-row:has(.rv-path) .form-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-v2 .rv-path {
+  display: block;
+  max-width: 100%;
+  margin-top: 4px;
+  padding: 3px 7px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--fill);
+  color: var(--label-2);
+  font: var(--t11)/1.3 var(--font-mono);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+/* Sidebar tab: tiles with a switch and up/down arrows */
+.settings-v2 .tile-row {
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.settings-v2 .tile-row .form-label {
+  flex: 1;
+}
+
+.settings-v2 .tile-row + .tile-row::before {
+  left: 52px;
+}
+
+.settings-v2 .tile-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--tint);
+  color: #fff;
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.25),
+    0 0.5px 1.5px rgba(0, 0, 0, 0.25);
+  transition:
+    filter 0.15s,
+    opacity 0.15s;
+}
+
+.settings-v2 .tile-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.settings-v2 .tile-row.is-off .tile-icon {
+  filter: grayscale(1);
+  opacity: 0.5;
+}
+
+.settings-v2 .tile-row.is-off .form-label > div:first-child {
+  color: var(--label-2);
+}
+
+.settings-v2 .tile-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.settings-v2 #sidebar-event-count,
+.settings-v2 #sidebar-today-count {
+  width: auto;
+  min-width: 72px;
+}
+
+.settings-v2 .tile-controls .switch {
+  margin-left: 8px;
+}
+
+.settings-v2 .rv-btn:disabled {
+  opacity: 0.3;
+  background: transparent;
+}
+
+/* Drive: the pane title already says Sync */
+.settings-v2 #drive-section {
+  margin-bottom: 22px;
+}
+
+/* About */
+.settings-v2 .settings-about {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 18px 0 26px;
+  text-align: center;
+}
+
+.settings-v2 .settings-about img {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+}
+
+.settings-v2 .about-name {
+  color: var(--label);
+  font: 700 var(--t20)/1.2 var(--font);
+  letter-spacing: -0.01em;
+}
+
+.settings-v2 .about-version {
+  margin-top: 3px;
+  color: var(--label-2);
+  font-size: var(--t12);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-v2 .about-line {
+  margin: 10px 0 0;
+  color: var(--label-2);
+  font-size: var(--t12);
+}
+
+@media (max-width: 760px) {
+  .settings-v2 .settings-tabs {
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+
+  .settings-v2 .settings-tab {
+    min-width: 64px;
+  }
+
+  .settings-v2 .settings-body {
+    padding: 18px 16px 0;
+  }
+}
+/* Light mode: grouped cards sit on a soft grey page, as in macOS settings. */
+:root[data-theme='light'] body[data-page='settings'] .main-col,
+:root[data-theme='light'] body[data-page='settings'] #app,
+:root[data-theme='light'] .settings-v2 .settings-tabs {
+  background: #f5f5f7;
+}
+
+/* Page titles get Things 3's breathing room below the title bar, on every page. */
+#app > .page {
+  padding-top: 28px;
+}
+
+/* ---------- 3. Notes ----------
+The editor reads like a Things 3 to-do opened in place: the activity as the
+title, the time below it, then plain text that grows as you write. Solid
+surfaces (no blur) keep it quick to open over the grid. */
+.note-sheet.note-popover {
+  --note-bg: var(--box);
+  width: 380px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 12px;
+  background: var(--note-bg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.14),
+    0 16px 44px rgba(0, 0, 0, 0.2),
+    0 2px 6px rgba(0, 0, 0, 0.08);
+  animation: note-in 0.12s cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform-origin: top left;
+}
+
+:root[data-theme='dark'] .note-sheet.note-popover {
+  box-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.1),
+    0 18px 48px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+@keyframes note-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(-2px);
+  }
+}
+
+/* A thin bar in the activity's colour along the top edge */
+.note-sheet.note-popover::before {
+  content: '';
+  display: block;
+  height: 3px;
+  background: var(--note-tint);
+}
+
+.note-sheet .note-sheet-head {
+  align-items: flex-start;
+  margin: 0;
+  padding: 12px 12px 8px 16px;
+}
+
+.note-sheet .note-title-wrap h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 3px;
+  color: var(--label);
+  font: 600 var(--t14, calc(14px * var(--text-scale, 1)))/1.25 var(--font);
+  letter-spacing: -0.005em;
+}
+
+.note-sheet .note-swatch {
+  width: 10px;
+  height: 10px;
+  margin: 0;
+  border-radius: 3px;
+  background: var(--note-tint);
+}
+
+.note-sheet .eyebrow {
+  color: var(--label-2);
+  font-size: var(--t12);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.note-sheet .note-close {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+
+.note-scope-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 2px 16px 10px;
+}
+
+.note-scope-row > span {
+  color: var(--label-2);
+  font-size: var(--t11-5);
+}
+
+.note-scope-row .note-scope {
+  margin: 0;
+}
+
+.note-scope-row .note-scope button {
+  font-size: var(--t12);
+}
+
+.note-sheet .note-fields {
+  gap: 10px;
+  margin: 0;
+  padding: 4px 16px 6px;
+  border-top: 1px solid var(--sep);
+}
+
+.note-sheet .note-field {
+  padding-top: 8px;
+}
+
+.note-sheet .note-field + .note-field {
+  border-top: 1px solid var(--sep);
+}
+
+.note-sheet .note-field textarea,
+.note-sheet .note-field textarea#note-text {
+  min-height: 66px;
+  max-height: 280px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  color: var(--label);
+  font: 400 var(--t13)/1.5 var(--font);
+  resize: none;
+}
+
+.note-sheet .note-field textarea::placeholder {
+  color: var(--label-3);
+}
+
+.note-sheet .note-field textarea:focus {
+  box-shadow: none;
+  background: transparent;
+}
+
+.note-sheet .note-block-head {
+  font-size: var(--t12);
+}
+
+.note-sheet .note-existing {
+  margin: 0 0 8px;
+  border-radius: 8px;
+}
+
+.note-sheet .note-existing-title {
+  font-size: var(--t11-5);
+}
+
+.note-sheet .note-existing-row {
+  font-size: var(--t12);
+}
+
+.note-sheet .note-actions {
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px 12px 16px;
+  border-top: 1px solid var(--sep);
+}
+
+.note-sheet .note-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  gap: 3px 5px;
+  color: var(--label-3);
+  font-size: var(--t11);
+}
+
+.note-sheet .note-hint kbd {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--label-2);
+  font: 500 var(--t11)/1.3 var(--font);
+}
+
+.note-sheet .note-hint kbd:first-child {
+  margin-left: 0;
+}
+
+/* Hover card */
+.note-card {
+  max-width: 300px;
+  padding: 9px 12px 10px 14px;
+  border-radius: 10px;
+  background: var(--box);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow:
+    inset 3px 0 0 var(--note-tint),
+    0 0 0 0.5px rgba(0, 0, 0, 0.14),
+    0 10px 30px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-theme='dark'] .note-card {
+  box-shadow:
+    inset 3px 0 0 var(--note-tint),
+    0 0 0 0.5px rgba(255, 255, 255, 0.1),
+    0 12px 34px rgba(0, 0, 0, 0.5);
+}
+
+.note-card .note-card-head {
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: var(--t12);
+}
+
+.note-card .note-card-head strong {
+  color: var(--label);
+}
+
+.note-card .note-card-head span:last-child {
+  margin-left: auto;
+  padding-left: 10px;
+  color: var(--label-2);
+  font-size: var(--t11-5);
+}
+
+.note-card .note-swatch {
+  width: 8px;
+  height: 8px;
+  margin: 0;
+  border-radius: 2px;
+  background: var(--note-tint);
+}
+
+.note-card p {
+  color: var(--label);
+  font-size: var(--t13);
+  line-height: 1.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .note-sheet.note-popover {
+    animation: none;
+  }
+}
+/* ---------- 4. Notes view ---------- */
+.notes-page {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.notes-page .page-head {
+  align-items: flex-end;
+}
+
+.nv-search {
+  width: 240px;
+}
+
+.nv-day {
+  margin: 0 0 22px;
+}
+
+.nv-day h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 4px;
+  padding: 0 6px 6px;
+  border-bottom: 1px solid var(--sep);
+  color: var(--label);
+  font: 600 var(--t13)/1.3 var(--font);
+}
+
+.nv-count {
+  color: var(--label-3);
+  font-size: var(--t11-5);
+  font-weight: 400;
+}
+
+.nv-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.nv-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) 14px;
+  align-items: start;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: default;
+}
+
+.nv-row:hover {
+  background: var(--fill-hover);
+}
+
+.nv-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.nv-row + .nv-row {
+  box-shadow: 0 -1px 0 var(--sep);
+}
+
+.nv-row:hover,
+.nv-row:hover + .nv-row {
+  box-shadow: none;
+}
+
+.nv-time {
+  padding-top: 1px;
+  color: var(--label-2);
+  font-size: var(--t12);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.nv-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.nv-text {
+  color: var(--label);
+  font-size: var(--t13);
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.nv-text mark {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--yellow, #ffd60a) 45%, transparent);
+  color: inherit;
+}
+
+.nv-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--label-2);
+  font-size: var(--t11-5);
+}
+
+.nv-meta .note-swatch {
+  width: 8px;
+  height: 8px;
+  margin: 0;
+  border-radius: 2px;
+  background: var(--note-tint);
+}
+
+.nv-go {
+  align-self: center;
+  color: var(--label-3);
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+
+.nv-row:hover .nv-go {
+  opacity: 1;
+}
+
+.nv-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 56px 20px;
+  color: var(--label-2);
+  text-align: center;
+  font-size: var(--t13);
+}
+
+.nv-empty strong {
+  color: var(--label);
+  font-size: var(--t15);
+  font-weight: 600;
+}
+
+.nv-empty kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--fill);
+  font: 500 var(--t11) var(--font);
+}
+
+.nv-more {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 20px;
+}
+
+/* Note marker: a small black dot in the top-right corner of the noted block
+(a faint light edge keeps it visible on very dark activity colours). */
+.time-grid .slot.note-end {
+  --note-layer: radial-gradient(
+    circle at calc(100% - 4.5px) 4.5px,
+    rgba(0, 0, 0, 0.88) 0 2.1px,
+    rgba(255, 255, 255, 0.28) 2.2px 2.7px,
+    transparent 2.8px
+  );
+}
+
+.time-grid .slot.has-note:not(.filled) {
+  --note-layer: radial-gradient(circle at calc(100% - 4.5px) 4.5px, var(--label-2) 0 2px, transparent 2.4px);
+}
+
+/* The "now" pill hides the hour label it would sit on. */
+.time-head span.under-now {
+  visibility: hidden;
+}
+
+/* One line weight for every interface icon (sidebar, title bar, toolbars,
+   settings tabs): 1.25 px on screen whatever the icon's drawing size. */
+:is(.nav-icon, .tb-btn svg, svg.icon, .st-icon svg) :is(path, rect, circle, line, polyline, polygon, ellipse) {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.25px;
+}
+.st-icon svg :is(path, rect, circle) {
+  stroke-width: 1.5px;
+}
+
+/* ---------- Overview: one row of stat cards, panels as Things 3 boxes ---------- */
+body[data-page='dashboard'] .overview-kpis.ov2 {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.ov-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 12px 14px 12px;
+  border-radius: 10px;
+  background: var(--box);
+  box-shadow: 0 0 0 0.5px var(--hair);
+}
+.ov-label {
+  color: var(--label-2);
+  font: 500 var(--t12)/1.2 var(--font);
+}
+.ov-value {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  margin-top: 2px;
+  color: var(--label);
+  font: 600 calc(22px * var(--text-scale, 1))/1.1 var(--font);
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+.ov-unit {
+  color: var(--label-2);
+  font-size: var(--t13);
+  font-weight: 500;
+}
+.ov-bar {
+  height: 4px;
+  margin: 4px 0 1px;
+  border-radius: 2px;
+  background: var(--fill);
+  overflow: hidden;
+}
+.ov-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.ov-foot {
+  overflow: hidden;
+  color: var(--label-2);
+  font-size: var(--t11-5);
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+body[data-page='dashboard'] .panel {
+  padding: 14px 16px 12px;
+  border-radius: 10px;
+  background: var(--box);
+  box-shadow: 0 0 0 0.5px var(--hair);
+}
+body[data-page='dashboard'] .panel-head {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+body[data-page='dashboard'] .panel-head h2 {
+  color: var(--label);
+  font: 600 var(--t13)/1.3 var(--font);
+}
+body[data-page='dashboard'] .panel-empty {
+  padding: 18px 4px;
+  color: var(--label-3);
+  font-size: var(--t12);
+  text-align: center;
+}
+
+@media (max-width: 1179px), (max-height: 639px) {
+  body[data-page='dashboard'] .overview-kpis.ov2 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-bottom: 14px;
+  }
+  body[data-page='dashboard'] .panel {
+    margin-bottom: 12px;
+  }
+}
+body[data-page='analysis'] .panel-head h2 {
+  color: var(--label);
+  font: 600 var(--t13)/1.3 var(--font);
+}
+

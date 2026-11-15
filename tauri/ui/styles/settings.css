@@ -1,0 +1,384 @@
+/* ================= Settings redesign (1.0) =================
+   A quiet left-hand list instead of the rainbow tab strip, one card style,
+   one button style. */
+.settings-v2 {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  align-items: start;
+  min-height: 100%;
+  padding-bottom: 80px;
+}
+.settings-v2 .settings-tabs {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 1px;
+  height: calc(100vh - 60px);
+  overflow-y: auto;
+  padding: 20px 10px;
+  background: transparent;
+  border-bottom: 0;
+  border-right: 1px solid var(--sep);
+}
+.settings-v2 .settings-tab {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font: 500 13px/1 var(--font);
+  color: var(--label);
+}
+.settings-v2 .settings-tab:hover {
+  background: var(--fill-hover);
+}
+.settings-v2 .settings-tab[aria-selected='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--label);
+}
+.settings-v2 .st-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  flex: none;
+  background: var(--fill, rgba(127, 127, 127, 0.16));
+  color: var(--label-2);
+  box-shadow: none;
+}
+.settings-v2 .st-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.settings-v2 .settings-tab[aria-selected='true'] .st-icon {
+  background: var(--accent);
+  color: #fff;
+}
+
+.settings-v2 .settings-body {
+  max-width: 700px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 28px 36px 0;
+}
+.settings-v2 .settings-group {
+  margin: 0 0 26px;
+}
+.settings-v2 .settings-group > h2,
+.settings-v2 .section-title-row h2 {
+  margin: 0 0 8px 4px;
+  font: 600 13px/1.3 var(--font);
+  color: var(--label-2);
+  letter-spacing: 0;
+}
+.settings-v2 .section-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.settings-v2 .section-title-row h2 {
+  margin-bottom: 0;
+}
+.settings-v2 .form-group {
+  border-radius: 12px;
+  background: var(--set-card);
+  box-shadow: var(--set-card-edge);
+  overflow: hidden;
+}
+.settings-v2 .form-row {
+  min-height: 52px;
+  padding: 10px 16px;
+  gap: 16px;
+  align-items: center;
+}
+.settings-v2 .form-row + .form-row {
+  border-top: 0.5px solid var(--set-row-sep);
+}
+.settings-v2 .form-label > div:first-child {
+  font: 500 13.5px/1.3 var(--font);
+  color: var(--label);
+}
+.settings-v2 .form-detail {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--label-2);
+  max-width: 46ch;
+}
+.settings-v2 .section-foot {
+  margin: 8px 4px 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--label-3, var(--label-2));
+}
+
+/* One button style across Settings */
+.settings-v2 .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 0;
+  background: var(--fill, rgba(127, 127, 127, 0.16));
+  color: var(--label);
+  box-shadow: inset 0 0 0 0.5px var(--set-row-sep);
+  font: 500 12.5px/1 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.12s,
+    transform 0.06s;
+}
+.settings-v2 .button:hover:not(:disabled) {
+  background: var(--fill-hover, rgba(127, 127, 127, 0.24));
+}
+.settings-v2 .button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.settings-v2 .button.small {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.settings-v2 .button.danger {
+  color: #ff453a;
+}
+.settings-v2 .button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.settings-v2 .form-control select,
+.settings-v2 .form-control input[type='date'],
+.settings-v2 .form-control input[type='text'],
+.settings-v2 .form-control input[type='number'] {
+  height: 28px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+
+/* Narrow windows: the list goes back on top as a scrolling row */
+@media (max-width: 900px) {
+  .settings-v2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-v2 .settings-tabs {
+    position: sticky;
+    height: auto;
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--sep);
+    background: var(--window);
+    padding: 10px;
+  }
+  .settings-v2 .settings-tab {
+    width: auto;
+    flex: none;
+  }
+}
+.settings-v2 .form-control select {
+  min-width: 140px;
+  width: auto;
+  padding: 0 28px 0 10px;
+  background-color: var(--fill, rgba(127, 127, 127, 0.16));
+  box-shadow: inset 0 0 0 0.5px var(--set-row-sep);
+  border: 0;
+}
+
+/* ---------- Range dates: presets on the left, picker on the right ---------- */
+.range-pop {
+  width: 500px;
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 0;
+  padding: 8px;
+  border-radius: 12px;
+}
+.range-pop[hidden] {
+  display: none;
+}
+.range-presets {
+  padding: 0 8px 0 0;
+  margin: 0 8px 0 0;
+  border-bottom: 0;
+  border-right: 1px solid var(--sep);
+}
+.range-presets button {
+  height: 28px;
+  border-radius: 6px;
+}
+.range-presets button:hover {
+  background: var(--fill-hover);
+  color: var(--label);
+}
+.range-presets button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--label);
+  font-weight: 600;
+}
+.range-custom-label {
+  font: 600 11.5px/1 var(--font);
+  color: var(--label-2);
+  margin: 4px 2px 8px;
+}
+.rp-fields {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  gap: 6px;
+}
+.rp-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--label-2);
+}
+.rp-in {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--fill);
+  box-shadow: inset 0 0 0 0.5px var(--sep);
+  color: var(--label);
+  font: 500 12.5px var(--font);
+  outline: none;
+  min-width: 0;
+}
+.rp-in:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.rp-in.bad {
+  box-shadow: 0 0 0 1.5px #ff453a;
+}
+.rp-dash {
+  padding-bottom: 6px;
+  color: var(--label-3, var(--label-2));
+}
+.rp-cal {
+  margin-top: 10px;
+}
+.rp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.rp-month {
+  font: 600 13px var(--font);
+  color: var(--label);
+}
+.rp-nav {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--label-2);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.rp-nav:hover {
+  background: var(--fill-hover);
+  color: var(--label);
+}
+.rp-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  row-gap: 2px;
+}
+.rp-dow {
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--label-3, var(--label-2));
+  padding: 2px 0 4px;
+}
+.rp-day {
+  height: 30px;
+  border: 0;
+  background: none;
+  color: var(--label);
+  font: 500 12.5px var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  border-radius: 0;
+}
+.rp-day:hover:not(:disabled):not(.edge) {
+  background: var(--fill-hover);
+  border-radius: 7px;
+}
+.rp-day.out {
+  color: var(--label-3, var(--label-2));
+  opacity: 0.55;
+}
+.rp-day:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.rp-day.in {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.rp-day.edge {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+.rp-day.s {
+  border-radius: 7px 0 0 7px;
+}
+.rp-day.e {
+  border-radius: 0 7px 7px 0;
+}
+.rp-day.s.e,
+.rp-day.s:not(.in) + .rp-day:not(.in) {
+  border-radius: 7px;
+}
+.rp-day.today:not(.edge) {
+  color: var(--accent);
+  font-weight: 700;
+}
+.rp-msg {
+  min-height: 16px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--label-2);
+}
+.rp-fields label {
+  min-width: 0;
+}
+.rp-fields .rp-in {
+  width: 100%;
+}
+.range-pop {
+  overflow: hidden;
+}
+.rp-day.in {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+/* Insights: no bare scrollbar lines under the heatmaps (they still scroll with the wheel or trackpad). */
+body[data-page='analysis'] .yh,
+body[data-page='analysis'] .heat-scroll {
+  scrollbar-width: none;
+}
+body[data-page='analysis'] .yh::-webkit-scrollbar,
+body[data-page='analysis'] .heat-scroll::-webkit-scrollbar {
+  display: none;
+  height: 0;
+}
+body[data-page='analysis'] .year-panel {
+  border-top: 0;
+  box-shadow: none;
+}
+
