@@ -21,9 +21,11 @@ shows you where the time went. Your data stays on your PC in one file that's nev
   Google Calendar panel, and Beta features such as plain-English quick log ("9-5 work,
   6-8 dinner, slept 11-7").
 
-| Insights | Weekly Review |
+| Overview | Insights |
 |---|---|
-| ![Insights: when each activity happens, and mood and energy patterns](docs/images/insights-dark.png) | ![Weekly Review: hours tracked, each day by group, top activities](docs/images/weekly-review-dark.png) |
+| ![Overview: hours tracked by group, coverage, sleep, mood and highlights](docs/images/overview-dark.png) | ![Insights: when each activity happens, and mood and energy patterns](docs/images/insights-dark.png) |
+| **Weekly Review** | **Timeline, light mode** |
+| ![Weekly Review: hours tracked, each day by group, top activities](docs/images/weekly-review-dark.png) | ![The Timeline in light mode](docs/images/timeline-light.png) |
 
 ## Your data is safe
 
@@ -73,7 +75,7 @@ flowchart LR
   time. It opens on recent days and loads older history in the background, so start-up
   stays near 1.5 s with five years of data.
 - **Tests:**
-  - 86 JavaScript unit tests and 120 Rust tests
+  - 93 JavaScript unit tests and 124 Rust tests
   - a headless smoke test that visits every page and Settings tab in both themes
   - end-to-end checks that drive the real app with mouse and keyboard and simulate a
     Windows sign-out

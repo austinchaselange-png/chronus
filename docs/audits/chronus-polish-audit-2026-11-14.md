@@ -44,8 +44,49 @@ Done:
 - **#18, part:** full-screen fix committed and `v1.1.0` tagged.
 - **#22:** fixed.
 
-Making the screenshots with realistic data turned up **#20** and **#21** below. Everything
-else is still open.
+Making the screenshots with realistic data turned up **#20** and **#21** below.
+
+## Status after Step 2 (same day)
+
+Done, one commit each:
+- **#3:**
+  - Windows caption buttons: 46 px, thin Windows 11 glyphs, Maximize / Restore Down
+    following the window, and a red Close on hover. They are hidden on macOS, which draws
+    its own buttons.
+  - Snap Layouts: resting on Maximize opens the Windows 11 layout flyout. Windows can't
+    hit-test a button drawn inside WebView2, so Chronus opens the flyout the way Win+Z does
+    (`snap_layouts.rs`). It only does this when Chronus is the foreground window, on
+    Windows 11, with the hover setting on. **Not yet tried with a real mouse.**
+- **#5:** Blue is the default accent for new trackers; existing accents, Graphite included,
+  are kept. Every primary button follows the accent, with dark text on light accents.
+- **#6:** the welcome card is a centred sheet. Focus starts on Got it, Esc closes it, and
+  keys don't reach the page behind it.
+- **#7:** the Today tile and the unlogged-time note measure the same span, from waking (or
+  8 AM) to now. The tile says where it starts ("since 7:30a").
+- **#8:** on first launch the window is the smaller of 1680×980 and 90 % of the work area,
+  centred.
+- **#9:** Ctrl+1 to Ctrl+8 follow the sidebar order.
+- **#10:** folder sync has its own dialog title, button and recovery-point label, and
+  Insights says "tracked".
+- **#20:** the Overview measures the "Productive" group when there is one, otherwise the
+  biggest waking group. One day is never both the most and the least.
+- **#21:** Weekly Review uses its sidebar icon.
+- CI actions moved to v7 (Node 24).
+
+Checked on the final tree:
+- Prettier 3.9.10 and rustfmt are clean.
+- Unit tests 93 / 93. These now cover the Overview focus group, the accent defaults and the
+  welcome sheet's keyboard handling.
+- Smoke 71 / 71, with new checks for the caption buttons and for the Today tile agreeing with
+  the unlogged-time note.
+- Rust 63 + 36 + 25, and clippy `-D warnings` is clean.
+- Release build, then e2e `firstrun` (now also checks first-window placement) and
+  `sessionend` pass.
+
+Not run: e2e `mouse`, and a real-mouse hover over Maximize for Snap Layouts.
+
+Still open: #11 (Things icon), #18 (stale branches), #19 (housekeeping), and Step 3 (#1 parts
+2–3, #12–#14, #16, #17).
 
 ## What was run
 
