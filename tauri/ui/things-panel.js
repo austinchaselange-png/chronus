@@ -299,8 +299,10 @@
   /* ---------- icons ---------- */
   const svg = (size, body, cls = '') =>
     `<svg class="${cls}" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">${body}</svg>`;
+  // A neutral checklist tile, not Things' own app icon (audit 2026-11-14, #11): the panel
+  // talks to Things Cloud through an unofficial client, so it doesn't wear their brand.
   const LOGO = (size, cls = '') =>
-    `<img class="th-logo ${cls}" src="assets/things-icon@2x.png" width="${size}" height="${size}" alt="" draggable="false">`;
+    `<span class="th-logo ${cls}" style="width:${size}px;height:${size}px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12.3 2.6 2.6 4.6-5.2"/></svg></span>`;
   const IC = {
     star: s =>
       svg(

@@ -58,10 +58,17 @@ body.things-open #toggle-things {
 }
 
 .th-logo {
-  display: block;
+  display: grid;
+  place-items: center;
   flex: none;
   border-radius: 22%;
-  -webkit-user-drag: none;
+  background: #4a8fe7;
+  color: #fff;
+}
+
+.th-logo svg {
+  width: 62%;
+  height: 62%;
 }
 
 .th-brand {

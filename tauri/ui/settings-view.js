@@ -353,7 +353,9 @@ document.addEventListener('change', event => {
 // Settings › Accounts: every connected service in one place. Filled in after render.
 const ACCOUNT_ICONS = {
   calendar: '<img src="assets/gcal-icon@2x.png" width="28" height="28" alt="">',
-  things: '<img src="assets/things-icon@2x.png" width="28" height="28" alt="" style="border-radius:7px">',
+  // A neutral checklist tile rather than Things' app icon (audit 2026-11-14, #11).
+  things:
+    '<span class="acct-glyph" style="--tint:#4a8fe7"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12.3 2.6 2.6 4.6-5.2"/></svg></span>',
   drive:
     '<span class="acct-glyph" style="--tint:#34a853"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.5 3.75 3.75 0 0 1-.4 7.5z"/></svg></span>',
 };
