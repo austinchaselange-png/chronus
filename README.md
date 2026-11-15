@@ -75,8 +75,9 @@ flowchart LR
   time. It opens on recent days and loads older history in the background, so start-up
   stays near 1.5 s with five years of data.
 - **Tests:**
-  - 93 JavaScript unit tests and 124 Rust tests
-  - a headless smoke test that visits every page and Settings tab in both themes
+  - 108 JavaScript unit tests and 130 Rust tests, plus ESLint, Prettier, rustfmt and clippy
+  - a headless smoke test that visits every page and Settings tab in both themes and checks
+    accessible names and Windows High Contrast
   - end-to-end checks that drive the real app with mouse and keyboard and simulate a
     Windows sign-out
 
@@ -98,7 +99,8 @@ You need Windows 10 or 11, Rust (stable, 1.89 or later), Node.js 22 or later, an
 [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for Windows.
 
 ```powershell
-npm ci                       # developer tools only (Prettier)
+npm ci                       # developer tools only (Prettier, ESLint)
+npm run lint                 # ESLint
 npm test                     # JavaScript unit tests
 npm run smoke                # headless UI smoke test, sample data
 cargo test --manifest-path tauri/src-tauri/Cargo.toml --lib

@@ -18,6 +18,7 @@ cargo fmt --manifest-path tauri/src-tauri/Cargo.toml
 cargo fmt --manifest-path tauri/crates/things-cloud/Cargo.toml
 cargo fmt --manifest-path tauri/crates/things-sync/Cargo.toml
 
+npm run lint                  # ESLint: tauri/ui and tauri/tests
 npm test                      # JavaScript unit tests
 npm run smoke                 # every page and Settings tab, both themes, headless Edge
 cargo test --manifest-path tauri/src-tauri/Cargo.toml --lib
@@ -36,7 +37,8 @@ and a desktop session. Each one uses its own throwaway profile.
 ```powershell
 node tauri/tests/e2e.js firstrun     # welcome card once, optional panels hidden
 node tauri/tests/e2e.js sessionend   # a pending save is flushed when Windows signs out
-node tauri/tests/e2e.js mouse        # real mouse and keyboard input, relaunch, edits kept
+node tauri/tests/e2e.js mouse        # mouse and keyboard input through DevTools, relaunch, edits kept
+node tauri/tests/e2e.js snap         # resting on Maximize opens Snap Layouts (Windows 11)
 ```
 
 The reliability suite (killed mid-save, locked file, damaged file, hostile text, five years
@@ -47,6 +49,10 @@ of data) is in [`docs/audits/v1-evidence/runtime.cjs`](docs/audits/v1-evidence/r
 `npm run shots` loads two months of made-up data into the page in headless Edge, at a
 fixed date and time zone, and saves the images to `docs/images/`. Run it again after a
 visible change so the README stays true.
+
+For a CSS change, `node tauri/tests/readme-shots.mjs --all --out <dir>` captures every
+page, Settings tab and panel in both themes and in High Contrast, with the clock stopped.
+Run it before and after and compare the two folders: identical files mean nothing moved.
 
 ## Releases
 

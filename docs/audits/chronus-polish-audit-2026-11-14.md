@@ -88,6 +88,74 @@ Not run: e2e `mouse`, and a real-mouse hover over Maximize for Snap Layouts.
 Still open: #11 (Things icon), #18 (stale branches), #19 (housekeeping), and Step 3 (#1 parts
 2–3, #12–#14, #16, #17).
 
+## Status after Step 3 (2026-11-15)
+
+Done, one commit per item:
+- **#3, checked:** the new e2e `snap` phase rests a pointer on Maximize through the DevTools
+  protocol, so the real cursor never moves. Explorer's Snap Layouts flyout
+  (`XamlExplorerHostIslandWindow`) takes the foreground, and Esc returns to Chronus. It
+  passes on Windows 11 build 26200. A hand-held mouse was not used, because computer-use
+  access was declined.
+- **#1 part 3:** three modules moved out of `app.js` that Node tests load with `require()`:
+  - `edit-engine.js`, the single path for every cell edit, including rollback when a save
+    fails
+  - `cell-clipboard.js`, which checks untrusted clipboard text
+  - `quick-entry.js`
+
+  The away-fill test now runs the real edit engine. The wiring tests find a function by name
+  and matching braces (`tests/source.cjs`) instead of slicing the file by position.
+- **#1 part 2:** ESLint 10 (recommended, `no-undef` across the shared page scope, `eqeqeq`,
+  unused locals), in CI. It found:
+  - a call to a `colorOf()` that doesn't exist, so the app-sense chip was always grey
+  - about 25 dead variables
+  - three numeric constants written with more digits than a double holds
+- **#13:** `lib.rs` went from 1,757 to about 650 lines, holding start-up and wiring only. The
+  74 commands live in `src/commands/{store,recovery,files,window,app,calendar,things,sync}.rs`.
+- **#12:**
+  - `integrity::CheckedTracker` can only be made by validation, and `Repository::save` takes
+    nothing else. Unvalidated data can't be written, and a save validates once instead of
+    twice. The tracker stays JSON inside, so unknown fields and key order round-trip.
+  - `error::Error` (Invalid, Io, Json, Task, Message) replaces `String` as the commands'
+    error type. It crosses IPC as its message, so the page is unchanged.
+  - The load commands return typed structs, and a test pins their field names.
+  - Not done: typed `Day` and `Category` structs. Validation deliberately mirrors the
+    page's JavaScript rules, and strict serde types would change what loads.
+- **#14, part:** `app.css` is split at its own banners into eight sheets, loaded in the same
+  order. Joined, they are the old file byte for byte (one comment reworded).
+  `readme-shots.mjs --all` captures 49 screens with a stopped clock. Before and after the
+  split, the screens matched exactly, apart from 2 pixels that also differ between two runs
+  of the same page. **Not done:**
+  - Cascade layers: putting `base.css` in a layer changed Settings › Activities and the
+    shortcuts sheet, because some base rules win on specificity today.
+  - Removing `!important` and moving literal colours into tokens.
+- **#16:**
+  - Every Settings control is now named (`form-labels.js`). A smoke check lists unnamed
+    controls; it fails without the module and passes with it.
+  - The focused Timeline cell was already named through a roving `aria-label`. The finding
+    above overstated this; a smoke check now covers it.
+  - **High Contrast was broken worse than reported.** With forced colours the Timeline was
+    blank: activity colours, swatches, chart bars and the selection all disappeared.
+    `forced-colors.css` keeps activity colours (they are data), outlines the selection in
+    Highlight, and marks the current page, chosen options, switches and sliders with system
+    colours. Normal-mode screenshots are unchanged.
+- **#17:** a failed history load is retried once. If the retry fails too, Overview, Insights,
+  Month, Range, Upcoming, Notes and Weekly Review say that older days are missing and offer
+  Try again.
+
+Checked on the final tree:
+- Prettier, ESLint, rustfmt and clippy `-D warnings` are clean.
+- Unit tests 108 / 108 and smoke 75 / 75.
+- Rust 69 (1 ignored) + 36 + 25.
+- Release build, then e2e on that build:
+  - `firstrun`, `sessionend` and `mouse` pass.
+  - `snap` passed three times out of four. The failure happened when Chrome took the
+    foreground mid-test, so the flyout had nothing to attach to. The test needs Chronus to
+    stay in front.
+- Screenshots of the finished tree: in normal mode they match the pre-Step-3 page, apart from
+  the 2-pixel noise.
+
+Still open: #11, #18 (stale branches), #19, cascade layers, and the rest of #14.
+
 ## What was run
 
 | Check | Result |
