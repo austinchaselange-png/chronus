@@ -210,6 +210,19 @@ function ensureCellColorSheet() {
   }
   sheet.textContent = css;
 }
+// WCAG relative luminance of '#rrggbb' (0 black … 1 white), or null for anything else.
+function relativeLuminance(hex) {
+  const m = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(String(hex));
+  if (!m) return null;
+  const lin = v => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const [r, g, b] = m.slice(1).map(x => lin(parseInt(x, 16)));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+// Text on an accent-coloured fill: white, except on light accents such as Yellow.
+const accentInk = hex => ((relativeLuminance(hex) ?? 0) > 0.5 ? '#1c1c1e' : '#fff');
 function uiColor(hex) {
   hex = hexColor(hex);
   if (!hex || document.documentElement.dataset.theme !== 'dark') return hex;
@@ -217,12 +230,8 @@ function uiColor(hex) {
   let out = hex;
   const m = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(hex);
   if (m) {
-    const [r, g, b] = m.slice(1).map(x => parseInt(x, 16)),
-      lin = v => {
-        v /= 255;
-        return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-      };
-    if (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b) < 0.045)
+    const [r, g, b] = m.slice(1).map(x => parseInt(x, 16));
+    if (relativeLuminance(hex) < 0.045)
       out =
         '#' +
         [r, g, b]
@@ -628,6 +637,7 @@ function applyPreferences() {
       if (document.body.dataset[name] !== value) document.body.dataset[name] = value;
     };
   setVar(root, '--accent', state.preferences.accent);
+  setVar(root, '--on-accent', accentInk(state.preferences.accent));
   for (const name of ['--timeline-cell-size', '--cell-size', '--row']) setVar(root, name, size + 'px');
   cellHeightCap = size;
   setVar(root, '--chrono-code-size', TimelineLayout.PROFILES[profile].codeSize + 'px');

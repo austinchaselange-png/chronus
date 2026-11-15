@@ -35,7 +35,7 @@
   };
   const SIDEBAR_TILES = ['today', 'week', 'upcoming', 'now', 'month', 'sleep', 'streak', 'goals', 'things', 'macro'];
   const defaultPreferences = {
-    accent: '#8e8e93',
+    accent: '#0a84ff',
     timelineZoom: 62,
     textScale: 100,
     layoutProfile: 'balanced',
@@ -69,7 +69,9 @@
   // Colours are interpolated into SVG/HTML attributes, so only #rrggbb is accepted.
   const HEX_COLOR = /^#[\da-f]{6}$/i;
   // Earlier built-in defaults move to the current default; a colour the user chose stays.
-  const RETIRED_DEFAULT_ACCENTS = new Set(['#0a84ff', '#10a37f', '#4a9fe0', '#d97757']);
+  // Accents that were once the default; a tracker still on one moves to the current default.
+  // Graphite (#8e8e93, the default until 1.1.0) is not here: it stays a deliberate choice.
+  const RETIRED_DEFAULT_ACCENTS = new Set(['#10a37f', '#4a9fe0', '#d97757']);
   const safeColor = (v, fallback) => (HEX_COLOR.test(String(v)) ? String(v) : fallback);
   // Activity codes are strings (legacy files may hold numbers); anything else is not a code.
   const normalizeCode = v =>

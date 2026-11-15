@@ -5135,14 +5135,15 @@ body.window-inactive .sidebar .nav-icon {
   background: var(--control-press);
 }
 
+/* The one primary-action style: every .button.primary follows the accent. */
 .button.primary {
-  background: var(--t-blue);
-  color: #fff;
+  background: var(--accent);
+  color: var(--on-accent);
   box-shadow: none;
 }
 
-.button.primary:hover {
-  background: color-mix(in srgb, var(--t-blue) 88%, #fff);
+.button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, #fff);
 }
 
 .icon-button {
@@ -6887,8 +6888,8 @@ body.cal-resizing * {
 }
 
 .cal-btn.primary {
-  background: var(--t-blue) !important;
-  color: #fff !important;
+  background: var(--accent) !important;
+  color: var(--on-accent) !important;
 }
 
 .cal-btn:disabled {
@@ -12204,14 +12205,6 @@ body[data-page='analysis'] .insights-surface {
   padding: 0 10px;
   font-size: 12px;
   border-radius: 6px;
-}
-.settings-v2 .button.primary {
-  background: var(--accent);
-  color: #fff;
-  box-shadow: none;
-}
-.settings-v2 .button.primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 88%, #fff);
 }
 .settings-v2 .button.danger {
   color: #ff453a;

@@ -201,7 +201,9 @@
 /* Shared */
 :root {
   --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Cascadia Code', Menlo, Consolas, monospace;
-  --accent: #8e8e93;
+  --accent: #0a84ff;
+  /* Text on an accent fill; app.js darkens it for light accents such as Yellow. */
+  --on-accent: #fff;
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --focus-ring: color-mix(in srgb, var(--accent) 55%, transparent);
   --text-scale: 1;
@@ -223,7 +225,7 @@
   --radius: 6px;
   --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
   --nav-tint: var(--accent);
-  --accent-text: #fff;
+  --accent-text: var(--on-accent);
   --font: 'SF Pro Text', 'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   --radius-l: 8px;
   --things-radius-pop: 10px;
