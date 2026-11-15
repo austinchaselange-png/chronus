@@ -1090,6 +1090,13 @@ async fn drive_open_conflicts(app: Shared<'_>) -> Res<String> {
 struct DriveHost {
     handle: AppHandle,
     app: Arc<App>,
+    remote: SyncRemote,
+}
+
+/// Where the other copy lives, so the conflict dialog names it correctly.
+enum SyncRemote {
+    GoogleDrive,
+    Folder,
 }
 
 impl drive::Host for DriveHost {
@@ -1098,13 +1105,17 @@ impl drive::Host for DriveHost {
     }
     fn ask_conflict(&self, message: String, detail: String) -> usize {
         let window = main_window(&self.handle);
+        let (title, use_remote) = match self.remote {
+            SyncRemote::GoogleDrive => ("Google Drive sync", "Use Google Drive version"),
+            SyncRemote::Folder => ("Folder sync", "Use sync folder version"),
+        };
         platform::message_box(
             hwnd(window.as_ref()),
             Kind::Question,
-            "Google Drive sync",
+            title,
             &message,
             &detail,
-            &["Use Google Drive version", "Keep this computer’s version", "Decide later"],
+            &[use_remote, "Keep this computer’s version", "Decide later"],
             0,
             2,
         )
@@ -1394,7 +1405,11 @@ pub fn run() {
                 Ok(()) => app.tray_ok.store(true, Ordering::SeqCst),
                 Err(e) => app.log(&format!("tray icon unavailable, so closing the window quits: {e}")),
             }
-            let host = Arc::new(DriveHost { handle: tauri_app.handle().clone(), app: app.clone() });
+            let host = Arc::new(DriveHost {
+                handle: tauri_app.handle().clone(),
+                app: app.clone(),
+                remote: SyncRemote::GoogleDrive,
+            });
             let bundled =
                 std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("google-oauth.json")));
             let _ = app.drive.set(Arc::new(drive::DriveSync::new(
@@ -1403,7 +1418,11 @@ pub fn run() {
                 env!("CARGO_PKG_VERSION").to_string(),
                 host,
             )));
-            let folder_host = Arc::new(DriveHost { handle: tauri_app.handle().clone(), app: app.clone() });
+            let folder_host = Arc::new(DriveHost {
+                handle: tauri_app.handle().clone(),
+                app: app.clone(),
+                remote: SyncRemote::Folder,
+            });
             tauri_app.manage(Arc::new(folder_sync::FolderSync::new(&app.data_dir, folder_host)));
             tauri_app.manage(activity_sense::Sense::start(app.data_dir.clone(), app.isolated));
             let loaded = migrate_legacy_store(&app).and_then(|_| app.repo.lock().unwrap().load().map(|_| ()));

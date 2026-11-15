@@ -404,15 +404,16 @@ impl Repository {
     }
 
     /// Chrono protects some recovery points automatically (big edits, activity
-    /// changes, Drive pulls, imports, restores). After 30 days that protection
+    /// changes, Drive and folder sync pulls, imports, restores). After 30 days that protection
     /// lapses and they are thinned out like any other point. Points protected by
     /// the person (Protect button or Create Recovery Point) are kept forever.
     fn expire_auto_protection(&mut self, now: i64) {
-        const AUTO: [&str; 8] = [
+        const AUTO: [&str; 9] = [
             "bulk-edit",
             "confirmed-large-edit",
             "activity-definition-change",
             "drive-sync",
+            "folder-sync",
             "import",
             "before-restore",
             "schema-7-upgrade",

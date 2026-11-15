@@ -144,7 +144,7 @@ impl FolderSync {
         content.remove("_chrono");
         repo.save(
             &Value::Object(content),
-            SaveOptions { reason: "drive-sync", protected_snapshot: current.is_some() },
+            SaveOptions { reason: "folder-sync", protected_snapshot: current.is_some() },
         )?;
         let generation = self.host.advance_generation();
         drop(repo);

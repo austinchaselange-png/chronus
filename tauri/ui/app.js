@@ -4192,7 +4192,7 @@ function renderAnalysisV3() {
       })
       .join('') || `<div class="panel-empty">No simultaneous activities in this period.</div>`;
   const summary = (value, label) => `<div class="summary-item"><strong>${value}</strong><span>${label}</span></div>`;
-  return `<div class="page page-wide"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-indigo)">${icon('chart', 18)}</span>Insights</h1><div class="page-sub">${esc(range)}</div></div><div class="toolbar">${periodSelect()}${modeButtons}</div></header><div class="insights-summary">${summary(days.length, `logged day${days.length === 1 ? '' : 's'}`)}${summary(hours.toFixed(1) + '<small>h</small>', 'elapsed')}${concurrentHours > 0 ? summary(concurrentHours.toFixed(1) + '<small>h</small>', 'overlapping') : ''}</div>${rows.length ? `<section class="panel insights-surface"><div class="panel-head"><h2>When activities happen</h2><span class="panel-meta">${analysisMode === 'PERCENT' ? 'Share of each activity’s time falling in each half-hour' : 'Hours at each half-hour across the period'} · color is relative within each row</span></div>${heatmap}</section>` : ''}${rows.length ? '' : '<p class="insights-empty-note">Nothing logged in this period — here is your year instead.</p>'}${combinations.length ? `<section class="panel combinations-panel"><div class="panel-head"><h2>Activity combinations</h2><span class="panel-meta">overlapping time is counted once</span></div>${pairRows}</section>` : ''}${yearHeatmapHTML()}</div>`;
+  return `<div class="page page-wide"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-indigo)">${icon('chart', 18)}</span>Insights</h1><div class="page-sub">${esc(range)}</div></div><div class="toolbar">${periodSelect()}${modeButtons}</div></header><div class="insights-summary">${summary(days.length, `logged day${days.length === 1 ? '' : 's'}`)}${summary(hours.toFixed(1) + '<small>h</small>', 'tracked')}${concurrentHours > 0 ? summary(concurrentHours.toFixed(1) + '<small>h</small>', 'overlapping') : ''}</div>${rows.length ? `<section class="panel insights-surface"><div class="panel-head"><h2>When activities happen</h2><span class="panel-meta">${analysisMode === 'PERCENT' ? 'Share of each activity’s time falling in each half-hour' : 'Hours at each half-hour across the period'} · color is relative within each row</span></div>${heatmap}</section>` : ''}${rows.length ? '' : '<p class="insights-empty-note">Nothing logged in this period — here is your year instead.</p>'}${combinations.length ? `<section class="panel combinations-panel"><div class="panel-head"><h2>Activity combinations</h2><span class="panel-meta">overlapping time is counted once</span></div>${pairRows}</section>` : ''}${yearHeatmapHTML()}</div>`;
 }
 // Settings pages live in settings-view.js.
 let trackerCache = null;
@@ -5445,6 +5445,11 @@ const RECOVERY_KINDS = {
     'Before Google Drive sync',
     '#32ade6',
     '<path d="M7 18.5a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.5 3.75 3.75 0 0 1-.4 7.5z"/>',
+  ],
+  'folder-sync': [
+    'Before folder sync',
+    '#32ade6',
+    '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
   ],
   manual: [
     'Made by you',
