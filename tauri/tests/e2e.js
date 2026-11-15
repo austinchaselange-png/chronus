@@ -11,6 +11,8 @@
 //   mouse        real mouse and keyboard input through CDP: type codes into cells,
 //                secondary activity, copy/paste, undo/redo, note editor, rail resize;
 //                then relaunches and checks that the edits were saved
+//   snap         resting the pointer on Maximize opens the Windows 11 Snap Layouts flyout,
+//                and Esc returns to Chronus (audit 2026-11-14, #3)
 //   typing       loads a copy of a real tracker and types into cells while saves run,
 //                measuring how long the app's main thread is unavailable
 //
@@ -20,7 +22,6 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const assert = require('node:assert/strict');
 const { spawn, execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
@@ -620,8 +621,68 @@ async function typing() {
   };
 }
 
+// ---------- Snap Layouts from the maximize button ----------
+// The window in front: its process and window class (no title, so nothing about other apps
+// is recorded).
+function foregroundWindow() {
+  const script = `
+Add-Type -Namespace E2E -Name Fg -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n);
+'@
+$h = [E2E.Fg]::GetForegroundWindow(); $id = 0; [void][E2E.Fg]::GetWindowThreadProcessId($h, [ref]$id)
+$cls = New-Object System.Text.StringBuilder 256; [void][E2E.Fg]::GetClassName($h, $cls, 256)
+@{ pid = [int]$id; proc = (Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName; cls = $cls.ToString() } | ConvertTo-Json -Compress`;
+  return JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', script]).toString());
+}
+
+// Rests a CDP mouse pointer on the maximize button (no real cursor is moved). The page asks
+// for the flyout after 450 ms and Rust opens it the way Win+Z does (snap_layouts.rs). The
+// flyout is Explorer's XamlExplorerHostIslandWindow, which takes the foreground; Esc closes
+// it and Chronus is in front again.
+async function snap() {
+  const profile = newProfile('snap');
+  const app = await launch(profile, 9338);
+  const errors = [];
+  try {
+    await app.run(`document.querySelector('#first-run-dismiss')?.click(); true`);
+    await wait(400);
+    const rect = await app.run(
+      `(() => { const r = document.querySelector('.wc-max').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+    );
+    // Record what the page does, so a failure says which step didn't happen.
+    await app.run(
+      `(() => { window.__snap = []; document.querySelector('.wc-max').addEventListener('pointerenter', e => __snap.push('enter:' + e.pointerType)); const call = desktop.windowControl; desktop.windowControl = (...a) => (__snap.push('control:' + a[0]), call(...a)); return true; })()`,
+    );
+    const before = foregroundWindow();
+    if (before.pid !== app.pid) errors.push(`Chronus was not in front (${before.proc} was), so the test can't run.`);
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rect.x - 60, y: rect.y });
+    await wait(100);
+    await app.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rect.x, y: rect.y });
+    await wait(1500);
+    const flyout = foregroundWindow();
+    const page = await app.run('window.__snap');
+    const opened = flyout.proc === 'explorer' && flyout.cls === 'XamlExplorerHostIslandWindow';
+    if (!opened) errors.push(`After resting on Maximize, ${flyout.proc} (${flyout.cls}) was in front, not the flyout.`);
+    // Esc goes to the window in front: the flyout, if it opened.
+    execFileSync('powershell', [
+      '-NoProfile',
+      '-Command',
+      `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ESC}')`,
+    ]);
+    await wait(500);
+    const afterEsc = foregroundWindow();
+    if (opened && afterEsc.pid !== app.pid) errors.push('Esc did not return to Chronus.');
+    errors.push(...app.consoleErrors);
+    return { phase: 'snap', passed: !errors.length, page, flyout, afterEsc, errors, profile };
+  } finally {
+    await app.stop();
+  }
+}
+
 (async () => {
-  const phases = { firstrun, sessionend, mouse, typing };
+  const phases = { firstrun, sessionend, mouse, typing, snap };
   if (!phases[phase]) throw new Error(`Unknown phase ${phase}`);
   const result = await phases[phase]();
   fs.writeFileSync(path.join(resultsDir, `${phase}.json`), JSON.stringify(result, null, 2));
