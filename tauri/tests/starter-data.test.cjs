@@ -76,7 +76,8 @@ test('the card explains cells, logging, where data lives and export, and shows t
   assert.match(text, /type an activity/);
   assert.match(text, /click/);
   assert.match(text, /Settings → Data → Export/);
-  // A minimal DOM: enough to build and dismiss the card.
+  // A minimal DOM: enough to build, focus and dismiss the sheet.
+  let focused = null;
   const make = tag => {
     const el = {
       tag,
@@ -97,6 +98,9 @@ test('the card explains cells, logging, where data lives and export, and shows t
       addEventListener(t, f) {
         this.listeners[t] = f;
       },
+      focus() {
+        focused = this;
+      },
       remove() {
         const p = this.parent;
         if (p) p.children = p.children.filter(c => c !== this);
@@ -105,27 +109,61 @@ test('the card explains cells, logging, where data lives and export, and shows t
     return el;
   };
   const body = make('body');
+  const find = (node, id) => {
+    for (const c of node.children || []) {
+      if (c.id === id) return c;
+      const inner = find(c, id);
+      if (inner) return inner;
+    }
+    return null;
+  };
+  const keyListeners = new Set();
   const doc = {
     body,
     createElement: make,
     createTextNode: t => ({ tag: '#text', textContent: t }),
-    getElementById: id => body.children.find(c => c.id === id) || null,
+    getElementById: id => find(body, id),
+    addEventListener: (t, f) => t === 'keydown' && keyListeners.add(f),
+    removeEventListener: (t, f) => keyListeners.delete(f),
+  };
+  const key = k => {
+    const event = { key: k, stopped: false, prevented: false };
+    event.stopPropagation = () => (event.stopped = true);
+    event.preventDefault = () => (event.prevented = true);
+    for (const f of [...keyListeners]) f(event);
+    return event;
   };
   let dismissed = 0;
   const hostile = 'C:\\Users\\<img src=x onerror=alert(1)>\\AppData\\Roaming\\Chrono\\time-tracker.json';
-  const card = FirstRun.show(doc, {
+  const options = {
     dataPath: hostile,
     onDismiss: () => {
       dismissed += 1;
     },
-  });
+  };
+  const card = FirstRun.show(doc, options);
   assert.ok(card);
+  assert.equal(card.attrs['aria-modal'], 'true');
+  assert.equal(card.parent.className, 'first-run-scrim', 'the card sits on a scrim that dims the page');
   assert.equal(FirstRun.show(doc, { dataPath: hostile }), null, 'never two cards');
   const pathNode = card.children.find(c => c.className === 'first-run-path');
   assert.equal(pathNode.textContent, hostile, 'path set as text, never as markup');
-  card.children.find(c => c.className === 'first-run-dismiss').listeners.click();
+  const button = doc.getElementById('first-run-dismiss');
+  assert.equal(focused, button, 'focus starts on Got it');
+  assert.ok(key('w').stopped, 'a typed code does not reach the page behind the sheet');
+  assert.ok(key('Tab').prevented, 'Tab stays on Got it');
+  assert.equal(focused, button);
+  button.listeners.click();
   assert.equal(dismissed, 1);
   assert.equal(doc.getElementById('first-run-card'), null);
+  assert.equal(keyListeners.size, 0, 'the keyboard handler goes with the sheet');
+
+  // Esc closes it too, and counts as dismissing it.
+  FirstRun.show(doc, options);
+  assert.ok(key('Escape').prevented);
+  assert.equal(dismissed, 2);
+  assert.equal(doc.getElementById('first-run-card'), null);
+  assert.equal(body.children.length, 0);
 });
 
 test('app.js shows the card only when no tracker was loaded, and saves the dismissal', () => {

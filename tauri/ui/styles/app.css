@@ -13813,40 +13813,48 @@ body[data-compact-nav='true'] .side-limits {
   margin-left: 6px;
 }
 
-/* ---------- First-run welcome card (F-12) ---------- */
-.first-run-card {
+/* ---------- First-run welcome sheet (F-12; centred sheet since 2026-11-14 #6) ---------- */
+.first-run-scrim {
   position: fixed;
-  right: 24px;
-  bottom: 24px;
-  z-index: 80;
-  width: min(380px, calc(100vw - 48px));
-  padding: 18px 20px 16px;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--scrim);
+  animation: fade-in 0.16s var(--ease);
+}
+
+.first-run-card {
+  width: min(420px, 100%);
+  padding: 22px 24px 18px;
   border-radius: 14px;
   background: var(--material);
   color: var(--label);
   box-shadow: var(--shadow-pop);
   font-size: var(--t13);
   line-height: 1.45;
+  animation: dialog-in 0.22s var(--ease-spring);
 }
 
 .first-run-card h2 {
-  margin: 0 0 10px;
-  font-size: 17px;
+  margin: 0 0 12px;
+  font-size: 19px;
   font-weight: 650;
 }
 
 .first-run-card ul {
-  margin: 0 0 10px;
+  margin: 0 0 12px;
   padding-left: 18px;
 }
 
 .first-run-card li + li {
-  margin-top: 5px;
+  margin-top: 6px;
 }
 
 .first-run-path {
   display: block;
-  margin: 0 0 12px;
+  margin: 0 0 16px;
   padding: 6px 8px;
   border-radius: 6px;
   background: var(--control);
@@ -13855,21 +13863,14 @@ body[data-compact-nav='true'] .side-limits {
   overflow-wrap: anywhere;
 }
 
-.first-run-dismiss {
+.first-run-card .first-run-dismiss {
   display: block;
+  min-width: 96px;
   margin-left: auto;
-  padding: 6px 16px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--accent);
-  color: #fff;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
 }
 
-.first-run-dismiss:focus-visible {
-  outline: 2px solid var(--accent);
+.first-run-card .first-run-dismiss:focus-visible {
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
