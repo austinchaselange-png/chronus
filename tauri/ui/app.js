@@ -482,6 +482,9 @@ function ensureDaysThrough(date) {
 // The page opens with recent days only; the older history is added a moment later.
 // Pages that need it (Month, Insights, CSV, renames…) simply update once it arrives.
 let historyLoad = null;
+// The load failed and so did its one retry (history-notice.js shows a notice then).
+let historyLoadFailed = false,
+  historyRetried = false;
 function loadOlderHistory() {
   if (!Storage.historyFrom?.()) return Promise.resolve(true);
   const base = state;
@@ -503,6 +506,7 @@ function loadOlderHistory() {
         visibleGridDaysCache = null;
       }
       Storage.markFullHistory();
+      historyLoadFailed = historyRetried = false;
       // A break longer than the window left no days between the last stored day and
       // the window's start: fill that gap, as earlier versions did.
       if (older.length && fillHistoryGap()) dayIndexSource = null;
@@ -519,7 +523,9 @@ function loadOlderHistory() {
       }
       if (older.length) window.dispatchEvent(new Event('chrono:history'));
       return true;
-    } catch {
+    } catch (error) {
+      console.warn('Older days could not be loaded', error);
+      if (state === base) historyLoadFailedOnce();
       return false;
     } finally {
       if (historyLoad === load) historyLoad = null;
@@ -527,6 +533,30 @@ function loadOlderHistory() {
   })();
   historyLoad = load;
   return load;
+}
+// First failure: try once more shortly. Second: tell the pages that add up older days.
+function historyLoadFailedOnce() {
+  if (!historyRetried) {
+    historyRetried = true;
+    setTimeout(() => loadOlderHistory(), HistoryNotice.RETRY_MS);
+    return;
+  }
+  historyLoadFailed = true;
+  showHistoryNotice();
+}
+function showHistoryNotice() {
+  document.querySelector('.history-notice')?.remove();
+  if (!HistoryNotice.shouldShow({ failed: historyLoadFailed, historyFrom: Storage.historyFrom?.(), view: currentView }))
+    return;
+  const page = document.querySelector('#app > .page') || document.querySelector('#app');
+  page?.prepend(
+    HistoryNotice.build(document, Storage.historyFrom(), async () => {
+      if (await loadOlderHistory()) {
+        document.querySelector('.history-notice')?.remove();
+        render();
+      } else showHistoryNotice();
+    }),
+  );
 }
 // Adds empty days between consecutive stored days that are more than a day apart
 // (only up to today). Returns true when it added any.
@@ -4082,6 +4112,7 @@ function fitTimeAxis() {
   }
 }
 onRendered(fitTimeAxis);
+onRendered(showHistoryNotice);
 {
   let axisFrame = 0;
   window.addEventListener('resize', () => {

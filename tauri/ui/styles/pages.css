@@ -2334,3 +2334,19 @@ body[data-page='analysis'] .insights-surface {
   font-variant-numeric: tabular-nums;
 }
 
+/* Older days couldn't be loaded (history-notice.js, audit 2026-11-14 #17): one line
+   across the top of the page, with Try again. */
+.history-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-l);
+  background: color-mix(in srgb, var(--orange) 14%, transparent);
+  color: var(--label);
+  font-size: 13px;
+}
+.history-notice span {
+  flex: 1;
+}

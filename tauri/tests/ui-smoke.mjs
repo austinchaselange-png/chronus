@@ -349,6 +349,13 @@ await step(
   `await switchView('tracker'); await new Promise(r => setTimeout(r, 200)); const cell = document.querySelector('.time-grid .slot[tabindex="0"]'); return cell?.getAttribute('aria-label') || 'none'`,
   v => /\d{1,2}:\d{2}\s?(AM|PM)/i.test(v),
 );
+// Audit 2026-11-14, #17: if older days can't be loaded (and the retry fails), pages that add
+// them up say so; Try again clears the notice once the load works.
+await step(
+  'history load failure is shown',
+  `const real = { from: Storage.historyFrom, load: Storage.loadHistory, mark: Storage.markFullHistory }; let from = '2026-10-01'; Storage.historyFrom = () => from; Storage.markFullHistory = () => { from = null; }; Storage.loadHistory = async () => { throw new Error('disk unavailable'); }; await switchView('dashboard'); await loadOlderHistory(); await new Promise(r => setTimeout(r, HistoryNotice.RETRY_MS + 400)); const shown = !!document.querySelector('.history-notice'); const onTimeline = (await switchView('tracker'), !!document.querySelector('.history-notice')); await switchView('dashboard'); Storage.loadHistory = async () => ({ days: [] }); document.querySelector('.history-notice button').click(); await new Promise(r => setTimeout(r, 400)); const cleared = !document.querySelector('.history-notice'); Storage.historyFrom = real.from; Storage.loadHistory = real.load; Storage.markFullHistory = real.mark; return JSON.stringify({ shown, onTimeline, cleared })`,
+  v => v === JSON.stringify({ shown: true, onTimeline: false, cleared: true }),
+);
 // Windows High Contrast: activity colours stay, and the selection gets a Highlight outline
 // (it was a box-shadow, which forced colours removes).
 await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
