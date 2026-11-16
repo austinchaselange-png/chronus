@@ -347,10 +347,6 @@ body[data-compact-nav='true'] .nav-segment .nav-button {
   color: var(--accent);
 }
 
-.icon-button.danger:hover {
-  color: var(--red);
-}
-
 .segmented {
   display: inline-flex;
   align-items: center;
@@ -472,10 +468,6 @@ select {
   appearance: none;
   padding: 0 26px 0 10px;
   font-weight: 500;
-}
-
-select:hover {
-  background-color: var(--control-hover);
 }
 
 option {
@@ -1488,11 +1480,6 @@ body[data-rail-squeezed='true'][data-rail-peek='true'] .activity-rail {
   color: color-mix(in srgb, var(--accent-text) 75%, transparent);
 }
 
-.floating-picker .activity-item:hover .swatch,
-.floating-picker .activity-item:hover .dual-swatch {
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7);
-}
-
 .cell-context-menu {
   width: 252px;
   padding: 5px;
@@ -1572,30 +1559,8 @@ body[data-rail-squeezed='true'][data-rail-peek='true'] .activity-rail {
   text-overflow: ellipsis;
 }
 
-.cell-menu-item:not(:disabled):hover,
-.cell-menu-item:not(:disabled):focus-visible {
-  outline: none;
-  background: var(--accent);
-  color: var(--accent-text);
-}
-
 .cell-menu-item.danger:not(:disabled) {
   color: var(--red);
-}
-
-.cell-menu-item.danger:not(:disabled) .cell-menu-icon {
-  color: var(--red);
-}
-
-.cell-menu-item.danger:not(:disabled):hover,
-.cell-menu-item.danger:not(:disabled):focus-visible {
-  background: var(--red);
-  color: #fff;
-}
-
-.cell-menu-item.danger:not(:disabled):hover .cell-menu-icon,
-.cell-menu-item.danger:not(:disabled):focus-visible .cell-menu-icon {
-  color: #fff;
 }
 
 .cell-menu-item:disabled {

@@ -8,7 +8,7 @@ matters: a later rule wins over an earlier one of the same specificity.
 | `tokens.css` | Every colour, size and radius, light and dark. Change colours here. |
 | `layers.css` | Puts `base.css` in the `base` cascade layer |
 | `base.css` | Base elements, controls, the Timeline grid, the activity pane, popovers, dialogs, pages, Settings |
-| `base-unlayered.css` | 13 rules from `base.css` that stay outside the layer (see below) |
+| `base-unlayered.css` | 20 rules from `base.css` that stay outside the layer (see below) |
 | `shell.css` | The 1.1 window shell: source-list sidebar, title bar, caption buttons, sidebar tiles |
 | `calendar-panel.css` | Google Calendar side panel (`cal-` classes) |
 | `polish.css` | The 2.1 polish pass over the shared look |
@@ -26,16 +26,17 @@ compare the folders to see exactly what moved.
 ## Cascade layers
 
 `base.css` sits in the `base` layer, so any rule in a later sheet beats it whatever its
-specificity. Nine of its rules won on specificity over a simpler rule in a later sheet, and
-four hover and focus rules have to keep beating those nine; all 13 stay unlayered in
-`base-unlayered.css`, right after the layer, so nothing changed on screen.
+specificity. Twenty of its rules stay unlayered in `base-unlayered.css`, right after the layer,
+so nothing changed on screen: nine won on specificity over a simpler rule in a later sheet,
+and eleven are hover and focus rules (menus, selects, the picker, delete buttons) that did the
+same or have to keep beating those nine.
 
 With the base layer in place, 13 `!important` flags in `pages.css` (Overview, Insights and
 Weekly Review layout) turned out to be unnecessary and are gone. The rest stay,
 for one of two reasons:
 - They cover states the checks below don't render: reduced motion, tiny zoom, the cursor while
-  filling or resizing, dragging pages in the sidebar, hover, the calendar's blocks on the
-  Timeline and the side panels (which need a signed-in account).
+  filling or resizing, dragging pages in the sidebar, the calendar's blocks on the Timeline
+  and the side panels (which need a signed-in account).
 - Or the comparison showed that they are still needed.
 
 ## Checking a CSS change
@@ -45,7 +46,8 @@ Two checks, run before and after a change:
 - `node tauri/tests/readme-shots.mjs --all --out <dir>`: 49 screenshots (every page,
   Settings tab and panel, both themes, High Contrast) with the clock stopped. Compare the
   folders file by file.
-- `npm run style-diff`: a computed-style comparison of 54 UI states (menus, pickers, dialogs
-  and the note editor too) between this tree and `HEAD`, element by element; `--explain`
+- `npm run style-diff`: a computed-style comparison of 82 UI states (menus, pickers, dialogs,
+  the note editor, and 28 of them with `:hover` forced) between this tree and `HEAD`, element
+  by element; `--explain`
   names the rules behind each change. The layer and the `!important` clean-up were made with
   it and show no differences.

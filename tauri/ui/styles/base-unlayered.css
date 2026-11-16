@@ -1,7 +1,16 @@
 /* Rules from base.css that stay outside the base layer (layers.css), in their original
    order. Each either wins today on specificity over a simpler rule in a later sheet, or is a
-   hover or focus rule that has to keep beating one of those; inside the layer it would lose. Found with a computed-style comparison of 54 UI states
-   (styles/README.md). Move one back into base.css only after untangling its rival. */
+   hover or focus rule that has to keep beating one of those; inside the layer it would lose.
+   Found with npm run style-diff (82 UI states, hover included; styles/README.md). Move one
+   back into base.css only after untangling its rival. */
+.icon-button.danger:hover {
+  color: var(--red);
+}
+
+select:hover {
+  background-color: var(--control-hover);
+}
+
 kbd {
   display: inline-block;
   min-width: 16px;
@@ -27,6 +36,11 @@ kbd {
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.5);
 }
 
+.floating-picker .activity-item:hover .swatch,
+.floating-picker .activity-item:hover .dual-swatch {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.7);
+}
+
 .cell-menu-item kbd {
   background: none;
   padding: 0;
@@ -36,11 +50,33 @@ kbd {
   letter-spacing: 0.04em;
 }
 
+.cell-menu-item:not(:disabled):hover,
+.cell-menu-item:not(:disabled):focus-visible {
+  outline: none;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
 .cell-menu-item:not(:disabled):hover .cell-menu-icon,
 .cell-menu-item:not(:disabled):hover kbd,
 .cell-menu-item:not(:disabled):focus-visible .cell-menu-icon,
 .cell-menu-item:not(:disabled):focus-visible kbd {
   color: color-mix(in srgb, var(--accent-text) 80%, transparent);
+}
+
+.cell-menu-item.danger:not(:disabled) .cell-menu-icon {
+  color: var(--red);
+}
+
+.cell-menu-item.danger:not(:disabled):hover,
+.cell-menu-item.danger:not(:disabled):focus-visible {
+  background: var(--red);
+  color: #fff;
+}
+
+.cell-menu-item.danger:not(:disabled):hover .cell-menu-icon,
+.cell-menu-item.danger:not(:disabled):focus-visible .cell-menu-icon {
+  color: #fff;
 }
 
 .cell-menu-item:disabled .cell-menu-icon,

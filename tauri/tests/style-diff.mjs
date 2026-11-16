@@ -1,5 +1,5 @@
-// Computed-style comparison for CSS changes. Renders 54 UI states (every page, Settings tab,
-// menus, pickers, dialogs, the note editor; dark and light) from two copies of tauri/ui and
+// Computed-style comparison for CSS changes. Renders 82 UI states (every page, Settings tab,
+// menus, pickers, dialogs, the note editor; dark and light; 28 of them with :hover forced) from two copies of tauri/ui and
 // reports every element whose computed style differs, with the properties that changed.
 //
 //   node tauri/tests/style-diff.mjs                  this tree against HEAD (git archive)
@@ -11,7 +11,7 @@
 // zero differences. Synthetic data only; it never touches %APPDATA%\Chrono.
 // Known timing noise, not CSS: elements listed as only "before" / only "after" when two
 // siblings swap places (the calendar block and the now line), and an extra Range row that
-// the lazy loader sometimes adds. Hover is never simulated, so check hover rules by hand.
+// the lazy loader sometimes adds.
 import { createServer } from 'node:http';
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -124,6 +124,8 @@ const run = async expression => {
 };
 await send('Page.enable');
 await send('Runtime.enable');
+await send('DOM.enable');
+await send('CSS.enable');
 await send('Network.enable');
 await send('Network.setCacheDisabled', { cacheDisabled: true });
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -209,6 +211,34 @@ for (const theme of ['dark', 'light']) {
     ],
   );
 }
+// The same screens with :hover forced on every interactive element (CSS.forcePseudoState),
+// so a hover rule that changed which rule wins shows up too.
+const HOVERED = [
+  'tracker',
+  'events',
+  'dashboard',
+  'analysis',
+  'review',
+  'settings general',
+  'settings activities',
+  'settings sidebar',
+  'shortcuts',
+  'picker',
+  'context menu',
+  'note editor',
+  'dialog',
+  'event editor',
+];
+for (const [name, setup] of [...states])
+  if (HOVERED.includes(name.replace(/^(dark|light) /, ''))) states.push([`${name} :hover`, setup, true]);
+const HOVER_TARGETS =
+  'button, a, input, select, textarea, label, summary, [role="tab"], [role="radio"], [role="button"], [role="menuitem"], [tabindex], .nav-button, .cell-menu-item, .slot.filled, .sg-tile, .rank-row, .goal-row, .tag, .ev-chip, .activity-row, .picker-option';
+async function forceHover() {
+  const { result } = await send('DOM.getDocument', { depth: -1 });
+  const found = await send('DOM.querySelectorAll', { nodeId: result.root.nodeId, selector: HOVER_TARGETS });
+  for (const nodeId of found.result?.nodeIds || [])
+    await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] });
+}
 
 const load = async setup => {
   await send('Page.navigate', { url: `http://localhost:${server.address().port}/` });
@@ -217,22 +247,20 @@ const load = async setup => {
     `document.querySelector('#first-run-dismiss')?.click(); ${setup} await new Promise(r => setTimeout(r, 250)); return true;`,
   );
 };
-async function capture(dir) {
+// One state at a time, before then after, compared at once (holding every state's styles
+// for both trees runs out of memory).
+async function capture(dir, setup, hover) {
   root = dir;
-  const result = {};
-  for (const [name, setup] of states) {
-    const ready = await load(setup);
-    result[name] = ready?.__error ? { __error: ready.__error } : await run(COLLECT);
-  }
-  return result;
+  const ready = await load(setup);
+  if (ready?.__error) return { __error: ready.__error };
+  if (hover) await forceHover();
+  return run(COLLECT);
 }
 
-const A = await capture(before);
-const B = await capture(after);
 const report = [];
-for (const [name] of states) {
-  const a = A[name],
-    b = B[name];
+for (const [name, setup, hover] of states) {
+  const a = await capture(before, setup, hover),
+    b = await capture(after, setup, hover);
   if (a?.__error || b?.__error) {
     report.push({ state: name, error: a?.__error || b?.__error });
     continue;
@@ -253,12 +281,13 @@ for (const [name] of states) {
 if (args.includes('--explain') && report.length) {
   root = after;
   const rules = {};
-  for (const [name, setup] of states) {
+  for (const [name, setup, hover] of states) {
     const items = report
       .filter(r => r.state === name && r.props)
       .map(r => ({ el: r.el.replace(/ \[[^\]]*\]$/, ''), props: r.props.map(p => p.split(': ')[0]) }));
     if (!items.length) continue;
     await load(setup);
+    if (hover) await forceHover();
     const found = await run(`
       const items = ${JSON.stringify(items)};
       const resolve = path => { let e = document.documentElement; for (const part of path.split('>')) e = e?.children[+part.split(':').pop()]; return e; };
