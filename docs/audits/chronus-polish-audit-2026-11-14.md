@@ -156,6 +156,43 @@ Checked on the final tree:
 
 Still open: #11, #18 (stale branches), #19, cascade layers, and the rest of #14.
 
+## Closing the remaining items (2026-11-15, later)
+
+- **Split cells (found by the owner):** a split cell drew the primary colour under its diagonal.
+  At 125 % and 150 % display scaling, the primary showed as a thin line along the secondary
+  half's bottom and right edges. The diagonal now paints the cell alone. This was checked at
+  100, 125 and 150 % on single cells and runs.
+- **#11:** the Things panel and Settings › Accounts show a neutral checklist tile instead of
+  Things' app icon. The icon files are removed, and the panel stays off for new trackers.
+- **#19:**
+  - `rustix` is at 1.1.6 and `gethostname` at 1, which removes the old `rustix` 0.38.
+    `cargo audit` is down to 7 warnings, all in Tauri's own dependencies.
+  - `install.ps1` still defaulted to the old `target-release-2.4` build. That was M2 from the
+    Nov 8 audit, still open: after a normal build it could install the older exe and report
+    success. It now installs `target\release`, names the file and its build time, and backs up
+    every data file 1.0.3 and later added.
+- **#14:**
+  - `base.css` is now in a cascade layer (`layers.css`). Twenty of its rules stay unlayered
+    in `base-unlayered.css`: nine won on specificity over simpler rules in later sheets, and
+    eleven are hover and focus rules that did the same or must keep beating those nine.
+  - With the layer in place, 13 `!important` flags in `pages.css` were unnecessary and are
+    gone.
+  - A new check, `npm run style-diff`, compares the computed style of every element in 82 UI
+    states (28 with `:hover` forced through DevTools) between the working tree and `HEAD`. The 49 screenshots had missed most of what a
+    naïve layer would have changed: the activity editor's fields, dialogs, menus and the title
+    bar.
+  - The first layered version passed the check without hover but broke the hover colour of
+    selects, context-menu items, the picker's swatches and delete buttons. Forced hover found
+    that, and the final version shows no differences in any of the 82 states.
+  - The remaining `!important` flags cover states that check can't render (reduced motion,
+    drag cursors, page reordering, the side panels), so they stay.
+  - Literal colours were not moved into tokens.
+- **#18:** the three `claude/project-thread-*` branches and `backup/chronus-main-before-2026-11-05`
+  are fully merged into `main`. Deleting them on GitHub waits for the owner's go-ahead.
+- **#19, disk:** `target-release-2.4` (2.1 GB), `tests/results` (336 MB of test profiles) and
+  `install-backups/` (204 MB, real data) are left as they are. All are git-ignored; deleting
+  or moving them is the owner's call.
+
 ## What was run
 
 | Check | Result |
