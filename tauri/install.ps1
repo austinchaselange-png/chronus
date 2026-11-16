@@ -6,23 +6,28 @@
 #  1. Asks the running Chrono to quit normally (it saves first). Never kills it.
 #  2. Backs up the installed exe, the tracker and the Calendar/Things/Drive sign-ins,
 #     and checks the tracker copy byte for byte.
-#  3. Copies the new exe into %LOCALAPPDATA%\Programs\Chrono2 (the previous one is
-#     kept as Chrono.previous.exe), and points Start menu, desktop and taskbar
-#     shortcuts that ran Chrono from the build folder at the installed copy.
+#  3. Replaces the exe in %LOCALAPPDATA%\Chronus (where the setup program installs it; the
+#     old exe stays in the backup), deletes stray copies in older install folders, and
+#     points Start menu, desktop and taskbar shortcuts at the installed copy.
 #  4. Starts Chrono and checks it loaded and the tracker is unchanged.
 # The default is where the README's build command puts the exe. (It used to be an older
 # second build folder, so a fresh build could be skipped and the older one installed.)
+# Run it from a normal PowerShell. Inside a packaged app (the Claude desktop app, say)
+# Windows redirects AppData writes into that app's private copy, invisible elsewhere.
 param(
     [string]$Exe = (Join-Path $PSScriptRoot 'src-tauri\target\release\Chrono.exe'),
     [switch]$FullBackup
 )
 $ErrorActionPreference = 'Stop'
 $data = Join-Path $env:APPDATA 'Chrono'
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\Chrono2'
+$installDir = Join-Path $env:LOCALAPPDATA 'Chronus'
 $installed = Join-Path $installDir 'Chrono.exe'
+# Folders earlier versions of this script installed to.
+$strayDirs = @((Join-Path $env:LOCALAPPDATA 'Programs\Chrono2'))
 $oldBuildExe = Join-Path $PSScriptRoot 'src-tauri\target\release\Chrono.exe'
 $stamp = Get-Date -Format 'yyyy-MM-dd-HHmmss'
-$backup = Join-Path (Split-Path $PSScriptRoot -Parent) "install-backups\$stamp"
+# Outside the repo: these hold the real tracker and sign-ins.
+$backup = Join-Path ([Environment]::GetFolderPath('MyDocuments')) "Chronus install-backups\$stamp"
 
 function Step($text) { Write-Host "-> $text" -ForegroundColor Cyan }
 if (-not (Test-Path $Exe)) { throw "No build found at $Exe. Build first: cargo build --release --bin Chrono" }
@@ -70,7 +75,7 @@ foreach ($f in 'time-tracker.json', 'calendar-account.dat', 'calendar-cache.json
     if (Test-Path "$data\$f") { Copy-Item "$data\$f" "$backup\data\$f" }
 }
 if ($FullBackup -and (Test-Path "$data\backups")) { Copy-Item "$data\backups" "$backup\data" -Recurse }
-foreach ($old in @($installed, $oldBuildExe)) { if (Test-Path $old) { Copy-Item $old "$backup\app\$(Split-Path (Split-Path $old -Parent) -Leaf)-Chrono.exe" } }
+foreach ($old in @($installed, $oldBuildExe) + @($strayDirs | ForEach-Object { Join-Path $_ 'Chrono.exe' })) { if (Test-Path $old) { Copy-Item $old "$backup\app\$(Split-Path (Split-Path $old -Parent) -Leaf)-Chrono.exe" } }
 # A first install has no tracker yet: nothing to check.
 $hasTracker = Test-Path "$data\time-tracker.json"
 $hash = $null
@@ -91,8 +96,10 @@ Step "Installing to $installed"
 New-Item -ItemType Directory -Force $installDir | Out-Null
 Copy-Item $Exe "$installed.new" -Force
 if ((Get-FileHash "$installed.new").Hash -ne (Get-FileHash $Exe).Hash) { Remove-Item "$installed.new"; throw 'The copied exe does not match the build.' }
-if (Test-Path $installed) { Move-Item $installed (Join-Path $installDir 'Chrono.previous.exe') -Force }
-Move-Item "$installed.new" $installed
+Move-Item "$installed.new" $installed -Force
+# One copy only: the old exe is in the backup.
+Remove-Item (Join-Path $installDir 'Chrono.previous.exe') -ErrorAction SilentlyContinue
+foreach ($dir in $strayDirs | Where-Object { Test-Path $_ }) { Step "Removing an old install folder: $dir"; Remove-Item $dir -Recurse -Force }
 $shell = New-Object -ComObject WScript.Shell
 $places = @(
     (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'),
@@ -103,7 +110,8 @@ $moved = 0
 foreach ($place in $places | Where-Object { Test-Path $_ }) {
     foreach ($lnk in Get-ChildItem $place -Filter *.lnk -Recurse -ErrorAction SilentlyContinue) {
         $s = $shell.CreateShortcut($lnk.FullName)
-        if ($s.TargetPath -and ($s.TargetPath -like '*\target*\release\Chrono.exe' -or $s.TargetPath -eq $installed)) {
+        # Build folders, older install folders, or a copy inside a packaged app's private AppData.
+        if ($s.TargetPath -and ($s.TargetPath -like '*\target*\release\Chrono.exe' -or $s.TargetPath -like '*\Chrono*\Chrono.exe' -or $s.TargetPath -like '*\Chronus\Chrono.exe')) {
             if ($s.TargetPath -ne $installed) { $s.TargetPath = $installed; $s.WorkingDirectory = $installDir; $s.IconLocation = "$installed,0"; $s.Save(); $moved++ }
         }
     }
