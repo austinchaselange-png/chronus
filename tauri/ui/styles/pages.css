@@ -128,9 +128,9 @@ body[data-nav-icons='mono'] .page-icon {
 }
 
 .ov-ring {
-  flex-direction: row !important;
+  flex-direction: row;
   align-items: center;
-  gap: 12px !important;
+  gap: 12px;
 }
 
 .ov-ring-g {
@@ -525,7 +525,7 @@ body[data-page='dashboard'] .page-overview .overview-dek {
 }
 
 .ov-ring-v {
-  display: flex !important;
+  display: flex;
   align-items: baseline;
   justify-content: center;
   padding-top: 18px;
@@ -999,7 +999,7 @@ body[data-page='review'] .panel-empty {
 
 /* Overview scrolls (an older fit-to-window rule hid overflow) */
 body[data-page='dashboard'] .app-shell {
-  overflow-y: auto !important;
+  overflow-y: auto;
 }
 
 .ov-cards {
@@ -1023,11 +1023,11 @@ body[data-page='dashboard'] .app-shell {
 }
 
 .rv-pair {
-  display: grid !important;
+  display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px !important;
-  padding: 14px 16px !important;
-  border-radius: 12px !important;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
 }
 
 .rv-pair > div + div {
@@ -2222,11 +2222,11 @@ body[data-page='analysis'] .heat-value span {
 /* Insights: the page grows and scrolls once Sleep and Mood are added below,
    instead of squeezing every section into the window height. */
 body[data-page='analysis'] #app > .page {
-  height: auto !important;
-  max-height: none !important;
-  grid-template-rows: auto !important;
+  height: auto;
+  max-height: none;
+  grid-template-rows: auto;
   grid-auto-rows: auto;
-  overflow: visible !important;
+  overflow: visible;
 }
 body[data-page='analysis'] #app > .page > .sleep-panel,
 body[data-page='analysis'] #app > .page > .mood-panel,
@@ -2239,7 +2239,7 @@ body[data-page='analysis']
   grid-area: auto / 1 / auto / -1;
 }
 body[data-page='analysis'] #app {
-  overflow-y: auto !important;
+  overflow-y: auto;
 }
 body[data-page='analysis'] .insights-surface {
   min-height: 0;
