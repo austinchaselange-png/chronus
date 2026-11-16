@@ -626,15 +626,6 @@ input[type='range']:focus-visible::-webkit-slider-thumb {
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
-kbd {
-  display: inline-block;
-  min-width: 16px;
-  padding: 0 4px;
-  font-size: 0.85em;
-  line-height: 1.5;
-  text-align: center;
-}
-
 .swatch {
   display: inline-block;
   flex: none;
@@ -1171,17 +1162,6 @@ then note dot, planned stripes and the split diagonal inside the block. */
   line-height: calc((var(--slot) - var(--gy) * 2) / 2);
 }
 
-.time-grid .slot .primary-code {
-  text-align: left;
-  padding-left: 2px;
-}
-
-.time-grid .slot .secondary-code {
-  text-align: right;
-  padding-right: 2px;
-  color: var(--secondary-text, inherit);
-}
-
 /* In a shared-diagonal run the primary code sits in the first cell and the
    secondary code in the last, each on its own colour. */
 .time-grid .slot.split-run .secondary-code {
@@ -1216,11 +1196,6 @@ body[data-zoom-tiny='true'] .time-grid .slot > span {
   background: var(--sel-fill);
   box-shadow: inset 0 0 0 2px var(--sel-edge);
   pointer-events: none;
-}
-
-.time-grid .slot.selected.filled {
-  color: #fff;
-  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.5);
 }
 
 .time-grid .slot:focus {
@@ -1597,27 +1572,11 @@ body[data-rail-squeezed='true'][data-rail-peek='true'] .activity-rail {
   text-overflow: ellipsis;
 }
 
-.cell-menu-item kbd {
-  background: none;
-  padding: 0;
-  color: var(--label-3);
-  font-family: var(--font);
-  font-size: var(--t12);
-  letter-spacing: 0.04em;
-}
-
 .cell-menu-item:not(:disabled):hover,
 .cell-menu-item:not(:disabled):focus-visible {
   outline: none;
   background: var(--accent);
   color: var(--accent-text);
-}
-
-.cell-menu-item:not(:disabled):hover .cell-menu-icon,
-.cell-menu-item:not(:disabled):hover kbd,
-.cell-menu-item:not(:disabled):focus-visible .cell-menu-icon,
-.cell-menu-item:not(:disabled):focus-visible kbd {
-  color: color-mix(in srgb, var(--accent-text) 80%, transparent);
 }
 
 .cell-menu-item.danger:not(:disabled) {
@@ -1640,11 +1599,6 @@ body[data-rail-squeezed='true'][data-rail-peek='true'] .activity-rail {
 }
 
 .cell-menu-item:disabled {
-  color: var(--label-4);
-}
-
-.cell-menu-item:disabled .cell-menu-icon,
-.cell-menu-item:disabled kbd {
   color: var(--label-4);
 }
 
@@ -1707,13 +1661,6 @@ body[data-rail-squeezed='true'][data-rail-peek='true'] .activity-rail {
   color: var(--label);
   text-align: left;
   font-size: var(--t13);
-}
-
-.quick-match kbd {
-  background: none;
-  color: inherit;
-  opacity: 0.6;
-  font-size: var(--t11);
 }
 
 .quick-no-match {
@@ -2042,11 +1989,6 @@ body[data-rail-squeezed='true'][data-rail-peek='true'] .activity-rail {
   display: flex;
   gap: 8px;
   margin-top: 18px;
-}
-
-.dialog-actions .button {
-  flex: 1;
-  height: 28px;
 }
 
 /* ---------- Pages (Overview, Insights) ---------- */
@@ -2824,25 +2766,6 @@ body[data-rail-squeezed='true'][data-rail-peek='true'] .activity-rail {
   box-shadow: inset 0 1px 0 var(--sep);
 }
 
-.category-editor input[type='text'] {
-  width: 100%;
-  height: 26px;
-  background: transparent;
-  box-shadow: none;
-  padding: 0 6px;
-}
-
-.category-editor input[type='text']:hover {
-  background: var(--fill);
-}
-
-.category-editor input[type='text']:focus {
-  background: var(--field);
-  box-shadow:
-    inset 0 0 0 1px var(--accent),
-    0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
 .category-editor .code-field {
   font-family: var(--font-mono);
   font-size: var(--t12);
@@ -3066,17 +2989,6 @@ body[data-rail-squeezed='true'][data-rail-peek='true'] .activity-rail {
   gap: 4px;
   flex: none;
   color: var(--label-2);
-  font-size: var(--t12);
-}
-
-.shortcut-keys kbd {
-  min-width: 20px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--fill-hover);
-  box-shadow: inset 0 -1px 0 var(--sep-strong);
-  color: var(--label);
-  font-family: var(--font);
   font-size: var(--t12);
 }
 

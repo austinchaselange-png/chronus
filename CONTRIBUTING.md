@@ -53,6 +53,9 @@ visible change so the README stays true.
 For a CSS change, `node tauri/tests/readme-shots.mjs --all --out <dir>` captures every
 page, Settings tab and panel in both themes and in High Contrast, with the clock stopped.
 Run it before and after and compare the two folders: identical files mean nothing moved.
+`npm run style-diff` goes further: it compares the computed style of every element in 54 UI
+states (menus, pickers and dialogs too) between your tree and `HEAD`, and exits non-zero if
+anything differs. Add `--explain` to see which rules caused a difference.
 
 ## Releases
 

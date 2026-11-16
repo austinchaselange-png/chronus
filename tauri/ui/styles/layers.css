@@ -1,0 +1,5 @@
+/* Cascade layers (audit 2026-11-14, #14). base.css is the oldest, most general sheet, so it
+   sits in a layer: any rule in a later, unlayered sheet beats it whatever the specificity,
+   and the later sheets no longer need heavier selectors or !important to override it. */
+@layer base;
+@import url('base.css') layer(base);

@@ -8,7 +8,8 @@
     "lint": "eslint .",
     "test": "node --test tauri/tests/*.test.cjs",
     "smoke": "node tauri/tests/ui-smoke.mjs",
-    "shots": "node tauri/tests/readme-shots.mjs"
+    "shots": "node tauri/tests/readme-shots.mjs",
+    "style-diff": "node tauri/tests/style-diff.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
