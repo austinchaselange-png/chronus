@@ -1,0 +1,254 @@
+/* =========================================================================
+   Design proposal (Nov 2026)
+   One sheet, loaded after every other sheet except High Contrast, so the whole proposal can
+   be adopted or dropped by its <link> in index.html. Each numbered section is one proposal.
+   ========================================================================= */
+
+:root {
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --radius-card: 14px;
+}
+
+/* ---------- 0. Surfaces: content on cards over a grouped background ----------
+   Light: a cool grey window (#f2f2f7, the grouped background) with white cards.
+   Dark: near-black window with raised grey cards, as in Health and Fitness. The sidebar and
+   title bar share one material so the chrome reads as a single frame. */
+:root[data-theme='light'] {
+  --window: #f2f2f7;
+  --chrome: #e9e9ee;
+  --sidebar: #e9e9ee;
+  --box: #ffffff;
+  --card-bg: #ffffff;
+  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.045), 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 18px rgba(0, 0, 0, 0.035);
+  --t-heading: var(--label);
+  --d-sel: color-mix(in srgb, var(--accent) 14%, transparent);
+  --d-inset: rgba(255, 255, 255, 0.62);
+  --d-inset-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+}
+
+:root,
+:root[data-theme='dark'] {
+  --window: #141416;
+  --chrome: #1f1f22;
+  --sidebar: #1f1f22;
+  --box: #222225;
+  --box-2: #2a2a2d;
+  --card-bg: #222225;
+  --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.05), 0 1px 3px rgba(0, 0, 0, 0.35);
+  --t-heading: var(--label);
+  --d-sel: color-mix(in srgb, var(--accent) 19%, transparent);
+  --d-inset: rgba(255, 255, 255, 0.045);
+  --d-inset-edge: 0 0 0 0.5px rgba(255, 255, 255, 0.04);
+}
+
+/* ---------- 1. One quiet sidebar: grey icons, accent only on the current page ----------
+   Nine differently coloured icons compete with the activity colours, which are the app's
+   real content. Icons go grey; the current page is the one place the accent shows. */
+body .sidebar .nav-button[data-view] .nav-icon,
+body .sidebar .settings-button .nav-icon {
+  color: var(--label-2);
+}
+
+body .sidebar .nav-button[data-view].active,
+body .sidebar .side-foot .settings-button.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+body .sidebar .nav-button[data-view].active .nav-icon,
+body .sidebar .side-foot .settings-button.active .nav-icon {
+  color: var(--accent);
+}
+
+body .sidebar .side-sel,
+body .sidebar .side-sel.ready {
+  border-radius: 8px;
+  background: var(--d-sel);
+  box-shadow: none;
+}
+
+body .sidebar .side-label {
+  color: var(--label-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ---------- 2. The glance belongs to the sidebar ----------
+   Three bordered cards become soft inset tiles in the sidebar's own material. */
+body .side-glance .sg-tile {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+body .side-glance .sg-block {
+  border-radius: 11px;
+  background: var(--d-inset);
+  box-shadow: var(--d-inset-edge);
+}
+
+body .side-glance .sg-row i,
+body .side-glance .sg-dots i {
+  border-radius: 50%;
+}
+
+/* ---------- 3. Large titles without icon tiles ----------
+   A coloured tile beside every page title is a Settings-row idiom. A page title stands
+   alone, large and tight, the way Health and Fitness set theirs. */
+body .page-head .page-icon,
+body .page-head .rv-icon {
+  display: none;
+}
+
+body .page-head h1,
+body .page-head .rv-title {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+/* ---------- 4. Cards ---------- */
+body .ov-card,
+body .panel,
+body .metric-featured,
+body .overview-stats,
+body .empty-card {
+  border-radius: var(--radius-card);
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+}
+
+body .panel-head h2,
+body .panel > h2 {
+  color: var(--label);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+body .panel-head {
+  border-bottom: 0;
+}
+
+/* ---------- 5. Numbers set like numbers ----------
+   Every big figure in the display face, tabular, with its unit small and grey. */
+body :is(.ov-value, .kpi-value, .rv-big, .metric-value, .sg-big) {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+body :is(.ov-unit, .kpi-unit, .sg-big small) {
+  color: var(--label-3);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* ---------- 6. Colour dots, not squares ----------
+   Activity colours read as tags: round, as Calendar and Reminders draw them. */
+:root
+  body
+  :is(
+    .swatch,
+    .legend i,
+    .ovh-legend i,
+    .sl-legend i,
+    .note-swatch,
+    .cell-menu-swatch,
+    .note-with-chip i,
+    .note-with-swatch,
+    .picker-chip i,
+    .ts-chip i
+  ) {
+  border-radius: 50%;
+}
+
+/* ---------- 7. Charts: separated bars with round tops ----------
+   Each day is its own column with air around it, and the stack's segments are split by a
+   hairline gap, the way Screen Time draws a week. */
+body .ovd-bars.wide {
+  gap: 18px;
+}
+
+body .ovd-stack {
+  gap: 2px;
+  border-radius: 7px 7px 3px 3px;
+}
+
+/* ---------- 8. Timeline: month titles, a quiet mood column ---------- */
+body .month-divider span {
+  color: var(--label);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+body .month-divider em {
+  color: var(--label-3);
+  font-weight: 600;
+}
+
+/* Mood: a soft coloured disc with its number, not a boxed badge. */
+body .grid-row .mood-chip:not(.empty) {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--mood-color) 22%, transparent);
+  box-shadow: none;
+}
+
+body .grid-row .mood-chip:not(.empty) b {
+  font-size: 9px;
+}
+
+body .grid-row .mood-energy {
+  display: none;
+}
+
+/* ---------- 9. Insights: a punch card ----------
+   "When activities happen" draws each half-hour as a dot instead of a tile, so the pattern
+   of a day reads at a glance and the empty hours fall away. */
+body .heat-value::before,
+body .heat-value.hour-start::before {
+  inset: 0;
+  width: 15px;
+  height: 15px;
+  margin: auto;
+  border-radius: 50%;
+}
+
+body .heat-value:not(.has-value)::before {
+  width: 5px;
+  height: 5px;
+  background: var(--label-4);
+}
+
+body .heat-value {
+  box-shadow: none;
+}
+
+/* ---------- 10. Glass popovers ----------
+   The picker, the right-click menu and the note editor float on a frosted material, so the
+   timeline stays faintly visible behind them and they read as temporary. (The current solid
+   surfaces were chosen for speed; the blur is small and only drawn while one is open.) */
+:root[data-theme='light'] {
+  --d-glass: rgba(248, 248, 250, 0.8);
+}
+
+:root,
+:root[data-theme='dark'] {
+  --d-glass: rgba(38, 38, 42, 0.76);
+}
+
+body .floating-picker,
+body .cell-context-menu,
+body .note-sheet.note-popover {
+  --note-bg: transparent;
+  border-radius: 14px;
+  background: var(--d-glass);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  backdrop-filter: blur(28px) saturate(1.8);
+}

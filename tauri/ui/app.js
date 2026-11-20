@@ -2305,7 +2305,7 @@ function renderPickerList({ keep = false } = {}) {
     names = pickerPicks.map(code => esc(cat(code)?.name || code)).join(' + ') + (pickerWantsWith ? ' with…' : '');
   foot.innerHTML = pickerPicks.length
     ? `<span class="picker-foot-summary">${names}</span><button type="button" class="button small" data-picker-clear>Clear</button><button type="button" class="button small primary" data-picker-apply>${planned ? 'Plan' : 'Apply'}</button>`
-    : `<span><kbd>↑↓</kbd></span><span><kbd>${shortcutLabel('Enter')}</kbd> choose</span>${secondary || choosingWith ? '' : `<span><kbd>${shortcutLabel('Shift+Enter')}</kbd> add second</span><span><kbd>@</kbd> with</span>`}<span><kbd>esc</kbd> close</span>`;
+    : `<span><kbd>↑↓</kbd></span><span><kbd>${shortcutLabel('Enter')}</kbd> choose</span>${secondary || choosingWith ? '' : `<span><kbd>${shortcutLabel('Shift+Enter')}</kbd> second</span><span><kbd>@</kbd> with</span>`}<span><kbd>esc</kbd> close</span>`;
   foot.querySelector('[data-picker-apply]')?.addEventListener('click', e => {
     e.stopPropagation();
     commitPicker(pickerPicks);
