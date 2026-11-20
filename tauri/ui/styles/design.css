@@ -330,8 +330,9 @@ body .grid-row.weekend > .date {
 }
 
 /* ---------- 14. The Activities rail reads as a list, not a keyboard ----------
-   Codes drop their keycaps and sit as quiet grey text at the end of each row; rows get a
-   little more height; group headers match the sidebar's; the hint sits small and centred. */
+   Codes drop their keycaps and sit as quiet grey text at the end of each row; rows and
+   group headers sit close together, so the whole list fits; group headers match the
+   sidebar's; the hint sits small and centred. */
 body .rail-title {
   font-family: var(--font-display);
   font-size: 20px;
@@ -346,8 +347,15 @@ body .activity-rail .activity-group {
 }
 
 body .activity-rail .activity-item {
-  min-height: 30px;
-  border-radius: 8px;
+  min-height: 22px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  border-radius: 7px;
+}
+
+body .activity-rail .activity-group {
+  padding-top: 8px;
+  padding-bottom: 2px;
 }
 
 body .activity-rail .activity-code {
@@ -432,14 +440,14 @@ body .rv-goals-hint {
 /* ---------- 17. Buttons: filled capsules instead of bordered boxes ----------
    Secondary buttons become soft grey fills without an outline; primary stays solid accent.
    Segmented controls get the same rounder track. */
-body .button:not(.primary):not(.danger):not(#jump-today) {
+body .button:not(.primary):not(.danger):not(.destructive):not(#jump-today) {
   border: 0;
   border-radius: 8px;
   background: var(--fill);
   box-shadow: none;
 }
 
-body .button:not(.primary):not(.danger):not(#jump-today):hover {
+body .button:not(.primary):not(.danger):not(.destructive):not(#jump-today):hover {
   background: var(--fill-press);
 }
 
@@ -569,4 +577,255 @@ body .cell-menu-item:hover {
 
 body .cell-menu-item {
   border-radius: 6px;
+}
+
+/* =========================================================================
+   Round four: dark mode
+   Every rule here applies to dark mode only (:root without data-theme='light').
+   ========================================================================= */
+
+/* ---------- 25. A real elevation model ----------
+   Dark mode had five surfaces within a few shades of each other (#141416 to #232326), and
+   the Timeline's toolbar and hour row were darker than the grid under them, so the panel
+   looked split in two. Now there are three clear levels, as in Apple's dark palette:
+   the base everything sits on (#19191c, the Timeline included), the frame and cards one
+   step up (#222226 and #27272b), and things inside a card one more (#323237). */
+:root:not([data-theme='light']) {
+  --window: #19191c;
+  --grid-bg: #19191c;
+  --surface: #19191c;
+  --chrome: #222226;
+  --sidebar: #222226;
+  --box: #27272b;
+  --box-2: #323237;
+  --card-bg: #27272b;
+  --material-solid: #2d2d32;
+  --sep: rgba(255, 255, 255, 0.07);
+  --hair: rgba(255, 255, 255, 0.06);
+  --empty-cell: rgba(118, 118, 128, 0.12);
+  --empty-cell-alt: rgba(118, 118, 128, 0.15);
+  --fill: rgba(255, 255, 255, 0.075);
+  --fill-press: rgba(255, 255, 255, 0.12);
+  --d-inset: rgba(255, 255, 255, 0.05);
+  --d-glass: rgba(40, 40, 45, 0.7);
+  /* Cards: a hairline of light along the top edge, the way raised dark materials catch it. */
+  --card-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 0 0 0.5px rgba(255, 255, 255, 0.04), 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+:root:not([data-theme='light']) body .tracker-panel,
+:root:not([data-theme='light']) body .tracker-toolbar,
+:root:not([data-theme='light']) body .grid-head,
+:root:not([data-theme='light']) body .grid-row:not(.today):not(.weekend) > .day,
+:root:not([data-theme='light']) body .grid-row:not(.today):not(.weekend) > .date,
+:root:not([data-theme='light']) body .month-divider {
+  background: var(--grid-bg);
+}
+
+/* ---------- 26. Blocks lit from above ----------
+   On a near-black grid, flat colour reads as stickers. Each block gets a faint top light that
+   fades out by its middle, so the Timeline has depth without any colour changing. */
+:root:not([data-theme='light']) body .time-grid .slot.filled {
+  --block: linear-gradient(180deg, color-mix(in srgb, var(--cell-color) 82%, #fff) 0%, var(--cell-color) 55%);
+}
+
+:root:not([data-theme='light']) body .time-grid .slot.filled:hover {
+  --block: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--cell-color) 70%, #fff) 0%,
+    color-mix(in srgb, var(--cell-color) 88%, #fff) 60%
+  );
+}
+
+/* ---------- 27. Light that glows ----------
+   Things that mean "now" or "progress" emit a soft glow of their own colour, as Fitness
+   rings do: the now marker, today's date, the Overview rings and the busiest punch-card dots. */
+:root:not([data-theme='light']) body .now-pill {
+  box-shadow: 0 0 12px color-mix(in srgb, var(--t-red) 60%, transparent);
+}
+
+:root:not([data-theme='light']) body .now-line {
+  box-shadow: 0 0 8px color-mix(in srgb, var(--t-red) 70%, transparent);
+}
+
+:root:not([data-theme='light']) body .grid-row.today > .date span {
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+:root:not([data-theme='light']) body .ov-ring-g .ring-fill {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--t-blue) 70%, transparent));
+}
+
+:root:not([data-theme='light']) body .ov-ring + .ov-ring .ring-fill {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--t-green) 70%, transparent));
+}
+
+:root:not([data-theme='light']) body .heat-value.strong::before {
+  box-shadow: 0 0 9px color-mix(in srgb, var(--heat-color) 75%, transparent);
+}
+
+/* ---------- 28. Deeper glass ----------
+   Popovers go darker and blur more, with a hairline of light around the edge, so they float
+   clearly over a busy grid instead of looking like grey boxes. */
+:root:not([data-theme='light'])
+  body
+  :is(.floating-picker, .cell-context-menu, .note-sheet.note-popover, .note-card, .mood-popover, .toast) {
+  -webkit-backdrop-filter: blur(40px) saturate(2);
+  backdrop-filter: blur(40px) saturate(2);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 18px 50px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+/* ---------- 29. A neutral sidebar selection ----------
+   A blue fill under blue text is heavy on black. The current page gets a soft white fill
+   with white text; only its icon carries the accent, as in the macOS sidebar. */
+:root:not([data-theme='light']) body .sidebar .side-sel,
+:root:not([data-theme='light']) body .sidebar .side-sel.ready {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+:root:not([data-theme='light']) body .sidebar .nav-button[data-view].active,
+:root:not([data-theme='light']) body .sidebar .side-foot .settings-button.active {
+  color: var(--label);
+}
+
+/* ---------- 30. Quieter fields ----------
+   Search boxes were a solid grey slab; they become a faint fill that brightens on focus. */
+:root:not([data-theme='light']) body :is(.search-field, .nv-search, #rail-search) {
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+}
+
+:root:not([data-theme='light']) body .search-field #rail-search {
+  background: transparent;
+}
+
+:root:not([data-theme='light']) body :is(.search-field, .nv-search):focus-within {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+/* ---------- 31. Charts on black ----------
+   Gridlines step back so the bars carry the chart. */
+:root:not([data-theme='light']) body .ovd-grid i {
+  opacity: 0.5;
+}
+
+/* ---------- 32. Settings selects like the sidebar ----------
+   The selected section was a solid blue row; on black it now matches the sidebar: a soft
+   white fill, with the accent kept for its icon tile. */
+:root:not([data-theme='light']) body .settings-v2 .settings-tab[aria-selected='true'] {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+/* ---------- 33. Note editor fields on glass ----------
+   The With box and the text area drop their grey slab for a faint fill, so the editor
+   reads as one sheet of glass. */
+:root:not([data-theme='light']) body .note-with-box {
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+}
+
+:root:not([data-theme='light']) body .note-with-chip {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:root:not([data-theme='light']) body .note-with-chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- 34. Round swatches in the activity lists (both themes) ----------
+   The Activities panel and the picker kept square swatches; a more specific rule there
+   outranked round one's. */
+body .activity-list .activity-item .swatch {
+  border-radius: 50%;
+}
+
+/* =========================================================================
+   Round five
+   ========================================================================= */
+
+/* ---------- 35. Dialogs: a glass sheet with a red destructive button ----------
+   Alerts join the other popovers on the frosted material, over a darker scrim. Round two's
+   filled-button rule had also greyed out destructive buttons ("Remove"); they are red again. */
+body .dialog,
+body .shortcuts-sheet {
+  border-radius: 16px;
+  background: var(--d-glass);
+  -webkit-backdrop-filter: blur(40px) saturate(2);
+  backdrop-filter: blur(40px) saturate(2);
+}
+
+:root:not([data-theme='light']) body .dialog,
+:root:not([data-theme='light']) body .shortcuts-sheet {
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+:root:not([data-theme='light']) body .dialog-scrim {
+  background: rgba(0, 0, 0, 0.38);
+}
+
+body .button.destructive {
+  border-radius: 8px;
+  background: var(--red);
+  box-shadow: none;
+  color: #fff;
+}
+
+body .button.destructive:hover {
+  background: color-mix(in srgb, var(--red) 88%, #fff);
+}
+
+/* ---------- 36. Quick log on the same glass ----------
+   The quick-log box (Ctrl+Alt+L) was a solid grey card; it floats like the picker now. */
+body .ql-card {
+  border-radius: 16px;
+  background: var(--d-glass);
+  -webkit-backdrop-filter: blur(40px) saturate(2);
+  backdrop-filter: blur(40px) saturate(2);
+}
+
+:root:not([data-theme='light']) body .ql-card {
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+/* ---------- 37. The year as dots ----------
+   "The year" matches the punch card above it: each day is a dot, and empty days shrink to
+   a point, so the logged stretch stands out instead of a field of grey tiles. */
+body .yh-day {
+  border-radius: 50%;
+}
+
+body .yh-day:not(.l1):not(.l2):not(.l3):not(.l4) {
+  transform: scale(0.42);
+  background: var(--label-4);
+}
+
+:root:not([data-theme='light']) body .yh-day.l4 {
+  box-shadow: 0 0 6px color-mix(in srgb, var(--yh) 55%, transparent);
+}
+
+/* ---------- 38. Mood bars as slim capsules ----------
+   The Mood and Energy weekday bars in Insights were chunky blocks; they become narrow
+   rounded capsules. (Mood "By weekday" keeps its wide bars.) */
+body .mood-insights .mi-wd i {
+  max-width: 12px;
+  border-radius: 6px;
+}
+
+/* ---------- 39. Sleep figures as soft tiles ----------
+   The Sleep panel's figures drop their outlines for a faint inset fill, like Highlights. */
+body .sl-stat {
+  background: color-mix(in srgb, var(--label) 4%, transparent);
+  box-shadow: none;
+}
+
+body .sl-value {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
 }
