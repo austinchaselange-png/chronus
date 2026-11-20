@@ -455,3 +455,118 @@ body .segmented:not(.history-controls) {
 body .segmented:not(.history-controls) button {
   border-radius: 7px;
 }
+
+/* =========================================================================
+   Round three
+   ========================================================================= */
+
+/* ---------- 18. Activity picker, tidied ----------
+   Group headers no longer stick as solid strips over the glass; codes lose their keycaps
+   (as in the Activities panel); the arrow-key hint goes, so the footer fits. */
+body .floating-picker .picker-list .activity-group {
+  position: static;
+  background: transparent;
+}
+
+body .floating-picker .activity-code {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font: 500 12px/1 var(--font);
+}
+
+body .picker-foot > span:first-child:has(> kbd:only-child) {
+  display: none;
+}
+
+/* ---------- 19. Notes read like Reminders ----------
+   The activity becomes a coloured dot and its name in grey, not a tinted chip: the bar on
+   the left already carries the colour. Month headings match Upcoming's. */
+body .nv-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  background: none;
+  color: var(--label-2);
+  font-weight: 500;
+}
+
+body .nv-tag::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--note-tint);
+}
+
+body .nv-month {
+  color: var(--label);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+body .nv-text {
+  font-weight: 500;
+}
+
+/* ---------- 20. Toasts as a glass capsule ---------- */
+body .toast {
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: var(--d-glass);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  backdrop-filter: blur(28px) saturate(1.8);
+}
+
+/* ---------- 21. Every popover on the same glass ----------
+   The hover card and the mood picker join the picker, menu and note editor. */
+body .note-card,
+body .mood-popover {
+  background: var(--d-glass);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  backdrop-filter: blur(28px) saturate(1.8);
+}
+
+body .note-card {
+  border-radius: 12px;
+}
+
+/* ---------- 22. Sparklines with a soft area under the line ---------- */
+body .ov-spark .ov-spark-area {
+  fill: color-mix(in srgb, var(--accent) 12%, transparent);
+  stroke: none;
+}
+
+body .ov-spark polyline {
+  stroke-width: 2;
+  opacity: 1;
+}
+
+/* ---------- 23. Glance tiles read like widgets ----------
+   Bigger figures, and the day's bar becomes a thicker rounded capsule. */
+body .side-glance .sg-big {
+  font-size: 26px;
+  font-weight: 700;
+}
+
+body .side-glance .sg-stack {
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+/* ---------- 24. The right-click menu follows the accent ----------
+   Its hover was always blue; now it follows the accent colour like the picker does. */
+body .cell-menu-item:hover {
+  background: var(--accent);
+  color: var(--accent-text, #fff);
+}
+
+body .cell-menu-item {
+  border-radius: 6px;
+}

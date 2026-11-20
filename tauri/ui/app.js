@@ -3856,10 +3856,18 @@ function renderDashboardV3() {
     const lo = Math.min(...v.map(p => p[1])),
       hi = Math.max(...v.map(p => p[1])),
       span = hi - lo || 1,
-      w = 100 / Math.max(1, values.length - 1);
+      w = 100 / Math.max(1, values.length - 1),
+      pts = v.map(([i, x]) => (i * w).toFixed(1) + ',' + (21 - ((x - lo) / span) * 18).toFixed(1)).join(' ');
     return (
-      '<svg class="ov-spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polyline points="' +
-      v.map(([i, x]) => (i * w).toFixed(1) + ',' + (21 - ((x - lo) / span) * 18).toFixed(1)).join(' ') +
+      '<svg class="ov-spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polygon class="ov-spark-area" points="' +
+      (v[0][0] * w).toFixed(1) +
+      ',24 ' +
+      pts +
+      ' ' +
+      (v.at(-1)[0] * w).toFixed(1) +
+      ',24' +
+      '"/><polyline points="' +
+      pts +
       '"/></svg>'
     );
   };
