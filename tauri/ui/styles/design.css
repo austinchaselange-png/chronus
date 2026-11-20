@@ -252,3 +252,206 @@ body .note-sheet.note-popover {
   -webkit-backdrop-filter: blur(28px) saturate(1.8);
   backdrop-filter: blur(28px) saturate(1.8);
 }
+
+/* =========================================================================
+   Round two
+   ========================================================================= */
+
+/* ---------- 11. A title bar that doesn't repeat the page ----------
+   Every page now has its own large title, so the centred window title said the same thing
+   twice. It goes, and so does the "Chronus" wordmark: the app icon is enough. */
+body .app-titlebar .titlebar-title {
+  opacity: 0;
+}
+
+body .app-titlebar .brand-title,
+body .app-titlebar .brand-version {
+  display: none;
+}
+
+/* ---------- 12. Timeline toolbar ----------
+   The title matches the other pages' display face; "Today" becomes a tinted capsule, the
+   one action you reach for most, and undo/redo step back into plain glyphs. */
+body .toolbar-title h1 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+body .toolbar-title .toolbar-meta {
+  color: var(--label-3);
+  font-weight: 500;
+}
+
+body #jump-today.button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+body #jump-today.button:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+body .history-controls.segmented {
+  background: transparent;
+  box-shadow: none;
+}
+
+body .history-controls.segmented button {
+  border-radius: 7px;
+  color: var(--label-2);
+}
+
+/* ---------- 13. Today and weekends on the Timeline ----------
+   Today is a soft accent band with its weekday in the accent, and weekends sit on a faint
+   tint, the way Calendar sets them apart, so the shape of a week shows before you read it. */
+body .grid-row.today,
+body .grid-row.today > .day,
+body .grid-row.today > .date {
+  background: color-mix(in srgb, var(--accent) 9%, var(--grid-bg));
+}
+
+body .grid-row.today > .day {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+body .grid-row.weekend,
+body .grid-row.weekend > .day,
+body .grid-row.weekend > .date {
+  background: color-mix(in srgb, var(--label) 3.5%, var(--grid-bg));
+}
+
+/* ---------- 14. The Activities rail reads as a list, not a keyboard ----------
+   Codes drop their keycaps and sit as quiet grey text at the end of each row; rows get a
+   little more height; group headers match the sidebar's; the hint sits small and centred. */
+body .rail-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+body .activity-rail .activity-group {
+  color: var(--label-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+body .activity-rail .activity-item {
+  min-height: 30px;
+  border-radius: 8px;
+}
+
+body .activity-rail .activity-code {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--label-3);
+  font: 500 12px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+body .activity-rail .activity-item:hover .activity-code {
+  color: var(--label-2);
+}
+
+body .rail-foot {
+  border-top: 0;
+  color: var(--label-3);
+  font-size: 11.5px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* ---------- 15. Upcoming: the countdown is the hero ----------
+   The next event's days-to-go are set huge in its own colour; the gradient and side bar go.
+   Row actions (pin, hide, edit, delete) appear only on hover, so the list is just dates
+   and names until you reach for one. */
+body .ev-hero {
+  padding: 22px 24px;
+  background: var(--card-bg);
+}
+
+body .ev-hero::before {
+  display: none;
+}
+
+body .ev-hero-count strong {
+  color: var(--ev-color, var(--accent));
+  font-family: var(--font-display);
+  font-size: 56px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+body .ev-hero-title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+body .ev-actions,
+body .ev-hero .ev-actions {
+  opacity: 0;
+}
+
+body .ev-row:hover .ev-actions,
+body .ev-hero:hover .ev-actions,
+body .ev-actions:focus-within {
+  opacity: 1;
+}
+
+body .ev-month {
+  color: var(--label);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+/* ---------- 16. Softer empty states ----------
+   A dashed outline says "drop something here". An empty state is an invitation, so it gets
+   a soft inset panel instead. */
+body .rv-goals-hint {
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--label) 4%, transparent);
+}
+
+/* ---------- 17. Buttons: filled capsules instead of bordered boxes ----------
+   Secondary buttons become soft grey fills without an outline; primary stays solid accent.
+   Segmented controls get the same rounder track. */
+body .button:not(.primary):not(.danger):not(#jump-today) {
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
+  box-shadow: none;
+}
+
+body .button:not(.primary):not(.danger):not(#jump-today):hover {
+  background: var(--fill-press);
+}
+
+body .button.primary {
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+body .segmented:not(.history-controls) {
+  border-radius: 9px;
+}
+
+body .segmented:not(.history-controls) button {
+  border-radius: 7px;
+}
