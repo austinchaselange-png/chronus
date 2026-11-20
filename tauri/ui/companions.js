@@ -1,11 +1,11 @@
 'use strict';
 
-// "With someone": who a half-hour was spent with (day.withSlots[i], a name such as
-// "Family" or "Sam"). It is not a second activity. A second activity is something done at
-// the same time (dinner while watching a show) and reports count that time under the main
-// activity only. Company changes what the activity is: dinner with family and dinner alone
-// are different things you will repeat, so reports list "Meals with Family" as an activity
-// of its own, next to plain "Meals".
+// "With someone": the activity a half-hour was shared with (day.withSlots[i] holds an activity
+// code, such as Family or Friends). It is not a second activity. A second activity is something
+// done at the same time (dinner while watching a show), and reports count that time under the
+// main activity only. Company changes what the activity is: dinner with family and dinner alone
+// are different things you will repeat, so reports list "Meals with Family" as an activity of
+// its own, next to plain "Meals".
 //
 // Pure helpers; the page and the Node tests both load this file.
 (function (root, factory) {
@@ -14,106 +14,114 @@
   else root.ChronoWith = api;
 })(typeof window === 'undefined' ? globalThis : window, function () {
   const SLOT_COUNT = 48;
-  const MAX = 40;
   const SEP = '\u0001';
 
-  // Trimmed, single-spaced, at most 40 characters; '' and non-strings become null.
-  function clean(value) {
-    if (typeof value !== 'string') return null;
-    const text = value.replace(/\s+/g, ' ').trim().slice(0, MAX).trim();
-    return text || null;
+  const code = value =>
+    typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value))
+      ? String(value).trim().replace(/\.0$/, '') || null
+      : null;
+
+  // The company code for a cell whose activity is `primary`, or null. Company needs a real
+  // activity, is never that same activity and, when `isKnown` is given, must be one.
+  function cleanFor(primary, value, isKnown) {
+    const next = code(value);
+    if (!primary || primary === 'X' || !next || next === 'X' || next === primary) return null;
+    return !isKnown || isKnown(next) ? next : null;
   }
 
-  // A cell can only be "with" someone while it holds a real activity.
-  function cleanFor(code, value) {
-    return code && code !== 'X' ? clean(value) : null;
-  }
-
-  // Report key for an activity: the code alone, or code + company.
-  const key = (code, withName) => (withName ? `${code}${SEP}${withName}` : String(code));
+  // Report key for an activity: the code alone, or code + company code.
+  const key = (activity, withCode) => (withCode ? `${activity}${SEP}${withCode}` : String(activity));
   function parse(reportKey) {
     const text = String(reportKey ?? ''),
       at = text.indexOf(SEP);
     return at < 0 ? { code: text, with: null } : { code: text.slice(0, at), with: text.slice(at + 1) };
   }
-  const label = (activityName, withName) => (withName ? `${activityName} with ${withName}` : activityName);
+  // "Meals" + "Family" → "Meals with Family". "Friends / Socialization" reads as "Friends".
+  const short = name =>
+    String(name || '')
+      .split(/\s+\/\s+|\s*\(/)[0]
+      .trim() || String(name || '');
+  const label = (activityName, withName) => (withName ? `${activityName} with ${short(withName)}` : activityName);
 
   // A lighter tone of the activity's colour for its "with" variant, so a chart can tell
   // "Meals" and "Meals with Family" apart while keeping them visibly related.
-  function tone(color, withName) {
+  function tone(color, withCode) {
     const match = /^#?([0-9a-f]{6})$/i.exec(String(color || ''));
-    if (!withName || !match) return color;
-    // Different people get slightly different tones of the same colour.
+    if (!withCode || !match) return color;
+    // Different company gets slightly different tones of the same colour.
     let hash = 0;
-    for (const ch of withName.toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    for (const ch of String(withCode).toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
     const amount = 0.28 + (hash % 4) * 0.08;
     const n = parseInt(match[1], 16);
     const mix = shift => Math.round(((n >> shift) & 255) + (255 - ((n >> shift) & 255)) * amount);
     return `#${[16, 8, 0].map(s => mix(s).toString(16).padStart(2, '0')).join('')}`;
   }
 
-  // Everyone time has been logged with, most used and most recent first:
-  // [{ name, slots, last }]. Spelling is the most recent one used.
-  function people(days, { limit = 50 } = {}) {
-    const byKey = new Map();
+  // The activities time has been shared with, most used and most recent first:
+  // [{ code, slots, last }]. A second activity from the "Social" group (Meals + Family logged
+  // before company existed) counts at half weight, so those show up straight away.
+  function companions(days, { limit = 50, social = null } = {}) {
+    const byCode = new Map();
     const list = Array.isArray(days) ? days : [];
+    const add = (c, day, weight) => {
+      const hit = byCode.get(c) || { code: c, slots: 0, last: day.date, score: 0 };
+      hit.slots++;
+      hit.score += weight;
+      byCode.set(c, hit);
+    };
     for (let d = list.length - 1, age = 0; d >= 0; d--, age++) {
-      const day = list[d],
-        withSlots = day?.withSlots;
-      if (!Array.isArray(withSlots)) continue;
+      const day = list[d];
+      if (!day || !Array.isArray(day.slots)) continue;
+      const recency = 1 / (1 + age / 21);
       for (let i = 0; i < SLOT_COUNT; i++) {
-        const name = clean(withSlots[i]);
-        if (!name || !day.slots?.[i] || day.slots[i] === 'X') continue;
-        const k = name.toLowerCase();
-        const hit = byKey.get(k) || { name, slots: 0, last: day.date, score: 0 };
-        hit.slots++;
-        hit.score += 1 / (1 + age / 21);
-        byKey.set(k, hit);
+        const primary = day.slots[i];
+        const company = cleanFor(primary, day.withSlots?.[i]);
+        if (company) add(company, day, recency);
+        const second = cleanFor(primary, day.secondarySlots?.[i]);
+        if (second && social?.(second)) add(second, day, recency / 2);
       }
     }
-    return [...byKey.values()]
-      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
+    return [...byCode.values()]
+      .sort((a, b) => b.score - a.score || a.code.localeCompare(b.code))
       .slice(0, limit)
-      .map(({ name, slots, last }) => ({ name, slots, last }));
+      .map(({ code: c, slots, last }) => ({ code: c, slots, last }));
   }
 
-  // The spelling already in use for a name typed in another case ("family" → "Family").
-  function canonical(name, known) {
-    const text = clean(name);
-    if (!text) return null;
-    const hit = (known || []).find(p => p.name.toLowerCase() === text.toLowerCase());
-    return hit ? hit.name : text;
-  }
+  // Words that point at an activity named for family, friends or work even though the
+  // activity's own name isn't used ("lunch with mom" → Family).
+  const KIN = {
+    family:
+      /^(family|fam|mom|mum|mother|dad|father|parents|kids|children|son|daughter|wife|husband|partner|brother|sister|siblings|grandma|grandpa|grandparents|grandmother|grandfather|aunt|uncle|cousins?|relatives|in-laws)$/i,
+    friends: /^(friends?|mates|buddies|pals|boys|girls|guys|roommates?|flatmates?|classmates?)$/i,
+    work: /^(team|coworkers?|co-workers?|colleagues?|boss|manager|clients?)$/i,
+  };
+  const words = name =>
+    String(name || '')
+      .toLowerCase()
+      .split(/\s*[/(),&+]\s*|\s+and\s+|\s+/)
+      .map(w => w.trim())
+      .filter(w => w.length >= 3);
+  const singular = w => w.replace(/(?<=\w{3})s$/, '');
 
-  // Words that name company even without a capital letter ("lunch with mom").
-  const KIN =
-    /^(family|friends?|mom|mum|dad|parents|kids|children|partner|wife|husband|girlfriend|boyfriend|team|coworkers?|colleagues?|roommates?|flatmates?|brother|sister|siblings|grandma|grandpa|grandparents|cousins?|classmates|neighbou?rs?|the family|the kids|the team)$/i;
-  const cap = text => text.charAt(0).toUpperCase() + text.slice(1);
-
-  // Who a note says the time was spent with: "Dinner with Sam" → "Sam",
-  // "lunch with my family" → "Family". Known people win; otherwise a capitalised name or
-  // a family word after "with". Returns null when the note names nobody.
-  function fromNote(note, known = []) {
-    const text = String(note || '');
-    const after = /\bwith\s+(.+)$/i.exec(text.replace(/\n.*/s, ''));
+  // Which activity a note says the time was shared with: "Dinner with family" → the Family
+  // activity, "lunch with mom" → Family, "drinks with friends" → Friends / Socialization.
+  // `activities` are { code, name } (most likely first); `exclude` is the cell's own activity.
+  // Returns a code, or null when the note names nothing that matches an activity.
+  function fromNote(note, activities = [], exclude = null) {
+    const text = String(note || '').replace(/\n.*/s, '');
+    const after = /\bwith\s+(?:my\s+|the\s+|our\s+|some\s+)?([\p{L}][\p{L}'’-]*)/iu.exec(text);
     if (!after) return null;
-    const rest = after[1].trim();
-    for (const person of known) {
-      const re = new RegExp(
-        `^(?:my\\s+|the\\s+)?${person.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w'’])`,
-        'i',
-      );
-      if (re.test(rest)) return person.name;
+    const said = after[1].toLowerCase();
+    const candidates = activities.filter(a => a && a.code && a.code !== 'X' && a.code !== exclude);
+    for (const a of candidates)
+      if (words(a.name).some(w => w === said || singular(w) === singular(said))) return a.code;
+    for (const [word, re] of Object.entries(KIN)) {
+      if (!re.test(said)) continue;
+      const hit = candidates.find(a => words(a.name).some(w => singular(w) === singular(word)));
+      if (hit) return hit.code;
     }
-    const words = rest
-      .replace(/^(?:my|our)\s+/i, '')
-      .match(/^[\p{L}][\p{L}'’-]*(?:\s+(?:and|&)\s+[\p{L}][\p{L}'’-]*)?/u);
-    if (!words) return null;
-    const first = words[0].split(/\s+/)[0];
-    if (KIN.test(first)) return cap(first.toLowerCase());
-    if (!/^\p{Lu}/u.test(first) || /^(?:The|A|An|It|This|That|My|Our|Some)$/.test(first)) return null;
-    return clean(words[0]);
+    return null;
   }
 
-  return { SLOT_COUNT, MAX, SEP, clean, cleanFor, key, parse, label, tone, people, canonical, fromNote };
+  return { SLOT_COUNT, SEP, cleanFor, key, parse, short, label, tone, companions, fromNote };
 });

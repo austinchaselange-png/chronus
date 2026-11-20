@@ -45,7 +45,7 @@ function notesMatching(entries, query, code = notesActivity) {
     return (
       entry.note.toLowerCase().includes(q) ||
       activity.toLowerCase().includes(q) ||
-      (entry.with || '').toLowerCase().includes(q) ||
+      (entry.with ? withName(entry.with) || '' : '').toLowerCase().includes(q) ||
       dateLabel(entry.date).toLowerCase().includes(q)
     );
   });
@@ -63,7 +63,7 @@ function noteRowHTML(entry, query) {
   const time = `${slotLabels[entry.start]} – ${slotLabels[entry.end + 1] || '12:00 AM'}`;
   return `<button type="button" class="nv-row" data-note-open="${esc(entry.date)}|${entry.start}" style="--note-tint:${color || 'var(--label-3)'}">
     <span class="nv-bar" aria-hidden="true"></span>
-    <span class="nv-main"><span class="nv-text">${highlight(entry.note, query)}</span><span class="nv-meta"><span class="nv-tag">${esc(name)}</span>${entry.with ? `<span class="nv-with">${icon('people', 12)}${esc(entry.with)}</span>` : ''}<span class="nv-time">${esc(time)}</span><span class="nv-dot" aria-hidden="true">·</span><span>${noteLength(entry)}</span></span></span>
+    <span class="nv-main"><span class="nv-text">${highlight(entry.note, query)}</span><span class="nv-meta"><span class="nv-tag">${esc(name)}</span>${entry.with ? `<span class="nv-with">${icon('people', 12)}${esc(withName(entry.with))}</span>` : ''}<span class="nv-time">${esc(time)}</span><span class="nv-dot" aria-hidden="true">·</span><span>${noteLength(entry)}</span></span></span>
     <span class="nv-go" aria-hidden="true">${icon('chevronRight', 12)}</span>
   </button>`;
 }

@@ -7,14 +7,15 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TimeTrackerAnalysis = api;
 })(typeof window === 'undefined' ? globalThis : window, function () {
-  // Report key for a half-hour: its activity, or its activity plus company ("M" or
-  // "M\u0001Family"; see companions.js). A second activity never makes a key of its own.
+  // Report key for a half-hour: its activity, or its activity plus the activity it was shared
+  // with ("8b", or "8b\u00013" for Meals with Family; see companions.js). A second activity
+  // never makes a key of its own.
   const SEP = '\u0001';
   function activityKey(day, index) {
     const code = day.slots?.[index];
     if (!code || code === 'X') return null;
     const company = day.withSlots?.[index];
-    return company ? `${code}${SEP}${company}` : String(code);
+    return company && company !== code && company !== 'X' ? `${code}${SEP}${company}` : String(code);
   }
   function splitKey(key) {
     const at = String(key).indexOf(SEP);
@@ -35,16 +36,24 @@
     const match = /^#?([0-9a-f]{6})$/i.exec(String(color || ''));
     if (!company || !match) return color;
     let hash = 0;
-    for (const ch of company.toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    for (const ch of String(company).toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
     const amount = 0.28 + (hash % 4) * 0.08,
       n = parseInt(match[1], 16),
       mix = shift => Math.round(((n >> shift) & 255) + (255 - ((n >> shift) & 255)) * amount);
     return `#${[16, 8, 0].map(s => mix(s).toString(16).padStart(2, '0')).join('')}`;
   }
-  // The activity a report key stands for: the category itself, or a "with" variant of it.
+  // "Friends / Socialization" → "Friends", "Friends (Gaming)" → "Friends" (as companions.js).
+  const shortName = name =>
+    String(name || '')
+      .split(/\s+\/\s+|\s*\(/)[0]
+      .trim() || String(name || '');
+  // The activity a report key stands for: the category itself, or a "with" variant of it
+  // ("Meals with Family"; withName is the short name of the activity it was shared with).
   function keyCategory(key, categories, fallbackColor) {
     const { code, with: company } = splitKey(key),
-      category = categories.find(c => String(c.code) === code);
+      category = categories.find(c => String(c.code) === code),
+      partner = company ? categories.find(c => String(c.code) === company) : null,
+      withName = company ? shortName(partner?.name || company) : null;
     const name = category?.name || code,
       color = category?.color || fallbackColor;
     return company
@@ -53,7 +62,8 @@
           code,
           key,
           with: company,
-          name: `${name} with ${company}`,
+          withName,
+          name: `${name} with ${withName}`,
           color: withTone(color, company),
           baseColor: color,
         }

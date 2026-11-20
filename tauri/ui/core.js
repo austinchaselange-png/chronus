@@ -105,11 +105,15 @@
   const localDateKey = (date = new Date()) =>
     `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   const daysOf = input => (Array.isArray(input) ? input : input && Array.isArray(input.days) ? input.days : []);
-  // Who a half-hour was spent with (companions.js); kept only on cells with a real activity.
-  const cleanWith = (code, value) =>
-    code && code !== 'X' && typeof value === 'string'
-      ? value.replace(/s+/g, ' ').trim().slice(0, 40).trim() || null
+  // The activity a half-hour was shared with (companions.js): an activity code, kept only on
+  // cells with a real activity and never that same activity. validCodes, when given, must
+  // hold it.
+  const cleanWith = (code, value, validCodes) => {
+    const next = normalizeCode(value);
+    return code && code !== 'X' && next && next !== 'X' && next !== code && (!validCodes || validCodes.has(next))
+      ? next
       : null;
+  };
   const withAt = (day, index) => day?.withSlots?.[index] ?? null;
   function setWith(day, index, value) {
     const next = cleanWith(day.slots?.[index], value);
@@ -188,7 +192,7 @@
               }
             : {}),
           ...(withSlots => (withSlots.some(Boolean) ? { withSlots } : {}))(
-            Array.from({ length: SLOT_COUNT }, (_, i) => cleanWith(slots[i], arr(d.withSlots)[i])),
+            Array.from({ length: SLOT_COUNT }, (_, i) => cleanWith(slots[i], arr(d.withSlots)[i], validCodes)),
           ),
         };
       });
@@ -758,6 +762,7 @@
     updateRecentCombination,
     ensureSecondarySlots,
     validSecondary,
+    cleanWith,
     withAt,
     setWith,
     rectangleKeys,

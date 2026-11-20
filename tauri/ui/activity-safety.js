@@ -20,10 +20,11 @@
     new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   const halfHours = n => `${n.toLocaleString()} half-hour${n === 1 ? '' : 's'} (${(n / 2).toLocaleString()} h)`;
 
-  /** Cells that use `code` (primary and secondary), and the dates they span. */
+  /** Cells that use `code` (primary, secondary or "with"), and the dates they span. */
   function usage(code, days = S()?.days || []) {
     let primary = 0,
       secondary = 0,
+      company = 0,
       first = null,
       last = null;
     for (const d of days) {
@@ -37,13 +38,17 @@
           secondary++;
           here++;
         }
+        if (d.withSlots?.[i] === code) {
+          company++;
+          here++;
+        }
       }
       if (here) {
         if (!first || d.date < first) first = d.date;
         if (!last || d.date > last) last = d.date;
       }
     }
-    return { primary, secondary, cells: primary + secondary, first, last };
+    return { primary, secondary, company, cells: primary + secondary + company, first, last };
   }
 
   /** Codes in the tracker's days that aren't an activity (left over from old renames). */
@@ -53,7 +58,7 @@
       found = new Map();
     for (const d of s.days)
       for (let i = 0; i < 48; i++)
-        for (const v of [d.slots[i], d.secondarySlots?.[i]]) {
+        for (const v of [d.slots[i], d.secondarySlots?.[i], d.withSlots?.[i]]) {
           if (v == null || v === '' || known.has(v)) continue;
           const f = found.get(v) || { code: v, cells: 0, first: d.date, last: d.date };
           f.cells++;
@@ -187,9 +192,10 @@
       if ((start && d.date < start) || (end && d.date > end)) continue;
       for (let i = 0; i < 48; i++) {
         const p = d.slots[i],
-          q = d.secondarySlots?.[i];
-        if (p === from || (mode === 'swap' && p === to) || (secondary && (q === from || (mode === 'swap' && q === to))))
-          keys.push(`${d.date}|${i}`);
+          q = d.secondarySlots?.[i],
+          w = d.withSlots?.[i];
+        const hit = v => v === from || (mode === 'swap' && v === to);
+        if (hit(p) || (secondary && (hit(q) || hit(w)))) keys.push(`${d.date}|${i}`);
       }
     }
     return keys;
@@ -211,6 +217,9 @@
           let q = secondary ? swap(sec[index]) : sec[index];
           if (q && (q === p || !p || p === 'X')) q = null;
           sec[index] = q ?? null;
+          const w = Core.withAt(day, index),
+            company = secondary ? swap(w) : w;
+          if (w !== null || company !== null) Core.setWith(day, index, company);
         }
       },
     });
@@ -247,7 +256,7 @@
         <select id="at-to" aria-label="To activity">${options(s.categories.filter(c => c.code !== 'X')[1]?.code)}</select>
       </div></div>
       <div class="form-row"><div class="form-label"><div>Dates</div><div class="form-detail">Leave empty for your whole history.</div></div><div class="form-control inline"><input type="date" id="at-start" aria-label="From date"> – <input type="date" id="at-end" aria-label="To date"></div></div>
-      <div class="form-row"><div class="form-label"><div>Include secondary activities</div></div><div class="form-control"><input class="switch" type="checkbox" id="at-secondary" checked></div></div>
+      <div class="form-row"><div class="form-label"><div>Include secondary and “with” activities</div></div><div class="form-control"><input class="switch" type="checkbox" id="at-secondary" checked></div></div>
       <div class="form-row"><div class="form-label"><div>Afterwards, hide the activity cells were moved from</div><div class="form-detail">For merging two activities into one. Its history stays.</div></div><div class="form-control"><input class="switch" type="checkbox" id="at-hide"></div></div>
       <div class="form-row"><div class="form-label"></div><div class="form-control"><button type="button" class="button primary" id="at-apply">Apply…</button></div></div>
     </div><p class="section-foot">Fixes cells that ended up on the wrong activity, for example after an accidental rename. It is one edit: Ctrl+Z undoes it, and Chronus keeps a recovery point from just before it.</p></div>`;

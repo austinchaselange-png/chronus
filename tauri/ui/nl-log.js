@@ -233,15 +233,23 @@
     if (start == null) return null; // no time: not something to log
     if (end - start < 15) return { error: `“${segment.trim()}” is shorter than a quarter of an hour.` };
     if (end - start > 24 * 60) return { error: `“${segment.trim()}” is longer than a day.` };
-    // "dinner with family": who it was with is company, not part of the activity's name.
+    // "dinner with family": the activity it was shared with (Family) is company, not part of
+    // the activity's name. It only counts when it names an activity other than the main one.
     let company = null;
     const withMatch = /\bwith\s+(.+)$/i.exec(text);
-    if (withMatch && root.ChronoWith) {
-      // The text here is lower-case; names keep the capitals they were typed with.
-      const words = withMatch[1].trim(),
-        typed = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'i').exec(segment);
-      company = root.ChronoWith.fromNote(`with ${typed ? typed[0] : words}`, ctx.people || []);
-      if (company) text = text.slice(0, withMatch.index);
+    if (withMatch) {
+      const head = text.slice(0, withMatch.index),
+        main = matchActivity(head, ctx.categories),
+        live = ctx.categories.filter(c => c.active !== false && c.code !== 'X'),
+        said = withMatch[1].trim(),
+        target =
+          root.ChronoWith?.fromNote(`with ${said}`, live, main?.code) ||
+          matchActivity(said.replace(/^(?:my|the|our)\s+/, ''), live)?.code ||
+          null;
+      if (main && target && target !== main.code) {
+        company = target;
+        text = head;
+      }
     }
     const category = matchActivity(text, ctx.categories);
     if (!category) {
@@ -289,7 +297,6 @@
     const full = {
       categories: (ctx.categories || []).filter(c => c.code !== 'X' && c.active !== false),
       today: ctx.today || key(now),
-      people: ctx.people || [],
       nowMinutes: now.getHours() * 60 + now.getMinutes(),
     };
     const entries = [],
@@ -323,6 +330,10 @@
   };
   let current = null;
 
+  // "Family" for the code of the activity an entry was shared with.
+  const withNameOf = code =>
+    typeof withName === 'function' ? withName(code) : root.ChronoWith?.short(cat(code)?.name || code) || code;
+
   function preview(box, search) {
     box.querySelector('.ql-nl')?.remove();
     current = null;
@@ -330,7 +341,6 @@
     const result = parse(search.value, {
       categories: state.categories,
       today: localDateKey(),
-      people: root.ChronoWith ? root.ChronoWith.people(state.days) : [],
     });
     if (!result.looksLikeTimes) return;
     current = result;
@@ -349,7 +359,7 @@
             : e.startDate === addDays(nowKey, -1)
               ? 'Yesterday '
               : `${new Date(`${e.startDate}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} `;
-        return `<div class="ql-nl-row"><i style="background:${typeof uiColor === 'function' ? uiColor(cat(e.code)?.color) : '#888'}"></i><span>${esc(day)}${clock(e.start)} – ${clock(e.end)}</span><b>${esc(e.name)}${e.with ? `<em> with ${esc(e.with)}</em>` : ''}</b>${future ? '<small>planned</small>' : ''}${replaced ? `<small>replaces ${replaced / 2} h</small>` : ''}</div>`;
+        return `<div class="ql-nl-row"><i style="background:${typeof uiColor === 'function' ? uiColor(cat(e.code)?.color) : '#888'}"></i><span>${esc(day)}${clock(e.start)} – ${clock(e.end)}</span><b>${esc(e.name)}${e.with ? `<em> with ${esc(withNameOf(e.with))}</em>` : ''}</b>${future ? '<small>planned</small>' : ''}${replaced ? `<small>replaces ${replaced / 2} h</small>` : ''}</div>`;
       })
       .join('');
     const errors = result.errors.map(t => `<div class="ql-nl-error">${esc(t)}</div>`).join('');
@@ -394,7 +404,7 @@
     });
     for (const e of current.entries) Core.updateRecent?.(state, e.code);
     toast(
-      `Logged ${current.entries.map(e => (e.with ? `${e.name} with ${e.with}` : e.name)).join(', ')} (${changes.length / 2} h)`,
+      `Logged ${current.entries.map(e => (e.with ? `${e.name} with ${withNameOf(e.with)}` : e.name)).join(', ')} (${changes.length / 2} h)`,
     );
     if (typeof render === 'function') render();
     return true;

@@ -26,9 +26,9 @@
     };
   }
 
-  // Per-cell extras: planned code and project tag (Beta), and who the time was spent with.
+  // Per-cell extras: planned code and project tag (Beta), and the activity it was shared with.
   // Arrays are created only when needed, and `undefined` leaves a field alone.
-  function setCellExtras(day, index, plan, project, withName) {
+  function setCellExtras(day, index, plan, project, withCode) {
     if (plan !== undefined && (plan !== null || Array.isArray(day.plan))) {
       if (!Array.isArray(day.plan)) day.plan = Array(SLOT_COUNT).fill(null);
       day.plan[index] = plan;
@@ -37,9 +37,9 @@
       if (!Array.isArray(day.projects)) day.projects = Array(SLOT_COUNT).fill(null);
       day.projects[index] = project;
     }
-    if (withName !== undefined && (withName !== null || Array.isArray(day.withSlots))) {
+    if (withCode !== undefined && (withCode !== null || Array.isArray(day.withSlots))) {
       if (!Array.isArray(day.withSlots)) day.withSlots = Array(SLOT_COUNT).fill(null);
-      day.withSlots[index] = withName;
+      day.withSlots[index] = withCode;
     }
   }
 
@@ -78,7 +78,8 @@
         throw new Error('Edit contains an invalid secondary activity.');
       if (after.note !== null && typeof after.note !== 'string') throw new Error('Edit contains an invalid note.');
       if (typeof after.planned !== 'boolean') throw new Error('Edit contains an invalid planned flag.');
-      if (after.with !== null && typeof after.with !== 'string') throw new Error('Edit contains an invalid companion.');
+      if (after.with !== null && (!isKnown(after.with) || after.with === 'X' || after.with === after.slot))
+        throw new Error('Edit contains an invalid "with" activity.');
     }
   }
 
@@ -104,9 +105,13 @@
       categoriesBefore = copyCategories(env.getCategories());
     try {
       apply(snapshots);
-      // A half-hour with no activity has no company: whatever cleared the activity clears it too.
-      for (const { day, index } of snapshots)
-        if (day.withSlots?.[index] && (!day.slots[index] || day.slots[index] === 'X')) day.withSlots[index] = null;
+      // Company needs an activity other than itself: whatever cleared the activity, or made it
+      // the same as the company, clears the company too.
+      for (const { day, index } of snapshots) {
+        const company = day.withSlots?.[index],
+          primary = day.slots[index];
+        if (company && (!primary || primary === 'X' || primary === company)) day.withSlots[index] = null;
+      }
       const changes = diff(snapshots);
       validate(changes, env);
       const categoriesChanged = JSON.stringify(categoriesBefore) !== JSON.stringify(env.getCategories());

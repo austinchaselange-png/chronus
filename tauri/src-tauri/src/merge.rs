@@ -148,11 +148,11 @@ fn merge_day(
             }
         }
     }
-    // Company ("with someone") needs an activity too.
+    // Company ("done with" another activity, such as Family) needs an activity, different from it.
     if let Some(Value::Array(company)) = day.get_mut("withSlots") {
         for (i, w) in company.iter_mut().enumerate() {
             let p = slots.get(i).unwrap_or(null());
-            if !empty(w) && (empty(p) || p.as_str() == Some("X")) {
+            if !empty(w) && (empty(p) || p.as_str() == Some("X") || w.as_str() == Some("X") || p == w) {
                 *w = Value::Null;
             }
         }
@@ -244,7 +244,7 @@ fn codes_logged(base: &Value, side: &Value) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for (date, day) in days_by_date(side) {
         let before = base_days.get(&date).copied();
-        for field in ["slots", "secondarySlots"] {
+        for field in ["slots", "secondarySlots", "withSlots"] {
             for i in 0..SLOT_COUNT {
                 let (b, s) = (cell(before, field, i), cell(Some(day), field, i));
                 if !empty(s) && !same(b, s) {
@@ -485,24 +485,36 @@ mod tests {
     }
 
     #[test]
-    fn company_merges_per_cell_and_needs_an_activity() {
+    fn company_merges_per_cell_and_needs_another_activity() {
         let base = tracker(json!([day("2026-11-01", &[(4, "W"), (5, "W")])]));
         let mut local = base.clone();
         local["days"][0]["withSlots"] = json!(vec![Value::Null; 48]);
-        local["days"][0]["withSlots"][4] = json!("Sam");
+        local["days"][0]["withSlots"][4] = json!("S");
         let mut remote = base.clone();
         remote["days"][0]["withSlots"] = json!(vec![Value::Null; 48]);
-        remote["days"][0]["withSlots"][5] = json!("Family");
+        remote["days"][0]["withSlots"][5] = json!("S");
         let m = three_way(&base, &local, &remote);
         assert!(m.conflicts.is_empty(), "{:?}", m.conflicts);
-        assert_eq!(m.payload["days"][0]["withSlots"][4], "Sam");
-        assert_eq!(m.payload["days"][0]["withSlots"][5], "Family");
+        assert_eq!(m.payload["days"][0]["withSlots"][4], "S");
+        assert_eq!(m.payload["days"][0]["withSlots"][5], "S");
 
         // The other device cleared the activity this computer gave company to.
         let mut remote = base.clone();
         remote["days"][0]["slots"][4] = Value::Null;
         let m = three_way(&base, &local, &remote);
         assert!(m.payload["days"][0]["withSlots"][4].is_null());
+
+        // ...or made the cell the company's own activity.
+        let mut remote = base.clone();
+        remote["days"][0]["slots"][4] = json!("S");
+        let m = three_way(&base, &local, &remote);
+        assert!(m.payload["days"][0]["withSlots"][4].is_null());
         assert!(validate_payload(&m.payload).valid);
+
+        // Renaming the code on one side while the other logs company with it is a conflict.
+        let mut renamed = base.clone();
+        renamed["categories"][0]["code"] = json!("S2");
+        let m = three_way(&base, &renamed, &local);
+        assert!(!m.conflicts.is_empty());
     }
 }
