@@ -6,6 +6,7 @@
 // go through the note editor in app.js.
 
 let notesQuery = '';
+let notesActivity = null; // activity code the list is narrowed to, or null for all
 let notesLimit = 120;
 const NOTES_STEP = 120;
 
@@ -19,7 +20,14 @@ function collectNotes() {
     for (let i = 0; i <= Core.SLOT_COUNT; i++) {
       const note = i < Core.SLOT_COUNT ? day.notes[i] : null;
       if (start >= 0 && note !== day.notes[start]) {
-        out.push({ date: day.date, start, end: i - 1, note: day.notes[start], code: day.slots[start] });
+        out.push({
+          date: day.date,
+          start,
+          end: i - 1,
+          note: day.notes[start],
+          code: day.slots[start],
+          with: Core.withAt(day, start),
+        });
         start = -1;
       }
       if (note && start < 0) start = i;
@@ -28,7 +36,8 @@ function collectNotes() {
   return out;
 }
 
-function notesMatching(entries, query) {
+function notesMatching(entries, query, code = notesActivity) {
+  if (code) entries = entries.filter(entry => (entry.code ?? '_') === code);
   const q = query.trim().toLowerCase();
   if (!q) return entries;
   return entries.filter(entry => {
@@ -36,6 +45,7 @@ function notesMatching(entries, query) {
     return (
       entry.note.toLowerCase().includes(q) ||
       activity.toLowerCase().includes(q) ||
+      (entry.with || '').toLowerCase().includes(q) ||
       dateLabel(entry.date).toLowerCase().includes(q)
     );
   });
@@ -50,12 +60,29 @@ function noteRowHTML(entry, query) {
   const c = cat(entry.code),
     color = c && entry.code !== 'X' ? uiColor(c.color) : null;
   const name = entry.code === 'X' ? 'Not tracked' : c?.name || 'Unlogged';
-  const time = `${slotLabels[entry.start]}–${slotLabels[entry.end + 1] || '12:00 AM'}`;
+  const time = `${slotLabels[entry.start]} – ${slotLabels[entry.end + 1] || '12:00 AM'}`;
   return `<button type="button" class="nv-row" data-note-open="${esc(entry.date)}|${entry.start}" style="--note-tint:${color || 'var(--label-3)'}">
-    <span class="nv-time">${esc(time)}</span>
-    <span class="nv-main"><span class="nv-text">${highlight(entry.note, query)}</span><span class="nv-meta"><span class="note-swatch"></span>${esc(name)} · ${noteLength(entry)}</span></span>
+    <span class="nv-bar" aria-hidden="true"></span>
+    <span class="nv-main"><span class="nv-text">${highlight(entry.note, query)}</span><span class="nv-meta"><span class="nv-tag">${esc(name)}</span>${entry.with ? `<span class="nv-with">${icon('people', 12)}${esc(entry.with)}</span>` : ''}<span class="nv-time">${esc(time)}</span><span class="nv-dot" aria-hidden="true">·</span><span>${noteLength(entry)}</span></span></span>
     <span class="nv-go" aria-hidden="true">${icon('chevronRight', 12)}</span>
   </button>`;
+}
+
+// Activity filter: the activities that have notes, most-noted first.
+function notesFilterHTML(all) {
+  const counts = new Map();
+  for (const entry of all) counts.set(entry.code ?? '_', (counts.get(entry.code ?? '_') || 0) + 1);
+  if (counts.size < 2) return '';
+  const chip = (code, label, count, color) =>
+    `<button type="button" class="nv-chip${notesActivity === code ? ' is-on' : ''}" data-note-filter="${esc(code ?? '')}" aria-pressed="${notesActivity === code}"${color ? ` style="--note-tint:${color}"` : ''}>${color ? '<i aria-hidden="true"></i>' : ''}${esc(label)}<b>${count}</b></button>`;
+  const chips = [...counts]
+    .sort((a, b) => b[1] - a[1])
+    .map(([code, count]) => {
+      const c = code === '_' ? null : cat(code);
+      const label = code === 'X' ? 'Not tracked' : c?.name || 'Unlogged';
+      return chip(code, label, count, c && code !== 'X' ? uiColor(c.color) : 'var(--label-3)');
+    });
+  return `<div class="nv-filters" role="group" aria-label="Filter notes by activity">${chip(null, 'All', all.length, null)}${chips.join('')}</div>`;
 }
 
 // Marks the search text inside an (escaped) note.
@@ -85,15 +112,32 @@ function notesListHTML() {
       '<button class="button primary" data-go-view="tracker">Open the Timeline</button>',
     );
   }
-  if (!matches.length)
-    return `<div class="nv-empty"><strong>No matches</strong><span>Nothing in your notes matches “${esc(notesQuery.trim())}”.</span></div>`;
-  let html = '',
-    lastDate = null;
+  if (notesActivity && !all.some(e => (e.code ?? '_') === notesActivity)) notesActivity = null;
+  const filters = notesFilterHTML(all);
+  if (!matches.length) {
+    const what = notesQuery.trim() ? `matches “${esc(notesQuery.trim())}”` : 'matches this filter';
+    return `${filters}<div class="nv-empty"><span class="nv-empty-art">${icon('search', 20)}</span><strong>No matches</strong><span>Nothing in your notes ${what}.</span></div>`;
+  }
+  const today = localDateKey(),
+    perDay = new Map();
+  for (const e of matches) perDay.set(e.date, (perDay.get(e.date) || 0) + 1);
+  const found = notesQuery.trim()
+    ? `<div class="nv-found" role="status">${matches.length} match${matches.length === 1 ? '' : 'es'} for “${esc(notesQuery.trim())}”</div>`
+    : '';
+  let html = filters + found,
+    lastDate = null,
+    lastMonth = null;
   for (const entry of shown) {
     if (entry.date !== lastDate) {
       if (lastDate) html += '</div></section>';
-      const dayNotes = matches.filter(e => e.date === entry.date).length;
-      html += `<section class="nv-day"><h2><span>${esc(FORMAT.long.format(dateObj(entry.date)))}</span><span class="nv-count">${dayNotes} note${dayNotes === 1 ? '' : 's'}</span></h2><div class="nv-list">`;
+      const month = entry.date.slice(0, 7),
+        d = dateObj(entry.date),
+        count = perDay.get(entry.date);
+      if (month !== lastMonth) {
+        html += `<h2 class="nv-month">${esc(d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }))}</h2>`;
+        lastMonth = month;
+      }
+      html += `<section class="nv-day${entry.date === today ? ' is-today' : ''}"><h3 class="nv-date" title="${esc(FORMAT.long.format(d))}"><span class="nv-wd">${esc(FORMAT.weekday.format(d))}</span><span class="nv-dn">${d.getDate()}</span>${count > 1 ? `<span class="nv-dc" aria-hidden="true">${count} notes</span>` : ''}<span class="nv-sr">${esc(FORMAT.long.format(d))}, ${count} note${count === 1 ? '' : 's'}</span></h3><div class="nv-list">`;
       lastDate = entry.date;
     }
     html += noteRowHTML(entry, notesQuery);
@@ -111,7 +155,7 @@ function renderNotesV3() {
     ? `${all.length} note${all.length === 1 ? '' : 's'} across ${days} day${days === 1 ? '' : 's'}`
     : 'What you wrote about your time';
   return `<div class="page notes-page"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-tan)">${icon('notes', 18)}</span>Notes</h1><div class="page-sub">${esc(sub)}</div></div>
-    <label class="search-field nv-search">${icon('search', 14)}<input id="nv-search" type="search" placeholder="Search notes" aria-label="Search notes" value="${esc(notesQuery)}"></label></header>
+    <label class="search-field nv-search">${icon('search', 14)}<input id="nv-search" type="search" placeholder="Search notes" aria-label="Search notes" value="${esc(notesQuery)}"><kbd class="nv-key" aria-hidden="true">Esc</kbd></label></header>
     <div id="nv-results">${notesListHTML()}</div></div>`;
 }
 
@@ -138,6 +182,16 @@ function bindNotes() {
     }
   });
   results.addEventListener('click', e => {
+    const filter = e.target.closest('[data-note-filter]');
+    if (filter) {
+      const code = filter.dataset.noteFilter || null;
+      notesActivity = notesActivity === code ? null : code;
+      notesLimit = NOTES_STEP;
+      results.innerHTML = notesListHTML();
+      // Keep keyboard focus on the chip that was pressed, now redrawn.
+      results.querySelector(`[data-note-filter="${CSS.escape(notesActivity ?? '')}"]`)?.focus();
+      return;
+    }
     if (e.target.closest('#nv-more')) {
       notesLimit += NOTES_STEP;
       results.innerHTML = notesListHTML();

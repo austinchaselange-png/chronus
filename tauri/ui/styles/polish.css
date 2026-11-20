@@ -1589,65 +1589,473 @@ surfaces (no blur) keep it quick to open over the grid. */
     animation: none;
   }
 }
+/* "With": who the time was spent with. A labelled field between the time and the
+   note, with the people logged before as chips under it. */
+.note-with {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: start;
+  gap: 0 8px;
+  padding: 10px 16px 10px;
+  border-top: 1px solid var(--sep);
+}
+
+.note-with-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  color: var(--label-2);
+  font-size: var(--t12);
+  font-weight: 500;
+}
+
+.note-with-label svg {
+  flex: none;
+  color: var(--label-3);
+}
+
+.note-with-main {
+  min-width: 0;
+}
+
+.note-with-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px 0 9px;
+  border-radius: 7px;
+  background: var(--fill);
+  box-shadow: inset 0 0 0 0.5px var(--hair);
+  transition: box-shadow 0.12s var(--ease, ease);
+}
+
+.note-with-box:focus-within {
+  background: var(--field, var(--fill));
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.note-with-box input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--label);
+  font: 500 var(--t13) / 1 var(--font);
+}
+
+.note-with-box input::placeholder {
+  color: var(--label-3);
+  font-weight: 400;
+}
+
+.note-with-auto {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent-text, var(--accent));
+  font-size: var(--t11);
+  font-weight: 500;
+}
+
+.note-with-clear {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--label-3);
+  color: var(--box);
+  cursor: default;
+}
+
+.note-with-clear:hover {
+  background: var(--label-2);
+}
+
+.note-with-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.note-with-people[hidden],
+.note-with-auto[hidden],
+.note-with-clear[hidden],
+.note-usual[hidden] {
+  display: none;
+}
+
+.note-with-chip,
+.note-usual-chip {
+  max-width: 100%;
+  height: 22px;
+  padding: 0 9px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--label);
+  font: 500 var(--t12) / 22px var(--font);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: default;
+  transition: background-color 0.12s var(--ease, ease);
+}
+
+.note-with-chip:hover {
+  background: var(--fill-hover);
+}
+
+.note-with-chip mark {
+  background: none;
+  color: var(--accent-text, var(--accent));
+  font-weight: 600;
+}
+
+/* The notes an activity usually gets, as chips under an empty note box */
+.note-usual {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 6px;
+}
+
+.note-usual-label {
+  margin-right: 2px;
+  color: var(--label-3);
+  font-size: var(--t11-5);
+}
+
+.note-usual-chip {
+  max-width: 220px;
+  background: color-mix(in srgb, var(--note-tint) 15%, transparent);
+  color: color-mix(in srgb, var(--note-tint) 50%, var(--label));
+}
+
+.note-usual-chip:hover {
+  background: color-mix(in srgb, var(--note-tint) 24%, transparent);
+}
+
+.note-with-chip:focus-visible,
+.note-usual-chip:focus-visible,
+.note-with-clear:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Note suggestions: the text, then where it came from (another activity, or who with) */
+.note-sheet .note-suggest {
+  margin: 2px 0 8px;
+}
+
+.note-sheet .note-suggest-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+}
+
+.note-sheet .nsi-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note-sheet .nsi-text mark {
+  background: none;
+  color: inherit;
+  font-weight: 600;
+}
+
+.note-sheet .nsi-tag {
+  flex: none;
+  color: var(--label-3);
+  font-size: var(--t11);
+}
+
+.note-sheet .note-suggest-item.is-active .nsi-tag {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.note-card .note-card-head strong em,
+.heat-with {
+  color: var(--label-2);
+  font-style: normal;
+  font-weight: 400;
+}
+
+/* Company on the Timeline: a small person mark at the start of the block */
+.time-grid .slot.with-start {
+  --with-ink: color-mix(in srgb, var(--cell-text, #fff) 90%, transparent);
+  --with-layer:
+    radial-gradient(circle at 50% calc(50% - 2.3px), var(--with-ink) 0 1.55px, transparent 1.95px),
+    radial-gradient(3.2px 2.3px at 50% calc(50% + 3.3px), var(--with-ink) 0 94%, transparent 100%);
+}
+
+.cell-menu-with {
+  color: var(--label-2);
+  font-weight: 400;
+}
+
+/* Notes view: who a note's time was spent with */
+.nv-with {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--label-2);
+}
+
+.nv-with svg {
+  color: var(--label-3);
+}
+
 /* ---------- 4. Notes view ---------- */
+/* Each day is a card beside a weekday/date badge (the Upcoming list's date style),
+   grouped under month headings; a row's left bar and tag carry its activity colour. */
 .notes-page {
-  max-width: 760px;
+  max-width: 780px;
   margin: 0 auto;
 }
 
 .notes-page .page-head {
   align-items: flex-end;
+  margin-bottom: 14px;
 }
 
 .nv-search {
-  width: 240px;
+  position: relative;
+  width: 260px;
+}
+
+.nv-search input {
+  height: 30px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 0.5px var(--hair);
+  transition: box-shadow 0.12s var(--ease);
+}
+
+.nv-search input:focus {
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.nv-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.nv-key {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--keycap);
+  box-shadow: var(--keycap-edge);
+  color: var(--label-3);
+  font: 500 10px/1.4 var(--font);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.nv-search:has(input:placeholder-shown) .nv-key {
+  display: none;
+}
+
+/* Activity filter chips */
+.nv-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 18px;
+}
+
+.nv-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--control);
+  color: var(--label-2);
+  font: 500 var(--t12) / 1 var(--font);
+  cursor: default;
+  transition:
+    background 0.12s var(--ease),
+    color 0.12s var(--ease);
+}
+
+.nv-chip:hover {
+  background: var(--control-hover);
+  color: var(--label);
+}
+
+.nv-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.nv-chip i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--note-tint);
+}
+
+.nv-chip b {
+  color: var(--label-3);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.nv-chip.is-on {
+  background: color-mix(in srgb, var(--note-tint, var(--accent)) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--note-tint, var(--accent)) 45%, transparent);
+  color: var(--label);
+}
+
+.nv-chip.is-on b {
+  color: var(--label-2);
+}
+
+/* Month heading and day blocks */
+.nv-month {
+  margin: 22px 0 10px 64px;
+  color: var(--t-heading);
+  font: 600 var(--t13) / 1.3 var(--font);
+  letter-spacing: -0.003em;
+}
+
+.nv-filters + .nv-month {
+  margin-top: 0;
 }
 
 .nv-day {
-  margin: 0 0 22px;
-}
-
-.nv-day h2 {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
   gap: 12px;
-  margin: 0 0 4px;
-  padding: 0 6px 6px;
-  border-bottom: 1px solid var(--sep);
-  color: var(--label);
-  font: 600 var(--t13)/1.3 var(--font);
+  margin: 0 0 10px;
 }
 
-.nv-count {
-  color: var(--label-3);
-  font-size: var(--t11-5);
-  font-weight: 400;
+.nv-date {
+  position: sticky;
+  top: 8px;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+  padding: 8px 0 6px;
+  line-height: 1.1;
+}
+
+.nv-wd {
+  color: var(--label-2);
+  font: 600 var(--t11) / 1.2 var(--font);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.nv-dn {
+  color: var(--label);
+  font: 600 calc(22px * var(--text-scale)) / 1.15 var(--font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.nv-dc {
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--label-2);
+  font: 600 10px/1.4 var(--font);
+  white-space: nowrap;
+}
+
+.nv-found {
+  margin: -8px 0 14px;
+  color: var(--label-2);
+  font-size: var(--t12);
+}
+
+.nv-found + .nv-month {
+  margin-top: 0;
+}
+
+.nv-day.is-today .nv-wd {
+  color: var(--accent);
+}
+
+.nv-day.is-today .nv-dn {
+  display: grid;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+  margin-top: 2px;
+  border-radius: 16px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: calc(17px * var(--text-scale));
+}
+
+.nv-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .nv-list {
   display: flex;
   flex-direction: column;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
 }
 
 .nv-row {
+  position: relative;
   display: grid;
-  grid-template-columns: 150px minmax(0, 1fr) 14px;
-  align-items: start;
+  grid-template-columns: 3px minmax(0, 1fr) 14px;
+  align-items: stretch;
   gap: 12px;
   width: 100%;
-  padding: 8px 6px;
+  padding: 10px 12px 10px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   text-align: left;
   font: inherit;
   cursor: default;
+  transition: background 0.12s var(--ease);
 }
 
 .nv-row:hover {
   background: var(--fill-hover);
+}
+
+.nv-row:active {
+  background: var(--fill);
 }
 
 .nv-row:focus-visible {
@@ -1655,79 +2063,116 @@ surfaces (no blur) keep it quick to open over the grid. */
   outline-offset: -2px;
 }
 
-.nv-row + .nv-row {
-  box-shadow: 0 -1px 0 var(--sep);
+/* Hairline between rows, inset past the colour bar; hidden next to a hovered row. */
+.nv-row + .nv-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 12px;
+  left: 25px;
+  height: 1px;
+  background: var(--sep);
+  transform: translateY(-0.5px);
 }
 
-.nv-row:hover,
-.nv-row:hover + .nv-row {
-  box-shadow: none;
+.nv-row:hover::before,
+.nv-row:hover + .nv-row::before {
+  opacity: 0;
 }
 
-.nv-time {
-  padding-top: 1px;
-  color: var(--label-2);
-  font-size: var(--t12);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.nv-bar {
+  border-radius: 2px;
+  background: var(--note-tint);
 }
 
 .nv-main {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
   min-width: 0;
 }
 
 .nv-text {
   color: var(--label);
   font-size: var(--t13);
+  font-weight: 500;
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .nv-text mark {
+  padding: 0 1px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--yellow, #ffd60a) 45%, transparent);
+  background: color-mix(in srgb, var(--t-yellow) 42%, transparent);
   color: inherit;
 }
 
 .nv-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   color: var(--label-2);
   font-size: var(--t11-5);
+  font-variant-numeric: tabular-nums;
 }
 
-.nv-meta .note-swatch {
-  width: 8px;
-  height: 8px;
-  margin: 0;
-  border-radius: 2px;
-  background: var(--note-tint);
+.nv-tag {
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--note-tint) 18%, transparent);
+  color: color-mix(in srgb, var(--note-tint) 62%, var(--label));
+  font-weight: 600;
+}
+
+.nv-dot {
+  color: var(--label-3);
+}
+
+.nv-time {
+  white-space: nowrap;
 }
 
 .nv-go {
   align-self: center;
   color: var(--label-3);
   opacity: 0;
-  transition: opacity 0.1s;
+  transform: translateX(-3px);
+  transition:
+    opacity 0.12s var(--ease),
+    transform 0.12s var(--ease);
 }
 
-.nv-row:hover .nv-go {
+.nv-row:hover .nv-go,
+.nv-row:focus-visible .nv-go {
   opacity: 1;
+  transform: none;
 }
 
 .nv-empty {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 6px;
-  padding: 56px 20px;
+  padding: 48px 20px;
+  border-radius: 12px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
   color: var(--label-2);
   text-align: center;
   font-size: var(--t13);
+}
+
+.nv-empty-art {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 4px;
+  border-radius: 20px;
+  background: var(--fill);
+  color: var(--label-2);
 }
 
 .nv-empty strong {
@@ -1736,17 +2181,19 @@ surfaces (no blur) keep it quick to open over the grid. */
   font-weight: 600;
 }
 
-.nv-empty kbd {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--fill);
-  font: 500 var(--t11) var(--font);
-}
-
 .nv-more {
   display: flex;
   justify-content: center;
-  padding: 6px 0 20px;
+  padding: 10px 0 24px 64px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nv-row,
+  .nv-chip,
+  .nv-go,
+  .nv-search input {
+    transition: none;
+  }
 }
 
 /* Note marker: a small black dot in the top-right corner of the noted block

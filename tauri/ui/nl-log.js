@@ -233,6 +233,16 @@
     if (start == null) return null; // no time: not something to log
     if (end - start < 15) return { error: `“${segment.trim()}” is shorter than a quarter of an hour.` };
     if (end - start > 24 * 60) return { error: `“${segment.trim()}” is longer than a day.` };
+    // "dinner with family": who it was with is company, not part of the activity's name.
+    let company = null;
+    const withMatch = /\bwith\s+(.+)$/i.exec(text);
+    if (withMatch && root.ChronoWith) {
+      // The text here is lower-case; names keep the capitals they were typed with.
+      const words = withMatch[1].trim(),
+        typed = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'i').exec(segment);
+      company = root.ChronoWith.fromNote(`with ${typed ? typed[0] : words}`, ctx.people || []);
+      if (company) text = text.slice(0, withMatch.index);
+    }
     const category = matchActivity(text, ctx.categories);
     if (!category) {
       const what = text.replace(/\s+/g, ' ').trim();
@@ -260,7 +270,16 @@
     }
     if (!cells.length) return { error: `“${segment.trim()}” doesn’t cover a half-hour.` };
     return {
-      entry: { code: category.code, name: category.name, startDate: date, start, end, cells, text: segment.trim() },
+      entry: {
+        code: category.code,
+        name: category.name,
+        with: company,
+        startDate: date,
+        start,
+        end,
+        cells,
+        text: segment.trim(),
+      },
     };
   }
 
@@ -270,6 +289,7 @@
     const full = {
       categories: (ctx.categories || []).filter(c => c.code !== 'X' && c.active !== false),
       today: ctx.today || key(now),
+      people: ctx.people || [],
       nowMinutes: now.getHours() * 60 + now.getMinutes(),
     };
     const entries = [],
@@ -307,7 +327,11 @@
     box.querySelector('.ql-nl')?.remove();
     current = null;
     if (!on() || !box.querySelector('.ql-title')?.textContent.startsWith('Quick log')) return;
-    const result = parse(search.value, { categories: state.categories, today: localDateKey() });
+    const result = parse(search.value, {
+      categories: state.categories,
+      today: localDateKey(),
+      people: root.ChronoWith ? root.ChronoWith.people(state.days) : [],
+    });
     if (!result.looksLikeTimes) return;
     current = result;
     const nowKey = localDateKey(),
@@ -325,7 +349,7 @@
             : e.startDate === addDays(nowKey, -1)
               ? 'Yesterday '
               : `${new Date(`${e.startDate}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} `;
-        return `<div class="ql-nl-row"><i style="background:${typeof uiColor === 'function' ? uiColor(cat(e.code)?.color) : '#888'}"></i><span>${esc(day)}${clock(e.start)} – ${clock(e.end)}</span><b>${esc(e.name)}</b>${future ? '<small>planned</small>' : ''}${replaced ? `<small>replaces ${replaced / 2} h</small>` : ''}</div>`;
+        return `<div class="ql-nl-row"><i style="background:${typeof uiColor === 'function' ? uiColor(cat(e.code)?.color) : '#888'}"></i><span>${esc(day)}${clock(e.start)} – ${clock(e.end)}</span><b>${esc(e.name)}${e.with ? `<em> with ${esc(e.with)}</em>` : ''}</b>${future ? '<small>planned</small>' : ''}${replaced ? `<small>replaces ${replaced / 2} h</small>` : ''}</div>`;
       })
       .join('');
     const errors = result.errors.map(t => `<div class="ql-nl-error">${esc(t)}</div>`).join('');
@@ -347,6 +371,7 @@
       for (const c of e.cells)
         plan.set(`${c.date}|${c.index}`, {
           code: e.code,
+          with: e.with || null,
           planned: c.date > nowKey || (c.date === nowKey && c.index > nowSlot),
         });
     const keys = [...plan.keys()].filter(k => dayByDate(k.split('|')[0]));
@@ -362,12 +387,15 @@
           const p = plan.get(k);
           day.slots[index] = p.code;
           Core.ensureSecondarySlots(day)[index] = null;
+          Core.setWith(day, index, p.with);
           day.planned[index] = p.planned;
         }
       },
     });
     for (const e of current.entries) Core.updateRecent?.(state, e.code);
-    toast(`Logged ${current.entries.map(e => e.name).join(', ')} (${changes.length / 2} h)`);
+    toast(
+      `Logged ${current.entries.map(e => (e.with ? `${e.name} with ${e.with}` : e.name)).join(', ')} (${changes.length / 2} h)`,
+    );
     if (typeof render === 'function') render();
     return true;
   }

@@ -2,7 +2,7 @@
 //! (`base`). Used by Google Drive sync and folder sync when "Merge changes from
 //! both sides" is on (Settings › Beta).
 //!
-//! Every half-hour cell (activity, secondary, note, planned, plan, project) and
+//! Every half-hour cell (activity, secondary, note, planned, plan, project, company) and
 //! every day's mood and energy merges on its own: a value changed on one side only
 //! takes that side's value; the same change on both sides is no conflict. Only a
 //! cell changed differently on both sides is a conflict, and then nothing is
@@ -15,7 +15,7 @@ use crate::integrity::{validate_payload, SLOT_COUNT};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-const CELL_FIELDS: [&str; 6] = ["slots", "secondarySlots", "notes", "planned", "plan", "projects"];
+const CELL_FIELDS: [&str; 7] = ["slots", "secondarySlots", "notes", "planned", "plan", "projects", "withSlots"];
 const DAY_SCALARS: [&str; 3] = ["mood", "energy", "legacyMood"];
 
 #[derive(Debug, Default)]
@@ -116,8 +116,8 @@ fn merge_day(
                 v
             });
         }
-        // Optional per-cell lists (plan, projects) are left out when nothing is in them.
-        if matches!(field, "plan" | "projects") && !has_value && local.and_then(|d| d.get(field)).is_none() {
+        // Optional per-cell lists (plan, projects, company) are left out when nothing is in them.
+        if matches!(field, "plan" | "projects" | "withSlots") && !has_value && local.and_then(|d| d.get(field)).is_none() {
             day.remove(field);
         } else {
             day.insert(field.into(), Value::Array(list));
@@ -145,6 +145,15 @@ fn merge_day(
             let p = slots.get(i).unwrap_or(null());
             if !empty(s) && (empty(p) || p.as_str() == Some("X") || p == s) {
                 *s = Value::Null;
+            }
+        }
+    }
+    // Company ("with someone") needs an activity too.
+    if let Some(Value::Array(company)) = day.get_mut("withSlots") {
+        for (i, w) in company.iter_mut().enumerate() {
+            let p = slots.get(i).unwrap_or(null());
+            if !empty(w) && (empty(p) || p.as_str() == Some("X")) {
+                *w = Value::Null;
             }
         }
     }
@@ -472,6 +481,28 @@ mod tests {
         assert_eq!(codes, ["S", "W", "G"]);
         assert_eq!(m.payload["categories"][1]["name"], "Job");
         assert!(m.payload["days"][0]["secondarySlots"][4].is_null());
+        assert!(validate_payload(&m.payload).valid);
+    }
+
+    #[test]
+    fn company_merges_per_cell_and_needs_an_activity() {
+        let base = tracker(json!([day("2026-11-01", &[(4, "W"), (5, "W")])]));
+        let mut local = base.clone();
+        local["days"][0]["withSlots"] = json!(vec![Value::Null; 48]);
+        local["days"][0]["withSlots"][4] = json!("Sam");
+        let mut remote = base.clone();
+        remote["days"][0]["withSlots"] = json!(vec![Value::Null; 48]);
+        remote["days"][0]["withSlots"][5] = json!("Family");
+        let m = three_way(&base, &local, &remote);
+        assert!(m.conflicts.is_empty(), "{:?}", m.conflicts);
+        assert_eq!(m.payload["days"][0]["withSlots"][4], "Sam");
+        assert_eq!(m.payload["days"][0]["withSlots"][5], "Family");
+
+        // The other device cleared the activity this computer gave company to.
+        let mut remote = base.clone();
+        remote["days"][0]["slots"][4] = Value::Null;
+        let m = three_way(&base, &local, &remote);
+        assert!(m.payload["days"][0]["withSlots"][4].is_null());
         assert!(validate_payload(&m.payload).valid);
     }
 }

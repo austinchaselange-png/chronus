@@ -75,7 +75,7 @@
   };
   function toCSV() {
     const s = S(),
-      out = ['date,time,code,activity,secondary,planned,note,project'];
+      out = ['date,time,code,activity,secondary,planned,note,project,with'];
     const proj = id => s.projects?.find(p => p.id === id)?.name || '';
     for (const d of [...s.days].sort((a, b) => (a.date < b.date ? -1 : 1)))
       for (let i = 0; i < 48; i++) {
@@ -91,6 +91,7 @@
             d.planned?.[i] ? 'yes' : '',
             d.notes?.[i] || '',
             proj(d.projects?.[i]),
+            d.withSlots?.[i] || '',
           ]
             .map(cell)
             .join(','),

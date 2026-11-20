@@ -59,6 +59,8 @@ const ICONS = {
     '<path d="M12.75 6.25A5 5 0 0 0 3.6 5.1M3.25 9.75a5 5 0 0 0 9.15 1.15"/><path d="M3.25 2.75v2.6h2.6M12.75 13.25v-2.6h-2.6"/>',
   check: '<path d="m3.5 8.5 3 3 6-7"/>',
   clock: '<circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/>',
+  people:
+    '<circle cx="6" cy="5.25" r="2.25"/><path d="M2.25 13c.3-2.2 1.8-3.5 3.75-3.5s3.45 1.3 3.75 3.5"/><path d="M10.5 3.2a2.1 2.1 0 0 1 0 4.1M11.6 9.6c1.2.4 1.95 1.6 2.15 3.4"/>',
   pencil: '<path d="M10.5 3.25 12.75 5.5 6 12.25l-3 .75.75-3z"/><path d="m9.25 4.5 2.25 2.25"/>',
   copy: '<rect x="5.25" y="5.25" width="8" height="8" rx="1.75"/><path d="M10.75 5.25V4.5a1.75 1.75 0 0 0-1.75-1.75H4.5A1.75 1.75 0 0 0 2.75 4.5V9a1.75 1.75 0 0 0 1.75 1.75h.75"/>',
   paste:
@@ -1004,8 +1006,8 @@ function setActivePoint(point) {
 }
 // Cell edits go through EditEngine (edit-engine.js): snapshot, apply, diff, validate, and roll
 // back on any error. These wrappers keep the names other scripts already call.
-function setCellExtras(day, index, plan, project) {
-  EditEngine.setCellExtras(day, index, plan, project);
+function setCellExtras(day, index, plan, project, withName) {
+  EditEngine.setCellExtras(day, index, plan, project, withName);
 }
 function snapshotKeys(keys) {
   return EditEngine.snapshot(keys, dayByDate);
@@ -1138,7 +1140,7 @@ function cellSpokenName(key) {
     activity = split
       ? `${c?.name || v} and ${cat(secondary)?.name || secondary}`
       : c?.name || (v === 'X' ? 'Not tracked' : 'Unlogged');
-  return `${dateObj(date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}, ${slotLabels[index]}, ${activity}${day.planned?.[index] ? ', pre-planned' : ''}${day.notes[index] ? ', has note' : ''}`;
+  return `${dateObj(date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}, ${slotLabels[index]}, ${activity}${Core.withAt(day, index) ? ` with ${Core.withAt(day, index)}` : ''}${day.planned?.[index] ? ', pre-planned' : ''}${day.notes[index] ? ', has note' : ''}`;
 }
 function gridEntryCell() {
   const now = new Date(),
@@ -1554,7 +1556,7 @@ function undoEdit() {
           Core.ensureSecondarySlots(item.day)[item.index] = change.before.secondarySlot ?? null;
           item.day.notes[item.index] = change.before.note;
           item.day.planned[item.index] = change.before.planned;
-          setCellExtras(item.day, item.index, change.before.plan, change.before.project);
+          setCellExtras(item.day, item.index, change.before.plan, change.before.project, change.before.with ?? null);
         }
       }
       if (edit.metadata?.categoriesBefore)
@@ -1590,7 +1592,7 @@ function redoEdit() {
           Core.ensureSecondarySlots(item.day)[item.index] = change.after.secondarySlot ?? null;
           item.day.notes[item.index] = change.after.note;
           item.day.planned[item.index] = change.after.planned;
-          setCellExtras(item.day, item.index, change.after.plan, change.after.project);
+          setCellExtras(item.day, item.index, change.after.plan, change.after.project, change.after.with ?? null);
         }
       }
       if (edit.metadata?.categoriesAfter)
@@ -1750,6 +1752,7 @@ function sameSplit(day, a, b) {
   if (!va || va === 'X' || va !== day.slots[b]) return false;
   return (
     (day.secondarySlots?.[a] ?? null) === (day.secondarySlots?.[b] ?? null) &&
+    Core.withAt(day, a) === Core.withAt(day, b) &&
     Boolean(day.planned?.[a]) === Boolean(day.planned?.[b])
   );
 }
@@ -1760,6 +1763,7 @@ function sameRun(day, a, b) {
   if (!va || va === 'X' || va !== vb) return false;
   return (
     (day.secondarySlots?.[a] ?? null) === (day.secondarySlots?.[b] ?? null) &&
+    Core.withAt(day, a) === Core.withAt(day, b) &&
     Boolean(day.planned?.[a]) === Boolean(day.planned?.[b]) &&
     (day.notes[a] || null) === (day.notes[b] || null)
   );
@@ -1769,7 +1773,8 @@ const noteEnds = (day, index) =>
 function runClasses(day, index) {
   const value = day.slots[index];
   if (!value || value === 'X') return noteEnds(day, index) ? ' note-end' : '';
-  return `${sameRun(day, index, index - 1) ? '' : ' run-start'}${sameRun(day, index, index + 1) ? '' : ' run-end'}${noteEnds(day, index) ? ' note-end' : ''}`;
+  const start = !sameRun(day, index, index - 1);
+  return `${start ? ' run-start' : ''}${sameRun(day, index, index + 1) ? '' : ' run-end'}${noteEnds(day, index) ? ' note-end' : ''}${start && Core.withAt(day, index) ? ' with-start' : ''}`;
 }
 // A run of half-hours that share both a primary and a secondary activity draws one
 // diagonal across the whole run instead of one per cell. Each cell gets its length
@@ -1822,6 +1827,7 @@ function syncRunEdges(day, index) {
     const value = day.slots[i],
       filled = value && value !== 'X';
     cell.classList.toggle('run-start', Boolean(filled && !sameRun(day, i, i - 1)));
+    cell.classList.toggle('with-start', Boolean(filled && Core.withAt(day, i) && !sameRun(day, i, i - 1)));
     cell.classList.toggle('run-end', Boolean(filled && !sameRun(day, i, i + 1)));
     cell.classList.toggle('note-end', noteEnds(day, i));
   }
@@ -1862,6 +1868,8 @@ function assignSelection(code, planned = false) {
     affectedKeys: keys,
     apply: items => {
       for (const { day, index } of items) {
+        // Company belongs to the activity it was logged with: a new activity starts alone.
+        if (day.slots[index] !== code) Core.setWith(day, index, null);
         day.slots[index] = code;
         Core.ensureSecondarySlots(day)[index] = null;
         day.planned[index] = Boolean(planned);
@@ -2368,13 +2376,14 @@ function openCellContextMenu(event, cell) {
     notes = cells.filter(({ day, index }) => day.notes[index]).length,
     hasPlanned = cells.some(({ day, index }) => day.planned[index]),
     hasSecondary = cells.some(({ day, index }) => day.secondarySlots?.[index]),
+    company = [...new Set(cells.map(({ day, index }) => Core.withAt(day, index)).filter(Boolean))],
     allSplit = cells.every(({ day, index }) => Core.validSecondary(day.slots[index], day.secondarySlots?.[index])),
     allEligible = cells.every(({ day, index }) => day.slots[index] && day.slots[index] !== 'X'),
     bounds = Core.selectionBounds(selectionBounds?.anchor || point, selectionBounds?.current || point),
     canPaste = Boolean(systemClipboard() || internalClipboard);
   document.body.insertAdjacentHTML(
     'beforeend',
-    `<section class="cell-context-menu" id="cell-context-menu" role="menu" aria-label="Cell actions"><header><span class="cell-menu-swatch ${category ? '' : 'is-empty'}" style="--menu-color:${uiColor(category?.color) || 'transparent'}"></span><div><strong>${esc(title)}</strong><small>${esc(time)}</small></div></header><div class="cell-menu-section">${contextMenuButton('assign', 'plus', 'Choose activity…', '', 'Enter')}${contextMenuButton('secondary', 'layers', hasSecondary ? 'Change secondary activity…' : 'Add secondary activity…', 'Full interval; simultaneous', 'Opt+S', { disabled: !allEligible })}${hasSecondary ? contextMenuButton('remove-secondary', 'minusCircle', 'Remove secondary activity') : ''}${contextMenuButton('swap', 'swap', 'Swap primary and secondary', '', '', { disabled: !allSplit })}${contextMenuButton('repeat', 'repeat', 'Repeat last assignment', '', 'Opt+R', { disabled: !state.preferences.lastAssignment })}${hasPlanned ? contextMenuButton('confirm', 'check', 'Mark plan as done') : contextMenuButton('planned', 'clock', 'Plan an activity…')}${contextMenuButton('note', 'pencil', notes ? 'Edit note…' : 'Add note…', '', 'Opt+N')}</div><div class="cell-menu-section">${contextMenuButton('event', 'flag', (state.events || []).some(e => e.date === first?.day.date) ? 'Add another event on this day…' : 'Add upcoming event…')}</div><div class="cell-menu-section">${contextMenuButton('copy', 'copy', 'Copy', `${bounds.cols} × ${bounds.rows} cells with notes`, 'Mod+C')}${contextMenuButton('paste', 'paste', 'Paste', '', 'Mod+V', { disabled: !canPaste })}${contextMenuButton('fill-right', 'arrowRight', 'Fill right', '', 'Mod+R', { disabled: bounds.cols < 2 })}${contextMenuButton('fill-down', 'arrowDown', 'Fill down', '', 'Mod+D', { disabled: bounds.rows < 2 })}</div><div class="cell-menu-section">${contextMenuButton('clear', 'trash', 'Clear', '', 'Delete', { danger: true })}</div></section>`,
+    `<section class="cell-context-menu" id="cell-context-menu" role="menu" aria-label="Cell actions"><header><span class="cell-menu-swatch ${category ? '' : 'is-empty'}" style="--menu-color:${uiColor(category?.color) || 'transparent'}"></span><div><strong>${esc(title)}${company.length === 1 && selection.size === 1 ? `<span class="cell-menu-with"> with ${esc(company[0])}</span>` : ''}</strong><small>${esc(time)}</small></div></header><div class="cell-menu-section">${contextMenuButton('assign', 'plus', 'Choose activity…', '', 'Enter')}${contextMenuButton('secondary', 'layers', hasSecondary ? 'Change secondary activity…' : 'Add secondary activity…', 'Full interval; simultaneous', 'Opt+S', { disabled: !allEligible })}${hasSecondary ? contextMenuButton('remove-secondary', 'minusCircle', 'Remove secondary activity') : ''}${contextMenuButton('swap', 'swap', 'Swap primary and secondary', '', '', { disabled: !allSplit })}${contextMenuButton('repeat', 'repeat', 'Repeat last assignment', '', 'Opt+R', { disabled: !state.preferences.lastAssignment })}${hasPlanned ? contextMenuButton('confirm', 'check', 'Mark plan as done') : contextMenuButton('planned', 'clock', 'Plan an activity…')}${contextMenuButton('with', 'people', company.length === 1 ? `With ${company[0]}…` : company.length ? 'Change who you were with…' : 'Done with someone…', '', 'Opt+W', { disabled: !allEligible })}${contextMenuButton('note', 'pencil', notes ? 'Edit note…' : 'Add note…', '', 'Opt+N')}</div><div class="cell-menu-section">${contextMenuButton('event', 'flag', (state.events || []).some(e => e.date === first?.day.date) ? 'Add another event on this day…' : 'Add upcoming event…')}</div><div class="cell-menu-section">${contextMenuButton('copy', 'copy', 'Copy', `${bounds.cols} × ${bounds.rows} cells with notes`, 'Mod+C')}${contextMenuButton('paste', 'paste', 'Paste', '', 'Mod+V', { disabled: !canPaste })}${contextMenuButton('fill-right', 'arrowRight', 'Fill right', '', 'Mod+R', { disabled: bounds.cols < 2 })}${contextMenuButton('fill-down', 'arrowDown', 'Fill down', '', 'Mod+D', { disabled: bounds.rows < 2 })}</div><div class="cell-menu-section">${contextMenuButton('clear', 'trash', 'Clear', '', 'Delete', { danger: true })}</div></section>`,
   );
   const menu = $('#cell-context-menu');
   menu.style.left = `${Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, event.clientX))}px`;
@@ -2394,6 +2403,7 @@ function openCellContextMenu(event, cell) {
         else if (action === 'planned') openPicker(cell, 'planned');
         else if (action === 'confirm') confirmSelection();
         else if (action === 'note') openNoteEditor();
+        else if (action === 'with') openNoteEditor(null, { focusWith: true });
         else if (action === 'copy') copySelection();
         else if (action === 'paste') pasteSelection();
         else if (action === 'fill-right') fillSelection('right');
@@ -2558,7 +2568,7 @@ function showNoteCard(cell) {
   hideNoteCard();
   document.body.insertAdjacentHTML(
     'beforeend',
-    `<div class="note-card" id="note-card" role="tooltip" style="--note-tint:${act.color || 'var(--label-3)'}"><div class="note-card-head"><span class="note-swatch"></span><strong>${esc(act.name)}</strong><span>${esc(`${slotLabels[left]}–${slotLabels[right + 1] || '12:00 AM'}`)}</span></div><p>${esc(note)}</p></div>`,
+    `<div class="note-card" id="note-card" role="tooltip" style="--note-tint:${act.color || 'var(--label-3)'}"><div class="note-card-head"><span class="note-swatch"></span><strong>${esc(act.name)}${Core.withAt(day, left) ? `<em> with ${esc(Core.withAt(day, left))}</em>` : ''}</strong><span>${esc(`${slotLabels[left]}–${slotLabels[right + 1] || '12:00 AM'}`)}</span></div><p>${esc(note)}</p></div>`,
   );
   const card = document.getElementById('note-card'),
     r = cell.getBoundingClientRect();
@@ -2615,7 +2625,8 @@ function noteBlocks(keys) {
       Number(lastIndex) === index - 1 &&
       day &&
       (day.slots[index] ?? null) === (day.slots[index - 1] ?? null) &&
-      (day.secondarySlots?.[index] ?? null) === (day.secondarySlots?.[index - 1] ?? null)
+      (day.secondarySlots?.[index] ?? null) === (day.secondarySlots?.[index - 1] ?? null) &&
+      Core.withAt(day, index) === Core.withAt(day, index - 1)
     )
       prev.keys.push(key);
     else groups.push({ keys: [key] });
@@ -2654,73 +2665,121 @@ function notesIn(keys) {
   });
 }
 let noteScope = null;
-// Note suggestions: after two typed letters, a short list offers earlier notes that
-// start with (or contain a word starting with) what you typed. Arrows move, Tab or
-// Enter after an arrow takes the highlighted one, a click takes any, and Esc hides
-// the list. Plain Enter still saves the note. Most recent and most used come first.
-function noteSuggestionPool() {
-  const seen = new Map();
-  for (let d = state.days.length - 1, age = 0; d >= 0 && seen.size < 400; d--, age++) {
-    for (const n of state.days[d].notes || []) {
-      if (!n || n.length > 200) continue;
-      const line = n.split('\n')[0].trim();
-      if (line.length < 3) continue;
-      const hit = seen.get(line);
-      seen.set(line, (hit || 0) + 1 / (1 + age / 30));
+// Note suggestions. Earlier notes are offered while you type, best first: notes written for
+// the same activity rank above the rest, then those with the same company or from the same
+// time of day, then the most recent and most used. One letter is enough for this activity's
+// own notes; other notes need two. While the box is still empty, the notes you write most
+// for this activity sit under it as one-click chips. Arrows move, Tab or Enter after an arrow
+// takes the highlighted one, a click takes any, and Esc hides the list. Plain Enter still
+// saves the note. Taking a note that was written "with" someone also fills in With.
+function noteSuggestionPool(context = {}) {
+  const seen = new Map(),
+    company = context.with ? context.with.toLowerCase() : null;
+  for (let d = state.days.length - 1, age = 0; d >= 0 && age < 400; d--, age++) {
+    const day = state.days[d],
+      notes = day.notes || [];
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      // A note covering several half-hours counts once.
+      if (!n || n.length > 200 || (n === notes[i - 1] && day.slots[i] === day.slots[i - 1])) continue;
+      const text = n.split('\n')[0].trim();
+      if (text.length < 3) continue;
+      const code = day.slots[i],
+        who = Core.withAt(day, i),
+        same = Boolean(context.code) && code === context.code;
+      let weight = 1 / (1 + age / 30);
+      if (same) weight *= 4;
+      if (company && who && who.toLowerCase() === company) weight *= 1.6;
+      if (Number.isInteger(context.slot) && Math.abs(i - context.slot) <= 4) weight *= 1.3;
+      const key = text.toLowerCase(),
+        hit = seen.get(key);
+      if (hit) {
+        hit.score += weight;
+        hit.same ||= same;
+        hit.with ||= who;
+      } else seen.set(key, { text, score: weight, code, with: who, same });
     }
   }
-  return [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+  return [...seen.values()].sort((a, b) => b.same - a.same || b.score - a.score);
 }
-function attachNoteSuggestions(sheet) {
-  const pool = noteSuggestionPool(),
-    A = window.ChronoAutocomplete;
-  if (!pool.length || !A) return;
-  sheet.querySelectorAll('.note-input').forEach(input => {
+function attachNoteSuggestions(sheet, contexts, { offerWith, place } = {}) {
+  const A = window.ChronoAutocomplete;
+  if (!A) return;
+  sheet.querySelectorAll('.note-input').forEach((input, n) => {
+    const context = contexts[n] || {},
+      pool = noteSuggestionPool(context);
+    if (!pool.length) return;
     const menu = document.createElement('div');
     menu.className = 'note-suggest';
     menu.setAttribute('role', 'listbox');
+    menu.id = `note-suggest-${n}`;
     menu.hidden = true;
     input.after(menu);
-    let dismissed = '';
+    input.setAttribute('aria-controls', menu.id);
+    let dismissed = '',
+      shown = [],
+      chips = null;
     const typedText = () => input.value.trim();
-    const update = () => {
-      const typed = typedText();
-      let items = [];
-      if (
-        typed.length >= 2 &&
-        !input.value.includes('\n') &&
-        input.selectionStart === input.value.length &&
-        typed !== dismissed
-      ) {
-        const low = typed.toLowerCase();
-        items = pool
-          .filter(
-            t =>
-              t.length > typed.length &&
-              t.toLowerCase() !== low &&
-              A.score(typed, [t]) !== null &&
-              A.score(typed, [t]) < 40,
-          )
-          .slice(0, 5);
-      }
-      menu.hidden = !items.length;
-      menu.innerHTML = items.length
-        ? items
-            .map(
-              t =>
-                `<div class="note-suggest-item" role="option" aria-selected="false" data-note-text="${esc(t)}" title="${esc(t)}">${A.mark(t.length > 90 ? t.slice(0, 90) + '…' : t, typed)}</div>`,
-            )
-            .join('') + `<div class="note-suggest-foot"><kbd>Tab</kbd> use · <kbd>esc</kbd> hide</div>`
-        : '';
-      nav.reset();
+    const sync = () => {
+      if (chips) chips.hidden = Boolean(input.value.trim()) || !menu.hidden;
+      place?.();
     };
-    const accept = el => {
-      input.value = el.dataset.noteText;
+    const take = item => {
+      input.value = item.text;
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      if (item.with) offerWith?.(item.with);
       menu.hidden = true;
       dismissed = typedText();
       input.focus();
       input.setSelectionRange(input.value.length, input.value.length);
+      sync();
+    };
+    // One-click chips under an empty box: the notes this activity usually gets.
+    const usual = pool.filter(p => p.same).slice(0, 3);
+    if (usual.length && !input.dataset.mixed) {
+      chips = document.createElement('div');
+      chips.className = 'note-usual';
+      chips.innerHTML = `<span class="note-usual-label">${esc(context.name ? `Often for ${context.name}` : 'Often')}</span>${usual
+        .map(
+          (p, i) =>
+            `<button type="button" class="note-usual-chip" data-usual="${i}" title="${esc(p.text)}">${esc(p.text.length > 34 ? p.text.slice(0, 33) + '…' : p.text)}</button>`,
+        )
+        .join('')}`;
+      menu.after(chips);
+      chips
+        .querySelectorAll('[data-usual]')
+        .forEach(button => (button.onclick = () => take(usual[Number(button.dataset.usual)])));
+    }
+    const update = () => {
+      const typed = typedText(),
+        low = typed.toLowerCase();
+      shown = [];
+      if (typed && !input.value.includes('\n') && input.selectionStart === input.value.length && typed !== dismissed) {
+        shown = pool
+          .filter(p => p.text.length > typed.length && p.text.toLowerCase() !== low)
+          .map(p => ({ p, s: A.score(typed, [p.text]) }))
+          .filter(({ p, s }) => s !== null && s < 40 && (typed.length >= 2 || p.same))
+          .sort((a, b) => b.p.same - a.p.same || Math.floor(a.s / 10) - Math.floor(b.s / 10) || b.p.score - a.p.score)
+          .slice(0, 5)
+          .map(({ p }) => p);
+      }
+      menu.hidden = !shown.length;
+      menu.innerHTML = shown.length
+        ? shown
+            .map((p, i) => {
+              const tag =
+                p.with && !p.text.toLowerCase().includes(p.with.toLowerCase())
+                  ? `<span class="nsi-tag">with ${esc(p.with)}</span>`
+                  : !p.same && cat(p.code)
+                    ? `<span class="nsi-tag">${esc(cat(p.code).name)}</span>`
+                    : '';
+              return `<div class="note-suggest-item" role="option" aria-selected="false" data-pick="${i}" title="${esc(p.text)}"><span class="nsi-text">${A.mark(p.text.length > 90 ? p.text.slice(0, 90) + '…' : p.text, typed)}</span>${tag}</div>`;
+            })
+            .join('') +
+          `<div class="note-suggest-foot"><kbd>Tab</kbd> use · <kbd>↑↓</kbd> choose · <kbd>esc</kbd> hide</div>`
+        : '';
+      nav.reset();
+      sync();
     };
     // The list only takes keys while it shows, and plain Enter still saves the
     // note unless the arrows picked a suggestion.
@@ -2728,30 +2787,116 @@ function attachNoteSuggestions(sheet) {
       input,
       list: menu,
       option: '.note-suggest-item',
-      onPick: accept,
+      onPick: el => take(shown[Number(el.dataset.pick)]),
       onEscape: () => {
         dismissed = typedText();
         menu.hidden = true;
+        sync();
       },
       enabled: e => !menu.hidden && (e.key !== 'Enter' || nav.navigated),
       keyHost: sheet,
     });
     input.setAttribute('role', 'textbox');
     input.addEventListener('keydown', e => {
-      if (e.key === 'Tab' && !e.shiftKey && !menu.hidden && nav.active) {
+      if (e.key === 'Tab' && !e.shiftKey && !menu.hidden && shown.length) {
         e.preventDefault();
-        accept(nav.active);
+        take(nav.active ? shown[Number(nav.active.dataset.pick)] : shown[0]);
       }
     });
     input.addEventListener('input', update);
     input.addEventListener('blur', () =>
       setTimeout(() => {
+        if (document.activeElement === input) return;
         menu.hidden = true;
+        sync();
       }, 150),
     );
+    sync();
   });
 }
-function openNoteEditor(preferredScope) {
+// The note editor's "With" field: who this time was spent with. It is not a second activity:
+// reports list "Meals with Family" as an activity of its own. People logged before come up as
+// chips (Tab takes the first). A note that names someone ("Dinner with Sam") fills it in,
+// until you edit the field yourself.
+function withFieldHTML(initial, mixed) {
+  return `<div class="note-with${mixed ? ' is-mixed' : ''}"><label class="note-with-label" for="note-with">${icon('people', 14)}<span>With</span></label><div class="note-with-main"><div class="note-with-box"><input id="note-with" type="text" value="${esc(initial)}" placeholder="${mixed ? 'Different people · type to set all' : 'Just you'}" maxlength="40" autocomplete="off" spellcheck="false"><span class="note-with-auto" hidden>from note</span><button type="button" class="note-with-clear" aria-label="Just you" title="Just you" hidden>${icon('close', 10)}</button></div><div class="note-with-people" role="group" aria-label="People you have logged time with"></div></div></div>`;
+}
+function bindWithField(sheet, { initial, place }) {
+  const input = sheet.querySelector('#note-with');
+  if (!input) return null;
+  const W = window.ChronoWith,
+    A = window.ChronoAutocomplete,
+    people = W ? W.people(state.days, { limit: 40 }) : [],
+    list = sheet.querySelector('.note-with-people'),
+    auto = sheet.querySelector('.note-with-auto'),
+    clear = sheet.querySelector('.note-with-clear');
+  // touched: the field was edited by hand, so notes no longer fill it.
+  // filled: its value came from a note or suggestion.
+  let touched = false,
+    filled = false;
+  const render = () => {
+    const typed = input.value.trim(),
+      low = typed.toLowerCase(),
+      ranked = typed && A ? A.rank(people, typed, p => [p.name]) : people,
+      matches = ranked.filter(p => p.name.toLowerCase() !== low).slice(0, typed ? 4 : 5);
+    list.innerHTML = matches
+      .map(
+        p =>
+          `<button type="button" class="note-with-chip" data-with="${esc(p.name)}">${A && typed ? A.mark(p.name, typed) : esc(p.name)}</button>`,
+      )
+      .join('');
+    list.hidden = !matches.length;
+    list.querySelectorAll('[data-with]').forEach(
+      button =>
+        (button.onclick = () => {
+          set(button.dataset.with, true);
+          input.focus();
+        }),
+    );
+    clear.hidden = !typed;
+    auto.hidden = !filled || !typed;
+    place?.();
+  };
+  const set = (name, byHand) => {
+    input.value = name;
+    touched ||= byHand;
+    filled = !byHand && Boolean(name);
+    render();
+  };
+  input.addEventListener('input', () => {
+    touched = true;
+    filled = false;
+    render();
+  });
+  input.addEventListener('keydown', e => {
+    const first = list.querySelector('[data-with]');
+    if (e.key === 'Tab' && !e.shiftKey && input.value.trim() && first) {
+      e.preventDefault();
+      set(first.dataset.with, true);
+    }
+  });
+  clear.onclick = () => {
+    set('', true);
+    input.focus();
+  };
+  render();
+  const offer = name => {
+    if (touched || !name || (input.value.trim() && !filled)) return;
+    set(W ? W.canonical(name, people) : name, false);
+  };
+  return {
+    input,
+    offer,
+    fromNote(text) {
+      if (touched || !W) return;
+      const name = W.fromNote(text, people);
+      if (name) offer(name);
+      else if (filled) set(initial, false);
+    },
+    value: () => (W ? W.canonical(input.value, people) : input.value.trim() || null),
+  };
+}
+function openNoteEditor(preferredScope, { focusWith = false } = {}) {
   const initial = selectedCells();
   if (!initial.length) {
     toast('Select time first');
@@ -2858,9 +3003,21 @@ function openNoteEditor(preferredScope) {
   const title = scope === 'separate' ? `${groups.length} blocks` : noteActivity(targetKeys).name,
     act = noteActivity(targetKeys),
     hasNotes = notesIn(targetKeys).some(n => n.note);
+  // Company ("With") for every half-hour in the target that holds an activity.
+  const withCells = targetKeys
+      .map(key => {
+        const [date, i] = key.split('|'),
+          day = dayByDate(date),
+          code = day?.slots[Number(i)];
+        return code && code !== 'X' ? Core.withAt(day, Number(i)) : undefined;
+      })
+      .filter(value => value !== undefined),
+    withValues = [...new Set(withCells)],
+    withMixed = withValues.length > 1,
+    withInitial = withMixed ? '' : withValues[0] || '';
   document.body.insertAdjacentHTML(
     'beforeend',
-    `<section class="note-sheet note-popover" id="note-sheet" role="dialog" aria-labelledby="note-title" style="--note-tint:${scope !== 'separate' && act.color ? act.color : 'var(--label-3)'}"><div class="note-sheet-head"><div class="note-title-wrap"><div><h2 id="note-title">${scope !== 'separate' ? '<span class="note-swatch"></span>' : ''}${esc(title)}</h2><div class="eyebrow">${esc(scope === 'separate' ? `${targetKeys.length / 2} hr selected` : noteSpanLabel(targetKeys))}</div></div></div><button class="note-close" id="note-close" aria-label="Close" title="Close (Esc)">${icon('close', 14)}</button></div>${scopeControl ? `<div class="note-scope-row"><span>Applies to</span>${scopeControl}</div>` : ''}<div class="note-fields">${sections.map((section, i) => field(section, i === 0)).join('')}</div><div class="note-actions"><span class="note-hint"><kbd>${shortcutLabel('Enter')}</kbd> Save <kbd>${shortcutLabel('Mod+Enter')}</kbd> New line</span>${hasNotes ? `<button class="button" id="note-remove">${scope === 'separate' ? 'Remove All' : 'Remove'}</button>` : ''}<button class="button primary" id="note-save">${hasNotes ? 'Save' : 'Add Note'}</button></div></section>`,
+    `<section class="note-sheet note-popover" id="note-sheet" role="dialog" aria-labelledby="note-title" style="--note-tint:${scope !== 'separate' && act.color ? act.color : 'var(--label-3)'}"><div class="note-sheet-head"><div class="note-title-wrap"><div><h2 id="note-title">${scope !== 'separate' ? '<span class="note-swatch"></span>' : ''}${esc(title)}</h2><div class="eyebrow">${esc(scope === 'separate' ? `${targetKeys.length / 2} hr selected` : noteSpanLabel(targetKeys))}</div></div></div><button class="note-close" id="note-close" aria-label="Close" title="Close (Esc)">${icon('close', 14)}</button></div>${scopeControl ? `<div class="note-scope-row"><span>Applies to</span>${scopeControl}</div>` : ''}${withCells.length ? withFieldHTML(withInitial, withMixed) : ''}<div class="note-fields">${sections.map((section, i) => field(section, i === 0)).join('')}</div><div class="note-actions"><span class="note-hint"><kbd>${shortcutLabel('Enter')}</kbd> Save <kbd>${shortcutLabel('Mod+Enter')}</kbd> New line</span>${hasNotes ? `<button class="button" id="note-remove">${scope === 'separate' ? 'Remove All' : 'Remove'}</button>` : ''}<button class="button primary" id="note-save">${hasNotes ? 'Save' : 'Add Note'}</button></div></section>`,
   );
   const sheet = $('#note-sheet'),
     anchor = cellByKey(targetKeys.at(-1)) || cellByKey(targetKeys[0]);
@@ -2876,7 +3033,8 @@ function openNoteEditor(preferredScope) {
     sheet.style.top = `${Math.max(52, Math.min(innerHeight - h - 10, r.top - 18))}px`;
   };
   place();
-  const inputs = [...sheet.querySelectorAll('.note-input')];
+  const inputs = [...sheet.querySelectorAll('.note-input')],
+    withField = bindWithField(sheet, { initial: withInitial, place });
   const commit = clear => {
     const valueFor = new Map();
     sections.forEach((section, i) => {
@@ -2887,28 +3045,49 @@ function openNoteEditor(preferredScope) {
       const value = clear ? null : inputs[i].value.trim() || null;
       for (const key of section.keys) valueFor.set(key, value);
     });
-    if (!valueFor.size) {
+    // Company changes only when the field was changed (an emptied field over different people keeps them).
+    const typedWith = withField ? withField.input.value.trim() : withInitial,
+      withName = withField && !clear ? withField.value() : null,
+      withChanged = Boolean(withField) && !clear && typedWith !== withInitial && !(withMixed && !typedWith);
+    if (!valueFor.size && !withChanged) {
       inputs.forEach(input => sessionStorage.removeItem(input.dataset.draftKey));
       closeNoteEditor();
       return;
     }
     const scroll = captureScrollPosition(),
       changes = editChanges(
-        [...valueFor.keys()],
+        [...new Set([...valueFor.keys(), ...(withChanged ? targetKeys : [])])],
         items => {
           for (const { day, index } of items) {
-            day.notes[index] = valueFor.get(`${day.date}|${index}`) ?? null;
-            syncCell(day, index);
+            const key = `${day.date}|${index}`;
+            if (valueFor.has(key)) day.notes[index] = valueFor.get(key) ?? null;
+            if (withChanged) Core.setWith(day, index, withName);
           }
+          // Company splits or joins blocks, so repaint after every cell has its new value.
+          for (const { day, index } of items) syncCell(day, index);
         },
-        'Session note',
+        withChanged && !valueFor.size ? 'Company' : 'Session note',
       );
     inputs.forEach(input => sessionStorage.removeItem(input.dataset.draftKey));
     closeNoteEditor();
     restoreScrollPosition(scroll);
     if (changes.length) save();
-    const kept = [...valueFor.values()].some(Boolean);
-    toast(clear || !kept ? 'Note removed' : sections.length > 1 ? `Saved ${sections.length} notes` : 'Note saved');
+    const kept = [...valueFor.values()].some(Boolean),
+      noteText =
+        clear || (valueFor.size && !kept)
+          ? 'Note removed'
+          : sections.length > 1
+            ? `Saved ${sections.length} notes`
+            : 'Note saved';
+    toast(
+      !valueFor.size
+        ? withName
+          ? `With ${withName}`
+          : 'Marked as just you'
+        : withChanged
+          ? `${noteText} · ${withName ? `with ${withName}` : 'just you'}`
+          : noteText,
+    );
   };
   commitActiveNote = () => commit(false);
   $('#note-close').onclick = closeNoteEditor;
@@ -2919,9 +3098,15 @@ function openNoteEditor(preferredScope) {
       (button.onclick = () => {
         if (button.dataset.noteScope === scope) return;
         const typed = inputs[0].value,
-          carry = inputs.length === 1 && typed !== inputs[0].dataset.initialValue ? typed : null;
+          carry = inputs.length === 1 && typed !== inputs[0].dataset.initialValue ? typed : null,
+          carryWith = withField && withField.input.value.trim() !== withInitial ? withField.input.value : null;
         selection = new Set(selectedKeys);
         openNoteEditor(button.dataset.noteScope);
+        const withBox = $('#note-with');
+        if (carryWith !== null && withBox) {
+          withBox.value = carryWith;
+          withBox.dispatchEvent(new Event('input', { bubbles: true }));
+        }
         const box = $('#note-text');
         if (carry !== null && box) {
           if (!box.dataset.mixed) box.value = carry;
@@ -2946,6 +3131,7 @@ function openNoteEditor(preferredScope) {
     input.oninput = e => {
       sessionStorage.setItem(e.currentTarget.dataset.draftKey, e.currentTarget.value);
       grow();
+      if (input === inputs[0]) withField?.fromNote(input.value);
     };
     requestAnimationFrame(() => {
       grow();
@@ -2971,14 +3157,36 @@ function openNoteEditor(preferredScope) {
       e.key !== 'Enter' ||
       e.defaultPrevented ||
       e.target.closest('textarea') ||
-      e.target.closest('#note-remove, #note-close, [data-note-edit]')
+      e.target.closest(
+        '#note-remove, #note-close, [data-note-edit], button.note-with-chip, button.note-usual-chip, .note-with-clear',
+      )
     )
       return;
     e.preventDefault();
     commit(false);
   });
-  attachNoteSuggestions(sheet);
-  inputs[0].focus();
+  withField?.input.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeNoteEditor();
+    }
+  });
+  attachNoteSuggestions(
+    sheet,
+    sections.map(section => {
+      const [date, i] = section.keys[0].split('|'),
+        day = dayByDate(date),
+        code = day?.slots[Number(i)];
+      return {
+        code: code && code !== 'X' ? code : null,
+        name: code && code !== 'X' ? cat(code)?.name : null,
+        with: withInitial || null,
+        slot: Number(i),
+      };
+    }),
+    { offerWith: name => withField?.offer(name), place },
+  );
+  (focusWith && withField ? withField.input : inputs[0]).focus();
 }
 // Consecutive half-hours that share one note, for listing a block's notes.
 function noteRuns(keys) {
@@ -3638,7 +3846,7 @@ function cellTitle(day, i) {
     description = split
       ? `${c?.name || v} and ${secondaryCategory?.name || secondary} (simultaneous)`
       : c?.name || (v === 'X' ? 'Not tracked' : 'Unlogged');
-  return `${slotLabels[i]} · ${description}${day.planned?.[i] ? ' · Pre-planned' : ''}${day.notes[i] ? ' · Note' : ''}`;
+  return `${slotLabels[i]} · ${description}${Core.withAt(day, i) ? ` · with ${Core.withAt(day, i)}` : ''}${day.planned?.[i] ? ' · Pre-planned' : ''}${day.notes[i] ? ' · Note' : ''}`;
 }
 function cellV3(day, row, i) {
   const v = day.slots[i],
@@ -3933,7 +4141,14 @@ function insightRow(row) {
       return `<div class="heat-cell heat-value${has ? ' has-value' : ''}${index % 2 === 0 ? ' hour-start' : ''}${cell.strength >= 55 ? ' strong' : ''}" title="${slotLabels[index]} · ${(row.values[index] / 2).toFixed(1)} h${has ? ` · ${cell.label}` : ''}" style="--heat-color:${uiColor(row.category.color)};--heat-strength:${has ? Math.max(14, cell.strength) : 0}%">${has ? `<span>${cell.label}</span>` : ''}</div>`;
     })
     .join('');
-  return `<div class="heat-cell heat-label" title="${esc(row.category.name)} · Primary ${(row.primaryTotal / 2).toFixed(1)} h · Secondary ${(row.secondaryTotal / 2).toFixed(1)} h"><span class="swatch" style="background:${uiColor(row.category.color)}"></span><span class="heat-activity"><span>${esc(row.category.name)}</span><small>${(row.total / 2).toFixed(1)} h${row.secondaryTotal ? `<span class="heat-sec"> · ${(row.secondaryTotal / 2).toFixed(1)} h secondary</span>` : ''}</small></span></div>${cells}`;
+  // Second-activity time is not part of a row (it counts under the main activity), so it
+  // is only mentioned in the tooltip.
+  const c = row.category,
+    base = c.with ? cat(c.code)?.name || c.code : c.name,
+    also = row.secondaryTotal
+      ? ` · also ${(row.secondaryTotal / 2).toFixed(1)} h as a second activity, counted under the main one`
+      : '';
+  return `<div class="heat-cell heat-label${c.with ? ' is-with' : ''}" title="${esc(c.name)} · ${(row.total / 2).toFixed(1)} h${esc(also)}"><span class="swatch" style="background:${uiColor(c.color)}"></span><span class="heat-activity"><span>${esc(base)}${c.with ? `<em class="heat-with"> with ${esc(c.with)}</em>` : ''}</span><small>${(row.total / 2).toFixed(1)} h</small></span></div>${cells}`;
 }
 // Insights › The year: one square per day for the last 53 weeks, shaded by tracked
 // hours (or by one activity). Click a day to open it on the Timeline.
@@ -4069,11 +4284,11 @@ function renderAnalysisV3() {
       .map(pair => {
         const a = cat(pair.first),
           b = cat(pair.second);
-        return `<div class="combination-row"><span class="dual-swatch" style="--first:${uiColor(a?.color) || '#888'};--second:${uiColor(b?.color) || '#888'}"></span><span>${esc(a?.name || pair.first)} <em>with</em> ${esc(b?.name || pair.second)}</span><strong>${pair.hours.toFixed(1)}<small>h</small></strong></div>`;
+        return `<div class="combination-row"><span class="dual-swatch" style="--first:${uiColor(a?.color) || '#888'};--second:${uiColor(b?.color) || '#888'}"></span><span>${esc(a?.name || pair.first)} <em>+</em> ${esc(b?.name || pair.second)}</span><strong>${pair.hours.toFixed(1)}<small>h</small></strong></div>`;
       })
       .join('') || `<div class="panel-empty">No simultaneous activities in this period.</div>`;
   const summary = (value, label) => `<div class="summary-item"><strong>${value}</strong><span>${label}</span></div>`;
-  return `<div class="page page-wide"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-indigo)">${icon('chart', 18)}</span>Insights</h1><div class="page-sub">${esc(range)}</div></div><div class="toolbar">${periodSelect()}${modeButtons}</div></header><div class="insights-summary">${summary(days.length, `logged day${days.length === 1 ? '' : 's'}`)}${summary(hours.toFixed(1) + '<small>h</small>', 'tracked')}${concurrentHours > 0 ? summary(concurrentHours.toFixed(1) + '<small>h</small>', 'overlapping') : ''}</div>${rows.length ? `<section class="panel insights-surface"><div class="panel-head"><h2>When activities happen</h2><span class="panel-meta">${analysisMode === 'PERCENT' ? 'Share of each activity’s time falling in each half-hour' : 'Hours at each half-hour across the period'} · color is relative within each row</span></div>${heatmap}</section>` : ''}${rows.length ? '' : '<p class="insights-empty-note">Nothing logged in this period — here is your year instead.</p>'}${combinations.length ? `<section class="panel combinations-panel"><div class="panel-head"><h2>Activity combinations</h2><span class="panel-meta">overlapping time is counted once</span></div>${pairRows}</section>` : ''}${yearHeatmapHTML()}</div>`;
+  return `<div class="page page-wide"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-indigo)">${icon('chart', 18)}</span>Insights</h1><div class="page-sub">${esc(range)}</div></div><div class="toolbar">${periodSelect()}${modeButtons}</div></header><div class="insights-summary">${summary(days.length, `logged day${days.length === 1 ? '' : 's'}`)}${summary(hours.toFixed(1) + '<small>h</small>', 'tracked')}${concurrentHours > 0 ? summary(concurrentHours.toFixed(1) + '<small>h</small>', 'overlapping') : ''}</div>${rows.length ? `<section class="panel insights-surface"><div class="panel-head"><h2>When activities happen</h2><span class="panel-meta">${analysisMode === 'PERCENT' ? 'Share of each activity’s time falling in each half-hour' : 'Hours at each half-hour across the period'} · color is relative within each row</span></div>${heatmap}</section>` : ''}${rows.length ? '' : '<p class="insights-empty-note">Nothing logged in this period — here is your year instead.</p>'}${combinations.length ? `<section class="panel combinations-panel"><div class="panel-head"><h2>Activity combinations</h2><span class="panel-meta">second activities · their time counts under the main one</span></div>${pairRows}</section>` : ''}${yearHeatmapHTML()}</div>`;
 }
 // Settings pages live in settings-view.js.
 let trackerCache = null;
@@ -5604,6 +5819,7 @@ const SHORTCUTS = [
       ['Delete', 'Clear the selection'],
       ['Opt+R', 'Repeat last assignment'],
       ['Opt+S', 'Add a secondary activity'],
+      ['Opt+W', 'Who you were with'],
       ['Opt+N · double-click', 'Add a note'],
       ['Opt+M', 'Mood and energy for the day'],
     ],
@@ -5993,6 +6209,9 @@ function handleKeyboardEvent(event) {
       break;
     case 'OPEN_NOTE':
       openNoteEditor();
+      break;
+    case 'OPEN_WITH':
+      openNoteEditor(null, { focusWith: true });
       break;
     case 'OPEN_MOOD': {
       const key = [...selection][0],

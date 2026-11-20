@@ -1040,11 +1040,13 @@ selection tint (whole cell), hover, note dot, planned stripes, activity fill. */
 then note dot, planned stripes and the split diagonal inside the block. */
 .time-grid .slot.selected,
 .time-grid .slot.has-note,
+.time-grid .slot.with-start,
 .time-grid .slot.preplanned,
 .time-grid .slot.split {
   background:
     var(--sel-layer, linear-gradient(transparent, transparent)) border-box,
     var(--note-layer, linear-gradient(transparent, transparent)) content-box,
+    var(--with-layer, linear-gradient(transparent, transparent)) content-box,
     var(--plan-layer, linear-gradient(transparent, transparent)) content-box,
     var(--split-layer, linear-gradient(transparent, transparent)) var(--split-x, 0px) var(--split-y, 0px) /
       var(--split-w, 100%) var(--split-h, 100%) no-repeat var(--split-origin, content-box) content-box,

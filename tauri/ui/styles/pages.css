@@ -2350,3 +2350,86 @@ body[data-page='analysis'] .insights-surface {
 .history-notice span {
   flex: 1;
 }
+
+/* =========================================================================
+   Polish pass (Nov 19): Insights sections on cards, like Overview and Weekly
+   Review, and solid header controls in the light theme.
+   ========================================================================= */
+body[data-page='analysis'] .page > .panel {
+  padding: 14px 16px 12px;
+  border-radius: 12px;
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+}
+
+body[data-page='analysis'] .page > .panel > .panel-head {
+  margin-bottom: 8px;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* The sticky activity column has to match the card it now sits on. */
+body[data-page='analysis'] .page > .panel :is(.heat-corner, .heat-label) {
+  background: var(--card-bg);
+}
+
+/* Light theme: page-header buttons, menus and segmented tracks read as controls on
+   the grey page instead of melting into it. */
+:root[data-theme='light'] .page-head :is(.button:not(.primary), select) {
+  background-color: #fff;
+  box-shadow: var(--shadow-ctl);
+}
+
+:root[data-theme='light'] .page-head .segmented {
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+}
+
+/* =========================================================================
+   Polish pass 3 (Nov 19): menus show their arrow, and Weekly Review's goals
+   card says what goals do while there are few of them.
+   ========================================================================= */
+/* Every drop-down shows the chevrons its right padding was always made for. */
+select:not([multiple]):not([size]) {
+  background-image: var(--chevrons);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 8px 12px;
+}
+
+.rv-goals {
+  display: flex;
+  flex-direction: column;
+}
+
+.rv-goals-hint {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 120px;
+  margin-top: 14px;
+  padding: 18px 16px;
+  border: 1px dashed var(--sep-strong, var(--sep));
+  border-radius: 10px;
+  text-align: center;
+}
+
+.rv-goals-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.rv-goals-hint p {
+  max-width: 250px;
+  margin: 0;
+  color: var(--label-2);
+  font-size: var(--t12);
+  line-height: 1.45;
+}
