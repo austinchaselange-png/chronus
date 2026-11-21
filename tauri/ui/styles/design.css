@@ -829,3 +829,46 @@ body .sl-value {
   font-family: var(--font-display);
   letter-spacing: -0.02em;
 }
+
+/* =========================================================================
+   Round 6: Settings
+   ========================================================================= */
+
+/* ---------- 40. Section icons in colour ----------
+   Each Settings section keeps its own tinted tile, as in System Settings, so a section is
+   found by colour as well as by name. The selected row keeps its soft fill. With
+   Sidebar › Page icons set to Greyscale they stay grey. */
+body[data-nav-icons='color'] .settings-v2 .st-icon,
+body[data-nav-icons='color'] .settings-v2 .settings-tab[aria-selected='true'] .st-icon {
+  background: var(--tint);
+  color: #fff;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22);
+}
+
+:root[data-theme='light'] body .settings-v2 .settings-tab[aria-selected='true'] {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+/* ---------- 41. Room for wide controls ----------
+   "Move or swap cells" has four controls; beside its label they squeezed the description
+   into a six-line column. The controls now get their own line under it. */
+.settings-v2 #activity-tools .form-row.at-move {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.settings-v2 #activity-tools .form-row.at-move > .form-label {
+  flex: 1 0 100%;
+}
+
+.settings-v2 #activity-tools .form-row.at-move > .form-control {
+  flex: 1 0 100%;
+  justify-content: flex-start;
+}
+
+/* ---------- 42. Reset only when there is something to reset ----------
+   Every group showed a greyed Reset beside its own default colour. It now appears once a
+   group has a colour of its own; the space stays so the swatches line up. */
+.settings-v2 .group-color-cell .button[disabled] {
+  visibility: hidden;
+}

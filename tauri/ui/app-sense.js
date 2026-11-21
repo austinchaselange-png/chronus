@@ -227,7 +227,7 @@
     const b = S()?.preferences?.beta || {};
     const rows = b.appSense
       ? ruleRows() +
-        `<div class="form-row"><div class="form-label"><div class="form-detail">For example <b>Code.exe</b> → Work, <b>chess.com</b> → Chess, <b>Netflix</b> → TV. The first matching rule wins.</div></div><div class="form-control inline"><button type="button" class="button small" id="as-add">＋ Add rule</button><button type="button" class="button small" id="as-clear">Forget app history</button></div></div>`
+        `<div class="form-row"><div class="form-label"><div class="form-detail">For example <b>Code.exe</b> → Work, <b>chess.com</b> → Chess, <b>Netflix</b> → TV. The first matching rule wins.</div></div><div class="form-control inline"><button type="button" class="button small" id="as-add">${typeof icon === 'function' ? icon('plus', 14) : '+'} Add Rule</button><button type="button" class="button small" id="as-clear">Forget App History</button></div></div>`
       : '';
     return (
       `<div class="settings-group" id="beta-app-sense"><h2>Active apps</h2><div class="form-group">` +

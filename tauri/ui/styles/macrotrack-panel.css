@@ -1440,6 +1440,7 @@ body.things-off [data-tile='things'],
 body.things-off [data-account='things'],
 body.macro-off #toggle-macro,
 body.macro-off .sg-macro,
-body.macro-off [data-tile='macro'] {
+body.macro-off [data-tile='macro'],
+body.focus-off #toggle-focus:not(.is-running) {
   display: none !important;
 }

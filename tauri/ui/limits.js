@@ -203,7 +203,7 @@
       .join('');
     const more = b.limits
       ? rows +
-        `<div class="form-row"><div class="form-label"></div><div class="form-control"><button type="button" class="button small" id="lm-add">＋ Add limit</button></div></div>` +
+        `<div class="form-row"><div class="form-label"></div><div class="form-control"><button type="button" class="button small" id="lm-add">${typeof icon === 'function' ? icon('plus', 14) : '+'} Add Limit</button></div></div>` +
         settingsRow(
           'Reminder hours',
           'When the unlogged-time notification (Settings › General) may come.',

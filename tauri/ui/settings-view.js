@@ -756,18 +756,23 @@ function renderSettingsV3() {
       card('Appearance', appearance) +
         card('Window', windowRows) +
         card(
-          'Panels',
+          'Title bar',
           settingsRow(
-            'Things',
-            'A to-do panel beside the timeline for Things 3. It connects to Things Cloud through an unofficial client.',
-            `<input class="switch" type="checkbox" data-panel-switch="things" ${p.optionalPanels?.things === true ? 'checked' : ''}>`,
+            'Focus timer',
+            'Pick an activity and a length. When the timer ends, that time is logged for you.',
+            `<input class="switch" type="checkbox" data-panel-switch="focus" ${p.optionalPanels?.focus !== false ? 'checked' : ''}>`,
           ) +
+            settingsRow(
+              'Things',
+              'A to-do panel beside the timeline for Things 3. It connects to Things Cloud through an unofficial client.',
+              `<input class="switch" type="checkbox" data-panel-switch="things" ${p.optionalPanels?.things === true ? 'checked' : ''}>`,
+            ) +
             settingsRow(
               'MacroTrack',
               'Shows today’s food log from the MacroTrack app on this PC.',
               `<input class="switch" type="checkbox" data-panel-switch="macrotrack" ${p.optionalPanels?.macrotrack === true ? 'checked' : ''}>`,
             ),
-          'Optional panels in the title bar. Both start off for a new tracker.',
+          'Buttons in the title bar. Things and MacroTrack start off for a new tracker. A running focus timer stays visible until it ends.',
         ) +
         card(
           'Shortcuts',
