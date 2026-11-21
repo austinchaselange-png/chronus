@@ -1,8 +1,8 @@
 // Makes sure a browser (or app) a test script started is gone, with its throwaway folders,
 // however the script ends: normally, by process.exit, by an uncaught error or by Ctrl+C.
-// Scripts used to call browser.kill() on their last line only, so any run that failed or was
-// stopped part-way left the headless browser running, and on Windows its child processes kept
-// writing to the profile in %TEMP%. Hundreds piled up and filled the disk (2026-11-21).
+// Scripts used to leave their browser profile in %TEMP%: some never deleted it, others only on
+// the happy path and often while the browser still held its files. At roughly 130 MB each,
+// 90 of them filled the disk (2026-11-21). Stray headless browser processes were found too.
 //
 //   const cleanUp = cleanUpOnExit(browser, profile, otherScratchDir);
 //
@@ -17,7 +17,8 @@ export function cleanUpOnExit(child, ...dirs) {
   const cleanUp = () => {
     if (done) return;
     done = true;
-    // The whole process tree: the browser's renderer and GPU processes outlive a plain kill on Windows.
+    // The whole process tree, not just the process the script started, so nothing is left
+    // holding the profile open.
     if (child?.pid && child.exitCode === null) {
       if (process.platform === 'win32')
         spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
