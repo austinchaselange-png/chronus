@@ -1789,11 +1789,23 @@ function sameRun(day, a, b) {
 }
 const noteEnds = (day, index) =>
   Boolean(day.notes[index]) && !(day.notes[index + 1] === day.notes[index] && sameRun(day, index, index + 1));
+// Who a logged half-hour was spent with (Family, say), or null.
+function companyAt(day, index) {
+  const value = day.slots[index],
+    company = Core.withAt(day, index);
+  return value && value !== 'X' && company && company !== value ? company : null;
+}
+// Company splits the block across: the activity on top, the company's colour below.
+// `with` marks every such half-hour and wN carries the company's colour.
+function withClasses(day, index) {
+  const company = companyAt(day, index);
+  return company ? ` with w${cellColorId(company)}` : '';
+}
 function runClasses(day, index) {
   const value = day.slots[index];
   if (!value || value === 'X') return noteEnds(day, index) ? ' note-end' : '';
   const start = !sameRun(day, index, index - 1);
-  return `${start ? ' run-start' : ''}${sameRun(day, index, index + 1) ? '' : ' run-end'}${noteEnds(day, index) ? ' note-end' : ''}${start && Core.withAt(day, index) ? ` with-start w${cellColorId(Core.withAt(day, index))}` : ''}`;
+  return `${start ? ' run-start' : ''}${sameRun(day, index, index + 1) ? '' : ' run-end'}${noteEnds(day, index) ? ' note-end' : ''}${withClasses(day, index)}`;
 }
 // A run of half-hours that share both a primary and a secondary activity draws one
 // diagonal across the whole run instead of one per cell. Each cell gets its length
@@ -1811,15 +1823,23 @@ function splitRun(day, index) {
 function splitStyle(run) {
   return run && run.length > 1 ? `--rl:${run.length};--rp:${run.position}` : '';
 }
+// With company, the activity's code(s) sit in the top half and the company's code below.
+// A lone half-hour with a second activity and company has room for two codes, not three,
+// so it shows the main activity and the company.
 function cellCodes(day, index, run = splitRun(day, index)) {
   if (!state.preferences.showCodes) return '';
-  const value = day.slots[index];
-  if (!run) return esc(value ?? '');
-  const secondary = day.secondarySlots[index],
-    primaryCode = `<span class="primary-code">${esc(value)}</span>`,
-    secondaryCode = `<span class="secondary-code">${esc(secondary)}</span>`;
-  if (run.length === 1) return primaryCode + secondaryCode;
-  return run.position === 0 ? primaryCode : run.position === run.length - 1 ? secondaryCode : '';
+  const value = day.slots[index],
+    company = companyAt(day, index);
+  if (!run && !company) return esc(value ?? '');
+  const primaryCode = `<span class="primary-code">${esc(value)}</span>`;
+  let top = primaryCode;
+  if (run) {
+    const secondaryCode = `<span class="secondary-code">${esc(day.secondarySlots[index])}</span>`;
+    if (run.length === 1) top = company ? primaryCode : primaryCode + secondaryCode;
+    else top = run.position === 0 ? primaryCode : run.position === run.length - 1 ? secondaryCode : '';
+  }
+  if (!company) return top;
+  return `${top || '<span class="primary-code"></span>'}<span class="with-code">${esc(company)}</span>`;
 }
 function syncSplitRuns(day, index) {
   let start = Math.max(0, index - 1),
@@ -1846,10 +1866,10 @@ function syncRunEdges(day, index) {
     const value = day.slots[i],
       filled = value && value !== 'X';
     cell.classList.toggle('run-start', Boolean(filled && !sameRun(day, i, i - 1)));
-    const company = filled && !sameRun(day, i, i - 1) ? Core.withAt(day, i) : null;
-    cell.classList.toggle('with-start', Boolean(company));
-    // wN: the colour of the activity it was done with (Family's green, say), for the mark.
-    for (const name of [...cell.classList]) if (/^wd+$/.test(name)) cell.classList.remove(name);
+    const company = companyAt(day, i);
+    cell.classList.toggle('with', Boolean(company));
+    // wN: the colour of the activity it was done with (Family's green, say), for the lower half.
+    for (const name of [...cell.classList]) if (/^w\d+$/.test(name)) cell.classList.remove(name);
     if (company) cell.classList.add(`w${cellColorId(company)}`);
     cell.classList.toggle('run-end', Boolean(filled && !sameRun(day, i, i + 1)));
     cell.classList.toggle('note-end', noteEnds(day, i));

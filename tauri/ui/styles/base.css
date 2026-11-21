@@ -1037,17 +1037,18 @@ selection tint (whole cell), hover, note dot, planned stripes, activity fill. */
 }
 
 /* Only cells with extra marks get image layers: selection tint over the whole cell,
-then note dot, planned stripes and the split diagonal inside the block. */
+then note dot, planned stripes, the company's lower half and the split diagonal inside
+the block. */
 .time-grid .slot.selected,
 .time-grid .slot.has-note,
-.time-grid .slot.with-start,
+.time-grid .slot.with,
 .time-grid .slot.preplanned,
 .time-grid .slot.split {
   background:
     var(--sel-layer, linear-gradient(transparent, transparent)) border-box,
     var(--note-layer, linear-gradient(transparent, transparent)) content-box,
-    var(--with-layer, linear-gradient(transparent, transparent)) content-box,
     var(--plan-layer, linear-gradient(transparent, transparent)) content-box,
+    var(--with-layer, linear-gradient(transparent, transparent)) content-box,
     var(--split-layer, linear-gradient(transparent, transparent)) var(--split-x, 0px) var(--split-y, 0px) /
       var(--split-w, 100%) var(--split-h, 100%) no-repeat var(--split-origin, content-box) content-box,
     var(--block) content-box;
@@ -1111,6 +1112,33 @@ then note dot, planned stripes and the split diagonal inside the block. */
   --split-h: calc(100% - var(--gy) * 2 + 1px);
 }
 
+/* Company (who the time was spent with) splits the block across: the activity on top,
+   the company's colour below, divided by the hairline the secondary diagonal uses. Across
+   rather than diagonal, so "with Family" never reads as "also doing Family". A second
+   activity keeps its diagonal, drawn corner to corner of the top half (the extra pixel
+   tucks it under the hairline so no gap shows). */
+.time-grid .slot.filled.with {
+  --with-layer: linear-gradient(
+    to top,
+    var(--with-band, var(--with-color, transparent)) 0 calc(50% - 0.5px),
+    var(--split-line) calc(50% - 0.25px) calc(50% + 0.25px),
+    transparent calc(50% + 0.5px)
+  );
+}
+
+/* Pre-planned: the company half dims like the block does. */
+.time-grid .slot.filled.preplanned.with {
+  --with-band: color-mix(in srgb, var(--with-color, #888) 70%, var(--grid-bg));
+}
+
+.time-grid .slot.filled.split.with {
+  --split-h: calc(50% + 1px);
+}
+
+.time-grid .slot.filled.split.split-run.with {
+  --split-h: calc((100% - var(--gy) * 2) / 2 + 1px);
+}
+
 .time-grid .slot.filled.run-start {
   padding-left: calc(var(--gx) + 0.75px);
   border-top-left-radius: calc(var(--r) + var(--gy));
@@ -1142,14 +1170,16 @@ then note dot, planned stripes and the split diagonal inside the block. */
 }
 
 /* Codes (Settings → Show activity codes) */
-.time-grid .slot.split {
+.time-grid .slot.split,
+.time-grid .slot.with {
   flex-direction: column;
   align-items: stretch;
   justify-content: space-between;
 }
 
 .time-grid .slot .primary-code,
-.time-grid .slot .secondary-code {
+.time-grid .slot .secondary-code,
+.time-grid .slot .with-code {
   display: block;
   overflow: hidden;
   font-size: clamp(6px, calc(var(--chrono-code-size, 11px) * 0.78), 10px);
@@ -1162,8 +1192,15 @@ then note dot, planned stripes and the split diagonal inside the block. */
   margin-top: auto;
 }
 
+/* With company the second activity's code shares the top half; the company's is below. */
+.time-grid .slot.with .secondary-code {
+  margin-top: 0;
+}
+
 body[data-zoom-small='true'] .time-grid .slot.split span,
-body[data-layout-profile='compact'] .time-grid .slot.split span {
+body[data-layout-profile='compact'] .time-grid .slot.split span,
+body[data-zoom-small='true'] .time-grid .slot.with span,
+body[data-layout-profile='compact'] .time-grid .slot.with span {
   display: none;
 }
 

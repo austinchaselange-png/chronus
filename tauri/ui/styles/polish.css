@@ -1821,22 +1821,6 @@ surfaces (no blur) keep it quick to open over the grid. */
   font-weight: 400;
 }
 
-/* Company on the Timeline: a small person mark at the start of the block, and a dot in the
-   colour of the activity it was done with (Family's green, say) in its top corner, ringed in
-   the block's text colour so it reads on any block. The block keeps its own colour. */
-.time-grid .slot.with-start {
-  --with-ink: color-mix(in srgb, var(--cell-text, #fff) 90%, transparent);
-  --with-layer:
-    radial-gradient(
-      circle at calc(100% - 4px) 4px,
-      var(--with-color, transparent) 0 2.1px,
-      color-mix(in srgb, var(--cell-text, #fff) 85%, transparent) 2.3px 3px,
-      transparent 3.3px
-    ),
-    radial-gradient(circle at 50% calc(50% - 2.3px), var(--with-ink) 0 1.55px, transparent 1.95px),
-    radial-gradient(3.2px 2.3px at 50% calc(50% + 3.3px), var(--with-ink) 0 94%, transparent 100%);
-}
-
 .cell-menu-with {
   color: var(--label-2);
   font-weight: 400;

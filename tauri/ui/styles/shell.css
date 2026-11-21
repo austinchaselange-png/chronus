@@ -1226,7 +1226,7 @@ body.window-inactive .sidebar .nav-icon {
 }
 
 /* ---------- Timeline ---------- */
-.time-grid .slot.filled:not(.selected):not(.has-note):not(.with-start):not(.preplanned):not(.split) {
+.time-grid .slot.filled:not(.selected):not(.has-note):not(.with):not(.preplanned):not(.split) {
   background: var(--block) content-box;
 }
 
