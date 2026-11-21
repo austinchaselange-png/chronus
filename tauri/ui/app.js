@@ -823,8 +823,8 @@ function scrollToToday(behavior = 'smooth') {
   const row = document.querySelector(`[data-grid-date="${localDateKey()}"]`) || $$('[data-grid-date]').at(-1);
   if (!row) return;
   const head = view.querySelector('.grid-head')?.getBoundingClientRect().height || 0;
-  // Range reads forward from today, so today sits at the top; Timeline ends at today,
-  // so today sits low with the past week above it.
+  // Range reads forward from today, so today sits at the top; on the Timeline today sits
+  // low with the past week above it and the days ahead below.
   const top =
     currentView === 'range'
       ? row.offsetTop - head - 10
@@ -4207,10 +4207,16 @@ const timelineStart = () => {
   const v = state?.preferences?.timelineStart;
   return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
 };
+// The Timeline runs 40 days past today, so there is always room to plan ahead: on Nov 21 it
+// just reaches Dec 31. Days already planned further out still show.
+const TIMELINE_AHEAD = 40;
 function trackerDays() {
   const start = timelineStart(),
-    days = allTimelineDays();
-  return start ? days.filter(d => d.date >= start) : days;
+    ahead = addDaysKey(localDateKey(), TIMELINE_AHEAD);
+  ensureDaysThrough(ahead);
+  const latest = Core.latestDate(state),
+    last = latest > ahead ? latest : ahead;
+  return state.days.filter(d => d.date <= last && (!start || d.date >= start));
 }
 function renderTrackerV3() {
   const days = trackerDays(),

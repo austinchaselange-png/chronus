@@ -388,6 +388,16 @@ await step(
   `await switchView('tracker'); const cell = document.querySelector('.time-grid .slot.filled'); const [day, i] = cell.dataset.key.split('|'); await selectSlots(day, +i, +i); cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: innerWidth - 300, clientY: innerHeight - 20, button: 2 })); await new Promise(r => setTimeout(r, 300)); const m = document.querySelector('#cell-context-menu'); const r = m?.getBoundingClientRect(); const ok = !!r && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; closeCellContextMenu(); return ok`,
   v => v === true,
 );
+await step(
+  'the Timeline runs 40 days past today',
+  `await switchView('tracker'); const rows = [...document.querySelectorAll('[data-grid-date]')]; return rows.some(r => r.dataset.gridDate === localDateKey()) && rows.at(-1).dataset.gridDate === addDaysKey(localDateKey(), 40)`,
+  v => v === true,
+);
+await step(
+  'the collapsed sidebar hides its section labels (Track no longer overlaps)',
+  `const was = document.body.dataset.compactNav; document.body.dataset.compactNav = 'true'; const labels = [...document.querySelectorAll('#sidebar .side-label')]; const ok = labels.length > 0 && labels.every(l => parseFloat(getComputedStyle(l).fontSize) === 0); if (was === undefined) delete document.body.dataset.compactNav; else document.body.dataset.compactNav = was; return ok`,
+  v => v === true,
+);
 // Windows High Contrast: activity colours stay, and the selection gets a Highlight outline
 // (it was a box-shadow, which forced colours removes).
 await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
