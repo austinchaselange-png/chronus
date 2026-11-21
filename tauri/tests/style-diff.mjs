@@ -18,6 +18,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanUpOnExit } from './browser-cleanup.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const after = join(here, '..', 'ui');
@@ -88,6 +89,7 @@ const browser = spawn(
   ['--headless=new', `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, 'about:blank'],
   { stdio: 'ignore' },
 );
+cleanUpOnExit(browser, profile, scratch);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 60 && !target; i++) {

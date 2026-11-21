@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFil
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanUpOnExit } from './browser-cleanup.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)),
   root = resolve(here, '../ui');
@@ -77,6 +78,7 @@ const browser = spawn(
       ],
   { stdio: 'ignore', ...(nativeExe ? { env: nativeEnvironment } : {}) },
 );
+cleanUpOnExit(browser, profile);
 let ws, closeNative;
 const pause = ms => new Promise(r => setTimeout(r, ms));
 try {

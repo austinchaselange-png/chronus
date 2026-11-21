@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanUpOnExit } from './browser-cleanup.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', 'ui');
@@ -53,17 +54,19 @@ if (!exe) {
   process.exit(2);
 }
 const debugPort = 9800 + Math.floor(Math.random() * 150);
+const profile = mkdtempSync(join(tmpdir(), 'chrono-smoke-'));
 const browser = spawn(
   exe,
   [
     '--headless=new',
     `--remote-debugging-port=${debugPort}`,
-    `--user-data-dir=${mkdtempSync(join(tmpdir(), 'chrono-smoke-'))}`,
+    `--user-data-dir=${profile}`,
     '--window-size=1440,900',
     'about:blank',
   ],
   { stdio: 'ignore' },
 );
+cleanUpOnExit(browser, profile);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 60 && !target; i++) {
