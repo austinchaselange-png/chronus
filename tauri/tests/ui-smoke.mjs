@@ -356,6 +356,35 @@ await step(
   `const real = { from: Storage.historyFrom, load: Storage.loadHistory, mark: Storage.markFullHistory }; let from = '2026-10-01'; Storage.historyFrom = () => from; Storage.markFullHistory = () => { from = null; }; Storage.loadHistory = async () => { throw new Error('disk unavailable'); }; await switchView('dashboard'); await loadOlderHistory(); await new Promise(r => setTimeout(r, HistoryNotice.RETRY_MS + 400)); const shown = !!document.querySelector('.history-notice'); const onTimeline = (await switchView('tracker'), !!document.querySelector('.history-notice')); await switchView('dashboard'); Storage.loadHistory = async () => ({ days: [] }); document.querySelector('.history-notice button').click(); await new Promise(r => setTimeout(r, 400)); const cleared = !document.querySelector('.history-notice'); Storage.historyFrom = real.from; Storage.loadHistory = real.load; Storage.markFullHistory = real.mark; return JSON.stringify({ shown, onTimeline, cleared })`,
   v => v === JSON.stringify({ shown: true, onTimeline: false, cleared: true }),
 );
+// A chip under the note's With field redraws itself when clicked. The page-wide click handler
+// read that as a click outside the note and closed it (2026-11-21), so this clicks a chip with
+// real mouse events, the only way to catch it.
+await run(
+  'note with chip: open',
+  `document.querySelector('.first-run-dismiss')?.click(); await switchView('tracker'); const cell = document.querySelector('.time-grid .slot.filled'); const [day, i] = cell.dataset.key.split('|'); await selectSlots(day, +i, +i); openNoteEditor(); return 1`,
+);
+await sleep(400);
+const chipAt = await run(
+  'note with chip: find',
+  `const c = document.querySelector('.note-with-chip'); if (!c) return null; const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, name: c.textContent }`,
+);
+if (chipAt) {
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'])
+    await send('Input.dispatchMouseEvent', { type, x: chipAt.x, y: chipAt.y, button: 'left', clickCount: 1 });
+}
+await step(
+  'clicking a "with" chip in a note keeps the note open and fills the field',
+  `return JSON.stringify({ open: !!document.querySelector('#note-sheet'), value: document.querySelector('#note-with')?.value || '' })`,
+  v => Boolean(chipAt) && v === JSON.stringify({ open: true, value: chipAt.name }),
+);
+await run('note with chip: close', `closeNoteEditor(); return 1`);
+// The cell menu grows after it is placed (Beta and Recurring add items), so a right-click
+// near the bottom pushed its last items below the window (2026-11-21).
+await step(
+  'the cell menu stays inside the window when opened near the bottom',
+  `await switchView('tracker'); const cell = document.querySelector('.time-grid .slot.filled'); const [day, i] = cell.dataset.key.split('|'); await selectSlots(day, +i, +i); cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: innerWidth - 300, clientY: innerHeight - 20, button: 2 })); await new Promise(r => setTimeout(r, 300)); const m = document.querySelector('#cell-context-menu'); const r = m?.getBoundingClientRect(); const ok = !!r && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; closeCellContextMenu(); return ok`,
+  v => v === true,
+);
 // Windows High Contrast: activity colours stay, and the selection gets a Highlight outline
 // (it was a box-shadow, which forced colours removes).
 await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });

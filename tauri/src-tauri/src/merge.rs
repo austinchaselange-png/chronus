@@ -117,7 +117,10 @@ fn merge_day(
             });
         }
         // Optional per-cell lists (plan, projects, company) are left out when nothing is in them.
-        if matches!(field, "plan" | "projects" | "withSlots") && !has_value && local.and_then(|d| d.get(field)).is_none() {
+        if matches!(field, "plan" | "projects" | "withSlots")
+            && !has_value
+            && local.and_then(|d| d.get(field)).is_none()
+        {
             day.remove(field);
         } else {
             day.insert(field.into(), Value::Array(list));

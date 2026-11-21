@@ -2541,9 +2541,16 @@ function openCellContextMenu(event, cell) {
     'beforeend',
     `<section class="cell-context-menu" id="cell-context-menu" role="menu" aria-label="Cell actions"><header><span class="cell-menu-swatch ${category ? '' : 'is-empty'}" style="--menu-color:${uiColor(category?.color) || 'transparent'}"></span><div><strong>${esc(title)}${company.length === 1 && selection.size === 1 ? `<span class="cell-menu-with"> with ${esc(withName(company[0]))}</span>` : ''}</strong><small>${esc(time)}</small></div></header><div class="cell-menu-section">${contextMenuButton('assign', 'plus', 'Choose activity…', '', 'Enter')}${contextMenuButton('secondary', 'layers', hasSecondary ? 'Change secondary activity…' : 'Add secondary activity…', 'Full interval; simultaneous', 'Opt+S', { disabled: !allEligible })}${hasSecondary ? contextMenuButton('remove-secondary', 'minusCircle', 'Remove secondary activity') : ''}${contextMenuButton('swap', 'swap', 'Swap primary and secondary', '', '', { disabled: !allSplit })}${contextMenuButton('repeat', 'repeat', 'Repeat last assignment', '', 'Opt+R', { disabled: !state.preferences.lastAssignment })}${hasPlanned ? contextMenuButton('confirm', 'check', 'Mark plan as done') : contextMenuButton('planned', 'clock', 'Plan an activity…')}${contextMenuButton('with', 'people', company.length === 1 ? `With ${withName(company[0])}…` : company.length ? 'Change “with” activity…' : 'Done with…', '', 'Opt+W', { disabled: !allEligible })}${company.length ? contextMenuButton('remove-with', 'minusCircle', 'Remove “with”') : ''}${contextMenuButton('note', 'pencil', notes ? 'Edit note…' : 'Add note…', '', 'Opt+N')}</div><div class="cell-menu-section">${contextMenuButton('event', 'flag', (state.events || []).some(e => e.date === first?.day.date) ? 'Add another event on this day…' : 'Add upcoming event…')}</div><div class="cell-menu-section">${contextMenuButton('copy', 'copy', 'Copy', `${bounds.cols} × ${bounds.rows} cells with notes`, 'Mod+C')}${contextMenuButton('paste', 'paste', 'Paste', '', 'Mod+V', { disabled: !canPaste })}${contextMenuButton('fill-right', 'arrowRight', 'Fill right', '', 'Mod+R', { disabled: bounds.cols < 2 })}${contextMenuButton('fill-down', 'arrowDown', 'Fill down', '', 'Mod+D', { disabled: bounds.rows < 2 })}</div><div class="cell-menu-section">${contextMenuButton('clear', 'trash', 'Clear', '', 'Delete', { danger: true })}</div></section>`,
   );
-  const menu = $('#cell-context-menu');
-  menu.style.left = `${Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, event.clientX))}px`;
-  menu.style.top = `${Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, event.clientY))}px`;
+  const menu = $('#cell-context-menu'),
+    { clientX, clientY } = event;
+  // Beta features and Recurring add their items after this runs, so the menu grows after it
+  // is placed: keep it inside the window whenever its size changes, not only now.
+  const keepOnScreen = () => {
+    menu.style.left = `${Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, clientX))}px`;
+    menu.style.top = `${Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, clientY))}px`;
+  };
+  keepOnScreen();
+  new ResizeObserver((_, observer) => (menu.isConnected ? keepOnScreen() : observer.disconnect())).observe(menu);
   menu.querySelectorAll('[data-context-action]').forEach(
     button =>
       (button.onclick = e => {
@@ -6460,20 +6467,19 @@ document.addEventListener('focusin', e => {
   paintSelection();
   updateSelectionUI();
 });
+// Where a click landed is judged by the path it took, not by e.target's ancestors now:
+// a control that redraws itself when clicked (the note's "with" chips) is already out of
+// the page by the time this runs, so closest() found nothing and the note closed.
+const clickWithin = (e, selector) => e.composedPath().some(n => n instanceof Element && n.matches(selector));
 document.addEventListener('click', e => {
-  if (e.target.closest('.dialog-scrim')) return;
-  if (!e.target.closest('.cell-context-menu')) closeCellContextMenu();
-  if (!e.target.closest('.floating-picker') && !e.target.closest('.slot') && !e.target.closest('#tray-more'))
+  const within = selector => clickWithin(e, selector);
+  if (within('.dialog-scrim')) return;
+  if (!within('.cell-context-menu')) closeCellContextMenu();
+  if (!within('.floating-picker') && !within('.slot') && !within('#tray-more'))
     $('#floating-picker')?.classList.add('hidden');
-  if (!e.target.closest('.mood-popover') && !e.target.closest('[data-mood-date]')) closeMoodEditor();
-  if (!e.target.closest('.quick-entry') && !e.target.closest('.slot')) closeQuickEntry();
-  if (
-    $('#note-sheet') &&
-    !e.target.closest('#note-sheet') &&
-    !e.target.closest('.slot') &&
-    !e.target.closest('#tray-note')
-  )
-    closeNoteEditor();
+  if (!within('.mood-popover') && !within('[data-mood-date]')) closeMoodEditor();
+  if (!within('.quick-entry') && !within('.slot')) closeQuickEntry();
+  if ($('#note-sheet') && !within('#note-sheet') && !within('.slot') && !within('#tray-note')) closeNoteEditor();
 });
 // From the moment a close begins, the page takes no more input, so nothing can
 // change between the final save and the window closing. If the close is

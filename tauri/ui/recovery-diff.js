@@ -38,7 +38,7 @@
       return ['Nothing differs: this recovery point holds the same tracker as now.'];
     if (diff.dayCount)
       lines.push(
-        `${diff.dayCount} day${diff.dayCount === 1 ? '' : 's'} differ${diff.dayCount === 1 ? 's' : ''}${diff.firstDate ? `, ${day(diff.firstDate)}${diff.lastDate && diff.lastDate !== diff.firstDate ? ` – ${day(diff.lastDate)}` : ''}` : ''}: ${(c.slotChanges || 0).toLocaleString()} half-hour${c.slotChanges === 1 ? '' : 's'} changed${c.secondarySlotChanges ? `, ${c.secondarySlotChanges} secondary` : ''}.`,
+        `${diff.dayCount} day${diff.dayCount === 1 ? '' : 's'} differ${diff.dayCount === 1 ? 's' : ''}${diff.firstDate ? `, ${day(diff.firstDate)}${diff.lastDate && diff.lastDate !== diff.firstDate ? ` – ${day(diff.lastDate)}` : ''}` : ''}: ${(c.slotChanges || 0).toLocaleString()} half-hour${c.slotChanges === 1 ? '' : 's'} changed${c.secondarySlotChanges ? `, ${c.secondarySlotChanges} secondary` : ''}${c.withChanges ? `, ${c.withChanges} “with”` : ''}.`,
       );
     if (diff.activities.length) {
       lines.push('', 'Per activity (then → now):');
