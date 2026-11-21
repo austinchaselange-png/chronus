@@ -380,6 +380,11 @@ await step(
   `return JSON.stringify({ open: !!document.querySelector('#note-sheet'), value: document.querySelector('#note-with')?.value || '' })`,
   v => Boolean(chipAt) && v === JSON.stringify({ open: true, value: chipAt.name }),
 );
+await step(
+  'the note editor opens in the Activities pane, and floats beside the selection when the pane is hidden',
+  `const rail = document.querySelector('.activity-rail').getBoundingClientRect(), s = document.querySelector('#note-sheet').getBoundingClientRect(); const docked = document.querySelector('#note-sheet').classList.contains('note-docked') && Math.abs(s.left - rail.left) < 1 && Math.abs(s.width - rail.width) < 1; closeNoteEditor(); const was = document.body.dataset.activityRail; document.body.dataset.activityRail = 'hidden'; await new Promise(r => setTimeout(r, 100)); const cell = document.querySelector('.time-grid .slot.filled'); const [day, i] = cell.dataset.key.split('|'); await selectSlots(day, +i, +i); openNoteEditor(); const floats = document.querySelector('#note-sheet')?.classList.contains('note-popover'); closeNoteEditor(); document.body.dataset.activityRail = was; return JSON.stringify({ docked, floats })`,
+  v => v === JSON.stringify({ docked: true, floats: true }),
+);
 await run('note with chip: close', `closeNoteEditor(); return 1`);
 // The cell menu grows after it is placed (Beta and Recurring add items), so a right-click
 // near the bottom pushed its last items below the window (2026-11-21).

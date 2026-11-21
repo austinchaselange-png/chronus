@@ -872,3 +872,311 @@ body[data-nav-icons='color'] .settings-v2 .settings-tab[aria-selected='true'] .s
 .settings-v2 .group-color-cell .button[disabled] {
   visibility: hidden;
 }
+
+/* ---------- 43. Notes open in the Activities pane ----------
+   With the pane showing, the note editor takes it over like an inspector: the activity as a
+   coloured tile and a large title, then the note, who it was with and what it covers, each
+   in an inset card. "‹ Activities" goes back. app.js sizes it to the pane; when the pane is
+   hidden the editor floats beside the selection as before (.note-undocked keeps it usable
+   if the pane goes away while it is open). */
+#note-sheet.note-docked {
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-left: 0.5px solid var(--sep);
+  border-radius: 0;
+  background: var(--window);
+  box-shadow: none;
+  animation: note-dock-in 0.14s var(--ease, ease) both;
+}
+
+@keyframes note-dock-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+#note-sheet.note-docked.note-undocked {
+  width: 340px;
+  max-height: calc(100vh - 70px);
+  border: 0;
+  border-radius: 14px;
+  background: var(--d-glass, var(--box));
+  -webkit-backdrop-filter: blur(40px) saturate(2);
+  backdrop-filter: blur(40px) saturate(2);
+  box-shadow:
+    0 0 0 0.5px var(--sep),
+    0 18px 48px rgba(0, 0, 0, 0.35);
+}
+
+#note-sheet.note-docked .note-dock-nav {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 44px;
+  padding: 0 10px;
+}
+
+#note-sheet.note-docked .note-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent);
+  font: 500 var(--t13) / 1 var(--font);
+  cursor: default;
+}
+
+#note-sheet.note-docked .note-back:hover {
+  background: var(--fill);
+}
+
+#note-sheet.note-docked .note-back svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.9;
+}
+
+#note-sheet.note-docked .note-dock-body {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 14px 12px;
+  overflow-y: auto;
+}
+
+#note-sheet.note-docked .note-dock-hero {
+  padding: 4px 6px 16px;
+}
+
+#note-sheet.note-docked .note-dock-tile {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: var(--note-tint);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.14);
+  color: #fff;
+  font: 700 calc(17px * var(--text-scale, 1)) / 1 var(--font);
+}
+
+#note-sheet.note-docked .note-dock-tile svg {
+  width: 18px;
+  height: 18px;
+}
+
+#note-sheet.note-docked h2 {
+  margin: 0;
+  color: var(--label);
+  font: 700 calc(21px * var(--text-scale, 1)) / 1.15 var(--font);
+  letter-spacing: -0.012em;
+}
+
+#note-sheet.note-docked .eyebrow {
+  margin-top: 4px;
+  color: var(--label-2);
+  font-size: var(--t13);
+}
+
+#note-sheet.note-docked .note-dock-cap {
+  margin: 14px 6px 6px;
+  color: var(--label-3);
+  font: 600 var(--t11) / 1.2 var(--font);
+}
+
+#note-sheet.note-docked .note-dock-hero + .note-dock-cap {
+  margin-top: 0;
+}
+
+/* Note */
+#note-sheet.note-docked .note-fields {
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 10px;
+  background: var(--d-inset);
+  box-shadow: var(--d-inset-edge);
+}
+
+#note-sheet.note-docked .note-field {
+  padding: 10px 12px;
+}
+
+#note-sheet.note-docked .note-field + .note-field {
+  border-top: 0.5px solid var(--sep);
+}
+
+#note-sheet.note-docked .note-field textarea {
+  min-height: 132px;
+  max-height: 360px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  color: var(--label);
+  font: 400 var(--t14, calc(14px * var(--text-scale, 1))) / 1.5 var(--font);
+  resize: none;
+}
+
+#note-sheet.note-docked .note-field textarea[rows='2'] {
+  min-height: 52px;
+}
+
+/* With: the field is the card's first row, the people it suggests are rows below it. */
+#note-sheet.note-docked .note-with {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+
+#note-sheet.note-docked .note-with-label {
+  display: none;
+}
+
+#note-sheet.note-docked .note-with-main {
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--d-inset);
+  box-shadow: var(--d-inset-edge);
+}
+
+#note-sheet.note-docked .note-with-box {
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#note-sheet.note-docked .note-with-box:focus-within {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent);
+  border-radius: 10px;
+}
+
+#note-sheet.note-docked .note-with-people {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+}
+
+#note-sheet.note-docked .note-with-chip {
+  display: flex;
+  gap: 9px;
+  width: 100%;
+  max-width: none;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: inset 0 0.5px 0 var(--sep);
+  font: 400 var(--t13) / 34px var(--font);
+  text-align: left;
+}
+
+#note-sheet.note-docked .note-with-chip:hover {
+  background: var(--fill);
+}
+
+#note-sheet.note-docked .note-with-chip i,
+#note-sheet.note-docked .note-with-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+/* Covers: a checklist instead of a segmented control. */
+#note-sheet.note-docked .note-dock-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--d-inset);
+  box-shadow: var(--d-inset-edge);
+}
+
+#note-sheet.note-docked .note-dock-option {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--label);
+  font: 400 var(--t13) / 1 var(--font);
+  text-align: left;
+  cursor: default;
+}
+
+#note-sheet.note-docked .note-dock-option + .note-dock-option {
+  box-shadow: inset 0 0.5px 0 var(--sep);
+}
+
+#note-sheet.note-docked .note-dock-option:hover {
+  background: var(--fill);
+}
+
+#note-sheet.note-docked .note-dock-check {
+  display: grid;
+  color: var(--accent);
+}
+
+#note-sheet.note-docked .note-dock-check svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.2;
+}
+
+#note-sheet.note-docked .note-usual {
+  margin: 8px 0 2px;
+}
+
+#note-sheet.note-docked .note-existing {
+  margin: 0 0 10px;
+}
+
+/* Remove on the left as a red text button, Save on the right. */
+#note-sheet.note-docked .note-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 14px;
+  border-top: 0.5px solid var(--sep);
+}
+
+#note-sheet.note-docked .note-dock-spacer {
+  flex: 1;
+}
+
+#note-sheet.note-docked #note-remove {
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--red, #ff453a);
+}
+
+#note-sheet.note-docked #note-remove:hover {
+  background: color-mix(in srgb, var(--red, #ff453a) 12%, transparent);
+}

@@ -2764,6 +2764,13 @@ document.addEventListener('scroll', hideNoteCard, { capture: true, passive: true
 // When the note editor closes, an Enter that follows straight after (a double press, or the
 // key still repeating) must not open the activity picker and overwrite the block.
 let noteClosedAt = 0;
+// Where the docked note editor goes: the Activities pane, when it is showing and roomy enough.
+function noteDockRect() {
+  const rail = document.querySelector('.activity-rail');
+  if (!rail || getComputedStyle(rail).visibility === 'hidden') return null;
+  const r = rail.getBoundingClientRect();
+  return r.width >= 240 && r.height >= 360 ? r : null;
+}
 function closeNoteEditor() {
   commitActiveNote = null;
   if (document.querySelector('#note-sheet')) noteClosedAt = Date.now();
@@ -2820,6 +2827,7 @@ function noteActivity(keys) {
   return {
     name: code === 'X' ? 'Not tracked' : c?.name || 'Unlogged',
     color: c && code !== 'X' ? uiColor(c.color) : null,
+    code: c && code !== 'X' ? code : null,
   };
 }
 function notesIn(keys) {
@@ -3163,10 +3171,15 @@ function openNoteEditor(preferredScope, { focusWith = false } = {}) {
     together: 'One note for all',
     separate: `Separate per block · ${groups?.length || 0}`,
   };
+  // With the Activities pane showing, the editor opens in it, like an inspector; otherwise
+  // it floats beside the selection.
+  const docked = Boolean(noteDockRect());
   const scopeControl =
-    scopes.length > 1
-      ? `<div class="segmented note-scope" role="radiogroup" aria-label="Note covers">${scopes.map(id => `<button type="button" role="radio" data-note-scope="${id}" aria-checked="${id === scope}" class="${id === scope ? 'active' : ''}">${esc(scopeLabels[id])}</button>`).join('')}</div>`
-      : '';
+    scopes.length < 2
+      ? ''
+      : docked
+        ? `<div class="note-scope note-dock-list" role="radiogroup" aria-label="Note covers">${scopes.map(id => `<button type="button" role="radio" data-note-scope="${id}" aria-checked="${id === scope}" class="note-dock-option${id === scope ? ' active' : ''}"><span>${esc(scopeLabels[id])}</span>${id === scope ? `<span class="note-dock-check">${icon('check', 14)}</span>` : ''}</button>`).join('')}</div>`
+        : `<div class="segmented note-scope" role="radiogroup" aria-label="Note covers">${scopes.map(id => `<button type="button" role="radio" data-note-scope="${id}" aria-checked="${id === scope}" class="${id === scope ? 'active' : ''}">${esc(scopeLabels[id])}</button>`).join('')}</div>`;
   let draftIndex = 0;
   const field = (section, primary) => {
     const values = [...new Set(notesIn(section.keys).map(n => n.note))],
@@ -3223,13 +3236,39 @@ function openNoteEditor(preferredScope, { focusWith = false } = {}) {
     targetCodes = new Set(
       targetKeys.map(key => dayByDate(key.split('|')[0])?.slots[Number(key.split('|')[1])]).filter(Boolean),
     );
+  const tint = scope !== 'separate' && act.color ? act.color : 'var(--label-3)',
+    spanLabel = esc(scope === 'separate' ? `${targetKeys.length / 2} hr selected` : noteSpanLabel(targetKeys)),
+    withHTML = withCells.length ? withFieldHTML(withInitial, withMixed) : '',
+    fieldsHTML = `<div class="note-fields">${sections.map((section, i) => field(section, i === 0)).join('')}</div>`,
+    removeHTML = hasNotes
+      ? `<button class="button" id="note-remove">${scope === 'separate' ? 'Remove All' : 'Remove'}</button>`
+      : '',
+    saveHTML = `<button class="button primary" id="note-save">${hasNotes ? 'Save' : 'Add Note'}</button>`;
   document.body.insertAdjacentHTML(
     'beforeend',
-    `<section class="note-sheet note-popover" id="note-sheet" role="dialog" aria-labelledby="note-title" style="--note-tint:${scope !== 'separate' && act.color ? act.color : 'var(--label-3)'}"><div class="note-sheet-head"><div class="note-title-wrap"><div><h2 id="note-title">${scope !== 'separate' ? '<span class="note-swatch"></span>' : ''}${esc(title)}</h2><div class="eyebrow">${esc(scope === 'separate' ? `${targetKeys.length / 2} hr selected` : noteSpanLabel(targetKeys))}</div></div></div><button class="note-close" id="note-close" aria-label="Close" title="Close (Esc)">${icon('close', 14)}</button></div>${scopeControl ? `<div class="note-scope-row"><span>Applies to</span>${scopeControl}</div>` : ''}${withCells.length ? withFieldHTML(withInitial, withMixed) : ''}<div class="note-fields">${sections.map((section, i) => field(section, i === 0)).join('')}</div><div class="note-actions"><span class="note-hint"><kbd>${shortcutLabel('Enter')}</kbd> Save <kbd>${shortcutLabel('Mod+Enter')}</kbd> New line</span>${hasNotes ? `<button class="button" id="note-remove">${scope === 'separate' ? 'Remove All' : 'Remove'}</button>` : ''}<button class="button primary" id="note-save">${hasNotes ? 'Save' : 'Add Note'}</button></div></section>`,
+    docked
+      ? `<section class="note-sheet note-docked" id="note-sheet" role="dialog" aria-labelledby="note-title" style="--note-tint:${tint}"><div class="note-dock-nav"><button type="button" class="note-back" id="note-close" title="Back to Activities (Esc)">${icon('chevronLeft', 13)}<span>Activities</span></button></div><div class="note-dock-body"><div class="note-dock-hero"><span class="note-dock-tile" aria-hidden="true">${scope !== 'separate' && act.code ? esc(act.code) : icon('notes', 18)}</span><h2 id="note-title">${esc(title)}</h2><div class="eyebrow">${spanLabel}</div></div><div class="note-dock-cap">Note</div>${fieldsHTML}${withHTML ? `<div class="note-dock-cap">With</div>${withHTML}` : ''}${scopeControl ? `<div class="note-dock-cap">Covers</div>${scopeControl}` : ''}</div><div class="note-actions">${removeHTML}<span class="note-dock-spacer"></span>${saveHTML}</div></section>`
+      : `<section class="note-sheet note-popover" id="note-sheet" role="dialog" aria-labelledby="note-title" style="--note-tint:${scope !== 'separate' && act.color ? act.color : 'var(--label-3)'}"><div class="note-sheet-head"><div class="note-title-wrap"><div><h2 id="note-title">${scope !== 'separate' ? '<span class="note-swatch"></span>' : ''}${esc(title)}</h2><div class="eyebrow">${esc(scope === 'separate' ? `${targetKeys.length / 2} hr selected` : noteSpanLabel(targetKeys))}</div></div></div><button class="note-close" id="note-close" aria-label="Close" title="Close (Esc)">${icon('close', 14)}</button></div>${scopeControl ? `<div class="note-scope-row"><span>Applies to</span>${scopeControl}</div>` : ''}${withCells.length ? withFieldHTML(withInitial, withMixed) : ''}${fieldsHTML}<div class="note-actions"><span class="note-hint"><kbd>${shortcutLabel('Enter')}</kbd> Save <kbd>${shortcutLabel('Mod+Enter')}</kbd> New line</span>${hasNotes ? `<button class="button" id="note-remove">${scope === 'separate' ? 'Remove All' : 'Remove'}</button>` : ''}<button class="button primary" id="note-save">${hasNotes ? 'Save' : 'Add Note'}</button></div></section>`,
   );
   const sheet = $('#note-sheet'),
     anchor = cellByKey(targetKeys.at(-1)) || cellByKey(targetKeys[0]);
   const place = () => {
+    if (docked) {
+      // Cover the Activities pane; if it has been hidden since, float beside the selection.
+      const rail = noteDockRect();
+      if (rail) {
+        Object.assign(sheet.style, {
+          left: `${rail.left}px`,
+          top: `${rail.top}px`,
+          width: `${rail.width}px`,
+          height: `${rail.height}px`,
+        });
+        sheet.classList.remove('note-undocked');
+        return;
+      }
+      sheet.classList.add('note-undocked');
+      sheet.style.width = sheet.style.height = '';
+    }
     if (!anchor) return;
     const r = anchor.getBoundingClientRect(),
       w = sheet.offsetWidth,
@@ -3241,6 +3280,20 @@ function openNoteEditor(preferredScope, { focusWith = false } = {}) {
     sheet.style.top = `${Math.max(52, Math.min(innerHeight - h - 10, r.top - 18))}px`;
   };
   place();
+  if (docked) {
+    // The pane moves when the window is resized, the pane is resized or hidden, or a panel opens.
+    const follow = () => (sheet.isConnected ? place() : stop());
+    const watch = new MutationObserver(follow),
+      stop = () => {
+        watch.disconnect();
+        removeEventListener('resize', follow);
+      };
+    watch.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['data-activity-rail', 'data-rail-peek', 'data-rail-squeezed', 'data-rail-mode', 'style'],
+    });
+    addEventListener('resize', follow);
+  }
   const inputs = [...sheet.querySelectorAll('.note-input')],
     withField = bindWithField(sheet, { initial: withInitial, exclude: targetCodes, place });
   const commit = clear => {
