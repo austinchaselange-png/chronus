@@ -131,6 +131,7 @@ await send('Runtime.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await send('Page.navigate', { url: `http://localhost:${port}/` });
 await sleep(2500);
+console.log(`Browser: ${await run('browser', 'return navigator.userAgent')}`);
 const checks = [];
 const step = async (label, expr, expect) => {
   const before = problems.length;
@@ -390,8 +391,11 @@ await run('note with chip: close', `closeNoteEditor(); return 1`);
 // Activities pane flashed through behind it (2026-11-21).
 await step(
   'switching what a note covers does not replay the note editor’s entrance (no Activities flash)',
-  `await switchView('tracker'); let at = null; for (const d of state.days) { for (let i = 0; i < 47 && !at; i++) if (d.slots[i] && d.slots[i] !== 'X' && d.slots[i] === d.slots[i + 1]) at = [d.date, i]; if (at) break; } await selectSlots(at[0], at[1], at[1]); openNoteEditor(); let sheet = document.querySelector('#note-sheet'); const docked = sheet.classList.contains('note-docked'), firstAnimates = sheet.getAnimations().length > 0; const other = sheet.querySelector('[data-note-scope][aria-checked="false"]'); other.click(); sheet = document.querySelector('#note-sheet'); const switched = sheet.querySelector('[data-note-scope][aria-checked="true"]')?.dataset.noteScope === other.dataset.noteScope; const replay = sheet.getAnimations().length; closeNoteEditor(); return JSON.stringify({ docked, firstAnimates, switched, replay })`,
-  v => v === JSON.stringify({ docked: true, firstAnimates: true, switched: true, replay: 0 }),
+  `await switchView('tracker'); let at = null; for (const d of state.days) { for (let i = 0; i < 47 && !at; i++) if (d.slots[i] && d.slots[i] !== 'X' && d.slots[i] === d.slots[i + 1]) at = [d.date, i]; if (at) break; } await selectSlots(at[0], at[1], at[1]); openNoteEditor(); let sheet = document.querySelector('#note-sheet'); const docked = sheet.classList.contains('note-docked'), firstAnimates = sheet.getAnimations().length > 0; const other = sheet.querySelector('[data-note-scope][aria-checked="false"]'); other.click(); sheet = document.querySelector('#note-sheet'); const switched = sheet.querySelector('[data-note-scope][aria-checked="true"]')?.dataset.noteScope === other.dataset.noteScope; const replay = sheet.getAnimations().map(x => x.animationName || x.transitionProperty || x.constructor.name), why = { cls: sheet.className, animation: getComputedStyle(sheet).animationName }; closeNoteEditor(); return JSON.stringify({ docked, firstAnimates, switched, replay, why })`,
+  v => {
+    const r = JSON.parse(v);
+    return r.docked && r.firstAnimates && r.switched && !r.replay.length;
+  },
 );
 // The cell menu grows after it is placed (Beta and Recurring add items), so a right-click
 // near the bottom pushed its last items below the window (2026-11-21).
@@ -407,8 +411,8 @@ await step(
 );
 await step(
   'the collapsed sidebar hides its section labels (Track no longer overlaps)',
-  `const was = document.body.dataset.compactNav; document.body.dataset.compactNav = 'true'; const labels = [...document.querySelectorAll('#sidebar .side-label')]; const ok = labels.length > 0 && labels.every(l => parseFloat(getComputedStyle(l).fontSize) === 0); if (was === undefined) delete document.body.dataset.compactNav; else document.body.dataset.compactNav = was; return ok`,
-  v => v === true,
+  `const was = document.body.dataset.compactNav; document.body.dataset.compactNav = 'true'; const labels = [...document.querySelectorAll('#sidebar .side-label')]; const sizes = [...new Set(labels.map(l => getComputedStyle(l).fontSize))]; if (was === undefined) delete document.body.dataset.compactNav; else document.body.dataset.compactNav = was; return JSON.stringify({ labels: labels.length, sizes, width: innerWidth })`,
+  v => JSON.parse(v).labels > 0 && JSON.parse(v).sizes.join() === '0px',
 );
 // Windows High Contrast: activity colours stay, and the selection gets a Highlight outline
 // (it was a box-shadow, which forced colours removes).
