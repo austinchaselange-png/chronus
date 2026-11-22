@@ -388,10 +388,12 @@ await step(
 );
 await run('note with chip: close', `closeNoteEditor(); return 1`);
 // Choosing what a note covers rebuilds the editor; it replayed its fade-in each time, so the
-// Activities pane flashed through behind it (2026-11-21).
+// Activities pane flashed through behind it (2026-11-21). Only keyframe animations count:
+// with reduced motion on (as on CI's runner), base.css turns every style change into a
+// 0.01 ms transition, which shows up in getAnimations() but can't be seen.
 await step(
   'switching what a note covers does not replay the note editor’s entrance (no Activities flash)',
-  `await switchView('tracker'); let at = null; for (const d of state.days) { for (let i = 0; i < 47 && !at; i++) if (d.slots[i] && d.slots[i] !== 'X' && d.slots[i] === d.slots[i + 1]) at = [d.date, i]; if (at) break; } await selectSlots(at[0], at[1], at[1]); openNoteEditor(); let sheet = document.querySelector('#note-sheet'); const docked = sheet.classList.contains('note-docked'), firstAnimates = sheet.getAnimations().length > 0; const other = sheet.querySelector('[data-note-scope][aria-checked="false"]'); other.click(); sheet = document.querySelector('#note-sheet'); const switched = sheet.querySelector('[data-note-scope][aria-checked="true"]')?.dataset.noteScope === other.dataset.noteScope; const replay = sheet.getAnimations().map(x => x.animationName || x.transitionProperty || x.constructor.name), why = { cls: sheet.className, animation: getComputedStyle(sheet).animationName }; closeNoteEditor(); return JSON.stringify({ docked, firstAnimates, switched, replay, why })`,
+  `await switchView('tracker'); let at = null; for (const d of state.days) { for (let i = 0; i < 47 && !at; i++) if (d.slots[i] && d.slots[i] !== 'X' && d.slots[i] === d.slots[i + 1]) at = [d.date, i]; if (at) break; } await selectSlots(at[0], at[1], at[1]); openNoteEditor(); let sheet = document.querySelector('#note-sheet'); const docked = sheet.classList.contains('note-docked'), firstAnimates = sheet.getAnimations().some(x => x instanceof CSSAnimation); const other = sheet.querySelector('[data-note-scope][aria-checked="false"]'); other.click(); sheet = document.querySelector('#note-sheet'); const switched = sheet.querySelector('[data-note-scope][aria-checked="true"]')?.dataset.noteScope === other.dataset.noteScope; const replay = sheet.getAnimations().filter(x => x instanceof CSSAnimation).map(x => x.animationName), why = { cls: sheet.className, animation: getComputedStyle(sheet).animationName }; closeNoteEditor(); return JSON.stringify({ docked, firstAnimates, switched, replay, why })`,
   v => {
     const r = JSON.parse(v);
     return r.docked && r.firstAnimates && r.switched && !r.replay.length;
@@ -409,9 +411,12 @@ await step(
   `await switchView('tracker'); const rows = [...document.querySelectorAll('[data-grid-date]')]; return rows.some(r => r.dataset.gridDate === localDateKey()) && rows.at(-1).dataset.gridDate === addDaysKey(localDateKey(), 40)`,
   v => v === true,
 );
+// Collapsed through the preference, as Ctrl+\ does. Setting data-compact-nav by hand only
+// lasted until the app re-applied the preference; the check read it in that instant, which
+// with reduced motion (CI) fell inside a 0.01 ms transition and gave the old 11px.
 await step(
   'the collapsed sidebar hides its section labels (Track no longer overlaps)',
-  `const was = document.body.dataset.compactNav; document.body.dataset.compactNav = 'true'; const labels = [...document.querySelectorAll('#sidebar .side-label')]; const sizes = [...new Set(labels.map(l => getComputedStyle(l).fontSize))]; if (was === undefined) delete document.body.dataset.compactNav; else document.body.dataset.compactNav = was; return JSON.stringify({ labels: labels.length, sizes, width: innerWidth })`,
+  `const was = Boolean(state.preferences.compactNav); setPreference('compactNav', true); await new Promise(r => setTimeout(r, 400)); const labels = [...document.querySelectorAll('#sidebar .side-label')]; const sizes = [...new Set(labels.map(l => getComputedStyle(l).fontSize))], attr = document.body.dataset.compactNav; setPreference('compactNav', was); await new Promise(r => setTimeout(r, 400)); return JSON.stringify({ labels: labels.length, sizes, attr, width: innerWidth })`,
   v => JSON.parse(v).labels > 0 && JSON.parse(v).sizes.join() === '0px',
 );
 // Windows High Contrast: activity colours stay, and the selection gets a Highlight outline
