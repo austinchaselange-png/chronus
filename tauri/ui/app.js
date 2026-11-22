@@ -1488,6 +1488,14 @@ function copySelection() {
   toast(`${internalClipboard.width} × ${internalClipboard.height} copied`);
   return internalClipboard;
 }
+// Ctrl+V and the cell menu's Paste: read the system clipboard once, now, then paste.
+// It is never read in the background (audit 2026-11-21, H-03).
+async function pasteFromSystem() {
+  try {
+    await window.desktop?.clipboardRefresh?.();
+  } catch {}
+  return pasteSelection();
+}
 function pasteSelection() {
   const clipboard = systemClipboard() || internalClipboard;
   if (!clipboard) {
@@ -2535,11 +2543,12 @@ function openCellContextMenu(event, cell) {
     company = [...new Set(cells.map(({ day, index }) => Core.withAt(day, index)).filter(Boolean))],
     allSplit = cells.every(({ day, index }) => Core.validSecondary(day.slots[index], day.secondarySlots?.[index])),
     allEligible = cells.every(({ day, index }) => day.slots[index] && day.slots[index] !== 'X'),
-    bounds = Core.selectionBounds(selectionBounds?.anchor || point, selectionBounds?.current || point),
-    canPaste = Boolean(systemClipboard() || internalClipboard);
+    // Paste stays enabled: telling whether the system clipboard holds cells would mean
+    // reading it on every right-click. Pasting nothing compatible says so.
+    bounds = Core.selectionBounds(selectionBounds?.anchor || point, selectionBounds?.current || point);
   document.body.insertAdjacentHTML(
     'beforeend',
-    `<section class="cell-context-menu" id="cell-context-menu" role="menu" aria-label="Cell actions"><header><span class="cell-menu-swatch ${category ? '' : 'is-empty'}" style="--menu-color:${uiColor(category?.color) || 'transparent'}"></span><div><strong>${esc(title)}${company.length === 1 && selection.size === 1 ? `<span class="cell-menu-with"> with ${esc(withName(company[0]))}</span>` : ''}</strong><small>${esc(time)}</small></div></header><div class="cell-menu-section">${contextMenuButton('assign', 'plus', 'Choose activity…', '', 'Enter')}${contextMenuButton('secondary', 'layers', hasSecondary ? 'Change secondary activity…' : 'Add secondary activity…', 'Full interval; simultaneous', 'Opt+S', { disabled: !allEligible })}${hasSecondary ? contextMenuButton('remove-secondary', 'minusCircle', 'Remove secondary activity') : ''}${contextMenuButton('swap', 'swap', 'Swap primary and secondary', '', '', { disabled: !allSplit })}${contextMenuButton('repeat', 'repeat', 'Repeat last assignment', '', 'Opt+R', { disabled: !state.preferences.lastAssignment })}${hasPlanned ? contextMenuButton('confirm', 'check', 'Mark plan as done') : contextMenuButton('planned', 'clock', 'Plan an activity…')}${contextMenuButton('with', 'people', company.length === 1 ? `With ${withName(company[0])}…` : company.length ? 'Change “with” activity…' : 'Done with…', '', 'Opt+W', { disabled: !allEligible })}${company.length ? contextMenuButton('remove-with', 'minusCircle', 'Remove “with”') : ''}${contextMenuButton('note', 'pencil', notes ? 'Edit note…' : 'Add note…', '', 'Opt+N')}</div><div class="cell-menu-section">${contextMenuButton('event', 'flag', (state.events || []).some(e => e.date === first?.day.date) ? 'Add another event on this day…' : 'Add upcoming event…')}</div><div class="cell-menu-section">${contextMenuButton('copy', 'copy', 'Copy', `${bounds.cols} × ${bounds.rows} cells with notes`, 'Mod+C')}${contextMenuButton('paste', 'paste', 'Paste', '', 'Mod+V', { disabled: !canPaste })}${contextMenuButton('fill-right', 'arrowRight', 'Fill right', '', 'Mod+R', { disabled: bounds.cols < 2 })}${contextMenuButton('fill-down', 'arrowDown', 'Fill down', '', 'Mod+D', { disabled: bounds.rows < 2 })}</div><div class="cell-menu-section">${contextMenuButton('clear', 'trash', 'Clear', '', 'Delete', { danger: true })}</div></section>`,
+    `<section class="cell-context-menu" id="cell-context-menu" role="menu" aria-label="Cell actions"><header><span class="cell-menu-swatch ${category ? '' : 'is-empty'}" style="--menu-color:${uiColor(category?.color) || 'transparent'}"></span><div><strong>${esc(title)}${company.length === 1 && selection.size === 1 ? `<span class="cell-menu-with"> with ${esc(withName(company[0]))}</span>` : ''}</strong><small>${esc(time)}</small></div></header><div class="cell-menu-section">${contextMenuButton('assign', 'plus', 'Choose activity…', '', 'Enter')}${contextMenuButton('secondary', 'layers', hasSecondary ? 'Change secondary activity…' : 'Add secondary activity…', 'Full interval; simultaneous', 'Opt+S', { disabled: !allEligible })}${hasSecondary ? contextMenuButton('remove-secondary', 'minusCircle', 'Remove secondary activity') : ''}${contextMenuButton('swap', 'swap', 'Swap primary and secondary', '', '', { disabled: !allSplit })}${contextMenuButton('repeat', 'repeat', 'Repeat last assignment', '', 'Opt+R', { disabled: !state.preferences.lastAssignment })}${hasPlanned ? contextMenuButton('confirm', 'check', 'Mark plan as done') : contextMenuButton('planned', 'clock', 'Plan an activity…')}${contextMenuButton('with', 'people', company.length === 1 ? `With ${withName(company[0])}…` : company.length ? 'Change “with” activity…' : 'Done with…', '', 'Opt+W', { disabled: !allEligible })}${company.length ? contextMenuButton('remove-with', 'minusCircle', 'Remove “with”') : ''}${contextMenuButton('note', 'pencil', notes ? 'Edit note…' : 'Add note…', '', 'Opt+N')}</div><div class="cell-menu-section">${contextMenuButton('event', 'flag', (state.events || []).some(e => e.date === first?.day.date) ? 'Add another event on this day…' : 'Add upcoming event…')}</div><div class="cell-menu-section">${contextMenuButton('copy', 'copy', 'Copy', `${bounds.cols} × ${bounds.rows} cells with notes`, 'Mod+C')}${contextMenuButton('paste', 'paste', 'Paste', '', 'Mod+V')}${contextMenuButton('fill-right', 'arrowRight', 'Fill right', '', 'Mod+R', { disabled: bounds.cols < 2 })}${contextMenuButton('fill-down', 'arrowDown', 'Fill down', '', 'Mod+D', { disabled: bounds.rows < 2 })}</div><div class="cell-menu-section">${contextMenuButton('clear', 'trash', 'Clear', '', 'Delete', { danger: true })}</div></section>`,
   );
   const menu = $('#cell-context-menu'),
     { clientX, clientY } = event;
@@ -2569,7 +2578,7 @@ function openCellContextMenu(event, cell) {
         else if (action === 'with') openPicker(cell, 'with');
         else if (action === 'remove-with') assignWith(null);
         else if (action === 'copy') copySelection();
-        else if (action === 'paste') pasteSelection();
+        else if (action === 'paste') pasteFromSystem();
         else if (action === 'fill-right') fillSelection('right');
         else if (action === 'fill-down') fillSelection('down');
         else if (action === 'event')
@@ -3160,6 +3169,9 @@ function openNoteEditor(preferredScope, { focusWith = false } = {}) {
   paintSelection();
   updateSelectionUI();
   closeQuickEntry();
+  // Already open (switching what the note covers, say): the new sheet replaces it in place,
+  // without the entrance animation, which faded in over the Activities pane each time.
+  const replacing = Boolean(document.getElementById('note-sheet'));
   closeNoteEditor();
   $('#floating-picker')?.classList.add('hidden');
   const draftKey = `chrono-note-draft:${scope}:${targetKeys.join(',')}`;
@@ -3252,6 +3264,7 @@ function openNoteEditor(preferredScope, { focusWith = false } = {}) {
   );
   const sheet = $('#note-sheet'),
     anchor = cellByKey(targetKeys.at(-1)) || cellByKey(targetKeys[0]);
+  if (replacing) sheet.classList.add('note-instant');
   const place = () => {
     if (docked) {
       // Cover the Activities pane; if it has been hidden since, float beside the selection.
@@ -6471,7 +6484,7 @@ function handleKeyboardEvent(event) {
       copySelection();
       break;
     case 'PASTE':
-      pasteSelection();
+      pasteFromSystem();
       break;
     case 'FILL_DOWN':
       fillSelection('down');

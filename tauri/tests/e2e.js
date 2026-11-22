@@ -15,6 +15,11 @@
 //                and Esc returns to Chronus (audit 2026-11-14, #3)
 //   typing       loads a copy of a real tracker and types into cells while saves run,
 //                measuring how long the app's main thread is unavailable
+//   crash        focus, Ctrl and right-click never read the system clipboard and Ctrl+V
+//                reads it once (H-03); then the workloads that crashed 1.1.0 with
+//                STATUS_HEAP_CORRUPTION (overlapping clipboard reads) must all survive (C-01,
+//                audit 2026-11-21). [--seconds N] per workload, default 60. Reads the system
+//                clipboard; never writes it.
 //
 // (The old "integration" phase replayed build/integration-runner.js from the retired
 // chrono-app folder, which is not in this repository; it was removed. Audit F-10.)
@@ -146,7 +151,8 @@ async function launch(profile, port) {
     if (child.exitCode === null) child.kill();
     await exited;
   };
-  return { child, send, run, stop, exited, consoleErrors, pid: child.pid };
+  const on = fn => listeners.push(fn);
+  return { child, send, run, stop, exited, consoleErrors, pid: child.pid, on };
 }
 
 function writeFixture(profile, payload) {
@@ -421,6 +427,8 @@ async function mouse() {
   await press('Control', 'ControlLeft', 17, 2);
   await wait(80);
   await press('v', 'KeyV', 86, 2);
+  // Ctrl+V reads the system clipboard first (it is not read in the background).
+  await wait(250);
   out.pastedColor = await style(k(d1, 5));
   // The fixture is in the past: only future plans get the preplanned CSS class.
   // Check persisted planning metadata, rather than an intentionally expired tint.
@@ -681,8 +689,80 @@ async function snap() {
   }
 }
 
+// ---------- crash: the clipboard is read only when pasting, and never twice at once ----------
+async function crash() {
+  const errors = [];
+  const seconds = Number(flag('--seconds')) || 60;
+  // 1. H-03: count clipboard_read IPC requests while doing what used to trigger them.
+  const profile = newProfile('crash');
+  const app = await launch(profile, 9339);
+  const reads = [];
+  const seen = [];
+  app.on(message => {
+    const request = message.params?.request;
+    if (message.method !== 'Network.requestWillBeSent' || !/ipc\.localhost\/clipboard_read/.test(request?.url || ''))
+      return;
+    seen.push(request.method);
+    // The IPC fetch carries custom headers, so CORS may send an OPTIONS preflight first.
+    if (request.method === 'POST') reads.push(request.url);
+  });
+  let reading = {};
+  try {
+    await app.send('Network.enable');
+    await app.run(`document.querySelector('#first-run-dismiss')?.click(); true`);
+    const p = await app.run(
+      `(() => { const c = document.querySelector('.slot[data-key]'); c.scrollIntoView({ block: 'center' }); const r = c.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+    );
+    const mouse = (type, button, buttons) =>
+      app.send('Input.dispatchMouseEvent', { type, x: p.x, y: p.y, button, buttons, clickCount: 1 });
+    const key = (type, k, code, vk, modifiers = 0) =>
+      app.send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, modifiers });
+    await mouse('mousePressed', 'left', 1);
+    await mouse('mouseReleased', 'left', 0);
+    await app.run(`dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); true`);
+    for (let i = 0; i < 5; i++) {
+      await key('rawKeyDown', 'Control', 'ControlLeft', 17, 2);
+      await key('keyUp', 'Control', 'ControlLeft', 17, 0);
+    }
+    await mouse('mousePressed', 'right', 2);
+    await mouse('mouseReleased', 'right', 0);
+    await wait(400);
+    await key('rawKeyDown', 'Escape', 'Escape', 27);
+    await key('keyUp', 'Escape', 'Escape', 27);
+    reading.beforePaste = reads.length;
+    await key('rawKeyDown', 'v', 'KeyV', 86, 2);
+    await key('keyUp', 'v', 'KeyV', 86, 2);
+    await wait(600);
+    reading.forOnePaste = reads.length - reading.beforePaste;
+    if (reading.beforePaste !== 0)
+      errors.push(`Focus, Ctrl and right-click read the clipboard ${reading.beforePaste} times (should be 0).`);
+    if (reading.forOnePaste !== 1) errors.push(`Ctrl+V read the clipboard ${reading.forOnePaste} times (should be 1).`);
+    errors.push(...app.consoleErrors);
+  } finally {
+    await app.stop();
+  }
+  // 2. C-01: the workloads that ended 1.1.0 with 0xc0000374, each in a fresh profile.
+  const harness = path.join(root, '..', 'docs', 'audits', 'v1-evidence', 'crash-repro', 'stress.mjs');
+  const workloads = {};
+  for (const name of ['tc', 'ce', 'mixed']) {
+    const out = execFileSync(process.execPath, [harness, exe, newProfile(`crash-${name}`), name, String(seconds)], {
+      encoding: 'utf8',
+      timeout: (seconds + 90) * 1000,
+    });
+    let result;
+    try {
+      result = JSON.parse(out);
+    } catch {
+      result = { alive: false, raw: out.slice(0, 300) };
+    }
+    workloads[name] = { alive: result.alive, exit: result.exitInfo?.hex ?? null, stats: result.stats };
+    if (!result.alive) errors.push(`${name}: Chronus ended (${result.exitInfo?.hex ?? 'no result'}).`);
+  }
+  return { phase: 'crash', passed: !errors.length, reading, requests: seen, workloads, seconds, errors, profile };
+}
+
 (async () => {
-  const phases = { firstrun, sessionend, mouse, typing, snap };
+  const phases = { firstrun, sessionend, mouse, typing, snap, crash };
   if (!phases[phase]) throw new Error(`Unknown phase ${phase}`);
   const result = await phases[phase]();
   fs.writeFileSync(path.join(resultsDir, `${phase}.json`), JSON.stringify(result, null, 2));

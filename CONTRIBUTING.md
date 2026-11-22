@@ -39,10 +39,34 @@ node tauri/tests/e2e.js firstrun     # welcome card once, optional panels hidden
 node tauri/tests/e2e.js sessionend   # a pending save is flushed when Windows signs out
 node tauri/tests/e2e.js mouse        # mouse and keyboard input through DevTools, relaunch, edits kept
 node tauri/tests/e2e.js snap         # resting on Maximize opens Snap Layouts (Windows 11)
+node tauri/tests/e2e.js crash        # clipboard read only on paste; the 1.1.0 crash workloads survive
 ```
 
 The reliability suite (killed mid-save, locked file, damaged file, hostile text, five years
 of data) is in [`docs/audits/v1-evidence/runtime.cjs`](docs/audits/v1-evidence/runtime.cjs).
+
+## If Chronus crashes
+
+1. **Look at the previous run's log.** Settings › About › Diagnostics › Copy includes
+   `startup.prev.log`, the log of the run before this one. On its next start, Chronus logs
+   "the previous run did not exit cleanly" when that run crashed. The log has suspend and
+   resume, sync results and the build's commit.
+2. **Event Viewer › Windows Logs › Application**, Event ID 1000 for `Chrono.exe`, gives
+   the exception code. `0xc0000374` is heap corruption; see
+   [the 2026-11-21 audit](docs/audits/chronus-release-audit-2026-11-21.md#2-the-crash-c-01).
+3. **Capture a dump for the next one.** Once, from an administrator PowerShell:
+
+   ```powershell
+   New-Item -Force "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Chrono.exe" | Out-Null
+   Set-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Chrono.exe" DumpFolder "$env:LOCALAPPDATA\CrashDumps" -Type ExpandString
+   Set-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\Chrono.exe" DumpType 2 -Type DWord
+   ```
+
+   Dumps land in `%LOCALAPPDATA%\CrashDumps`. Open one with WinDbg using the PDB of the same
+   build: `install.ps1` keeps it as `app\installed-Chrono.pdb` in that install's backup.
+4. **Reproduce it.** [`docs/audits/v1-evidence/crash-repro/stress.mjs`](docs/audits/v1-evidence/crash-repro/stress.mjs)
+   drives a built exe on a throwaway profile with tray, clipboard, window and power-message
+   workloads, alone and in pairs, and reports the exit code.
 
 ## README screenshots
 

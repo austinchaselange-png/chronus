@@ -8,27 +8,43 @@ pub fn app_version(handle: AppHandle) -> String {
     handle.package_info().version.to_string()
 }
 
-/// Settings › About: version, build date and where things are kept.
+/// Settings › About: version, build date and commit, where things are kept, and the logs
+/// of this run and the one before it.
 #[tauri::command]
 pub fn app_info(handle: AppHandle, app: Shared<'_>) -> Value {
     json!({
         "version": handle.package_info().version.to_string(),
         "buildDate": env!("CHRONO_BUILD_DATE"),
+        "commit": env!("CHRONO_COMMIT"),
         "dataDir": app.data_dir.to_string_lossy(),
         "exe": std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
         "startupLog": fs::read_to_string(app.data_dir.join("startup.log")).unwrap_or_default(),
+        "previousLog": fs::read_to_string(app.data_dir.join("startup.prev.log")).unwrap_or_default(),
     })
+}
+
+/// One clipboard operation at a time in this process (audit 2026-11-21, C-01). Each command
+/// runs on whichever blocking-pool thread is free; two reads on two threads at once, while
+/// the main thread was busy, corrupted the process heap (STATUS_HEAP_CORRUPTION) and ended
+/// Chronus. `docs/audits/v1-evidence/crash-repro` reproduces it without this lock.
+static CLIPBOARD: Mutex<()> = Mutex::new(());
+
+fn with_clipboard<T>(run: impl FnOnce() -> T) -> T {
+    // Nothing is guarded but the turn itself, so a poisoned lock is still a valid turn.
+    let _turn = CLIPBOARD.lock().unwrap_or_else(|p| p.into_inner());
+    run()
 }
 
 #[tauri::command]
 pub async fn clipboard_read() -> Res<String> {
-    blocking(|| Ok(arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default())).await
+    blocking(|| Ok(with_clipboard(|| arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default())))
+        .await
 }
 
 #[tauri::command]
 pub async fn clipboard_write(text: String) -> Res<bool> {
     blocking(move || {
-        arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| e.to_string())?;
+        with_clipboard(|| arboard::Clipboard::new().and_then(|mut c| c.set_text(text))).map_err(|e| e.to_string())?;
         Ok(true)
     })
     .await
@@ -181,4 +197,40 @@ pub fn set_quick_log_hotkey(handle: AppHandle, app: Shared<'_>, enabled: bool) -
         gs.unregister("ctrl+alt+l").map_err(|e| e.to_string())?;
     }
     Ok(gs.is_registered("ctrl+alt+l"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_clipboard;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[test]
+    fn clipboard_turns_never_overlap() {
+        let inside = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let threads: Vec<_> = (0..16)
+            .map(|_| {
+                let (inside, most) = (inside.clone(), most.clone());
+                std::thread::spawn(move || {
+                    for _ in 0..50 {
+                        with_clipboard(|| {
+                            let now = inside.fetch_add(1, Ordering::SeqCst) + 1;
+                            most.fetch_max(now, Ordering::SeqCst);
+                            std::thread::yield_now();
+                            inside.fetch_sub(1, Ordering::SeqCst);
+                        });
+                    }
+                })
+            })
+            .collect();
+        threads.into_iter().for_each(|t| t.join().unwrap());
+        assert_eq!(most.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_panic_during_a_turn_does_not_block_the_clipboard() {
+        let _ = std::thread::spawn(|| with_clipboard(|| panic!("inside a turn"))).join();
+        assert_eq!(with_clipboard(|| 7), 7);
+    }
 }

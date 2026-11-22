@@ -386,6 +386,13 @@ await step(
   v => v === JSON.stringify({ docked: true, floats: true }),
 );
 await run('note with chip: close', `closeNoteEditor(); return 1`);
+// Choosing what a note covers rebuilds the editor; it replayed its fade-in each time, so the
+// Activities pane flashed through behind it (2026-11-21).
+await step(
+  'switching what a note covers does not replay the note editor’s entrance (no Activities flash)',
+  `await switchView('tracker'); let at = null; for (const d of state.days) { for (let i = 0; i < 47 && !at; i++) if (d.slots[i] && d.slots[i] !== 'X' && d.slots[i] === d.slots[i + 1]) at = [d.date, i]; if (at) break; } await selectSlots(at[0], at[1], at[1]); openNoteEditor(); let sheet = document.querySelector('#note-sheet'); const docked = sheet.classList.contains('note-docked'), firstAnimates = sheet.getAnimations().length > 0; const other = sheet.querySelector('[data-note-scope][aria-checked="false"]'); other.click(); sheet = document.querySelector('#note-sheet'); const switched = sheet.querySelector('[data-note-scope][aria-checked="true"]')?.dataset.noteScope === other.dataset.noteScope; const replay = sheet.getAnimations().length; closeNoteEditor(); return JSON.stringify({ docked, firstAnimates, switched, replay })`,
+  v => v === JSON.stringify({ docked: true, firstAnimates: true, switched: true, replay: 0 }),
+);
 // The cell menu grows after it is placed (Beta and Recurring add items), so a right-click
 // near the bottom pushed its last items below the window (2026-11-21).
 await step(

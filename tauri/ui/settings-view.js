@@ -469,7 +469,7 @@ function aboutPaneHTML() {
   return (
     `<div class="settings-about"><img src="assets/chrono-mark.png" alt="" width="72" height="72" draggable="false"><div class="about-name">Chronus</div><div class="about-version" id="about-version">&nbsp;</div><p class="about-line">${driveStatus?.connected ? 'Synced through your Google Drive.' : 'Your data stays on this computer.'}</p></div>` +
     `<div class="settings-group"><h2>On this PC</h2><div class="form-group">${settingsRow('Data folder', '<code class="rv-path" id="about-data">…</code>', '<button class="button" id="about-open-data">Show in Folder</button>')}${settingsRow('Recovery points', 'Copies Chronus keeps before it replaces saved data.', '<button class="button" id="about-open-backups">Show in Folder</button>')}</div></div>` +
-    `<div class="settings-group"><h2>Help</h2><div class="form-group">${settingsRow('Keyboard shortcuts', 'Every shortcut for the grid, views, panels and editing.', '<button class="button" id="show-shortcuts">Show…</button>')}${settingsRow('Diagnostics', 'Copies the version, folders and the last startup log, to paste into a bug report.', '<button class="button" id="about-copy-diag">Copy</button>')}</div></div>`
+    `<div class="settings-group"><h2>Help</h2><div class="form-group">${settingsRow('Keyboard shortcuts', 'Every shortcut for the grid, views, panels and editing.', '<button class="button" id="show-shortcuts">Show…</button>')}${settingsRow('Diagnostics', 'Copies the version, folders and the startup logs of this run and the one before, to paste into a bug report.', '<button class="button" id="about-copy-diag">Copy</button>')}</div></div>`
   );
 }
 async function loadAbout() {
@@ -480,7 +480,7 @@ async function loadAbout() {
     info = await window.desktop?.appInfo?.();
   } catch {}
   v.textContent = info
-    ? `Version ${info.version} · built ${new Date(`${info.buildDate}T12:00:00`).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}`
+    ? `Version ${info.version}${info.commit ? ` (${info.commit})` : ''} · built ${new Date(`${info.buildDate}T12:00:00`).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}`
     : 'Browser preview';
   const d = document.getElementById('about-data');
   if (d) {
@@ -491,13 +491,17 @@ async function loadAbout() {
   document.getElementById('about-open-backups')?.addEventListener('click', () => Storage.openRecoveryFolder());
   document.getElementById('about-copy-diag')?.addEventListener('click', () => {
     const text = [
-      `Chronus ${info?.version || '?'} (built ${info?.buildDate || '?'})`,
+      `Chronus ${info?.version || '?'} (${info?.commit || '?'}, built ${info?.buildDate || '?'})`,
       `Exe: ${info?.exe || '?'}`,
       `Data: ${info?.dataDir || '?'}`,
       `Days: ${state.days.length} · Activities: ${state.categories.length}`,
       '',
       'startup.log:',
       info?.startupLog || '(none)',
+      '',
+      // The run before this one: after a crash, this is the log of the run that ended.
+      'startup.prev.log (last 80 lines):',
+      (info?.previousLog || '(none)').trimEnd().split('\n').slice(-80).join('\n'),
     ].join('\n');
     window.desktop?.clipboardWriteText?.(text) ?? navigator.clipboard?.writeText(text);
     toast('Diagnostics copied');

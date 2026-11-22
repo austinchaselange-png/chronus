@@ -1046,6 +1046,7 @@ impl DriveSync {
 
     pub async fn sync(&self, interactive: bool, push_only: bool, merge: bool) -> Value {
         let _turn = self.queue.lock().await;
+        let started = std::time::Instant::now();
         self.inner.lock().unwrap().busy = true;
         self.emit_status();
         let mut outcome = self.run_sync(interactive, push_only, merge).await;
@@ -1055,6 +1056,10 @@ impl DriveSync {
         }
         let result = match outcome {
             Ok(action) => {
+                if action != "off" {
+                    // What ran, and for how long, so the log shows what was going on before a crash.
+                    self.host.log(&format!("drive sync: {action} ({} ms)", started.elapsed().as_millis()));
+                }
                 if !["off", "conflict", "deferred"].contains(&action) {
                     let _ = self.write_state(
                         json!({ "lastSyncAt": integrity::now_iso(), "lastAction": action, "lastError": null }),

@@ -5,9 +5,37 @@ fn main() {
             as i64;
     let (y, m, d) = civil_from_days(days);
     println!("cargo:rustc-env=CHRONO_BUILD_DATE={y:04}-{m:02}-{d:02}");
+    // The commit it was built from, with "-dirty" for uncommitted changes, so every build
+    // (and every crash report) names its source (audit 2026-11-21, H-02).
+    println!("cargo:rustc-env=CHRONO_COMMIT={}", commit());
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../ui");
+    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=../../.git/HEAD");
+    println!("cargo:rerun-if-changed=../../.git/index");
     tauri_build::build()
+}
+
+fn commit() -> String {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    match git(&["rev-parse", "--short=8", "HEAD"]) {
+        Some(hash) if !hash.is_empty() => {
+            let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+            if dirty {
+                format!("{hash}-dirty")
+            } else {
+                hash
+            }
+        }
+        _ => "unknown".to_string(),
+    }
 }
 
 // Howard Hinnant's days-to-civil conversion.

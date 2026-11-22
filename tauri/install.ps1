@@ -71,7 +71,7 @@ New-Item -ItemType Directory -Force "$backup\data", "$backup\app" | Out-Null
 # Every file Chronus keeps in its data folder (recovery points too with -FullBackup).
 foreach ($f in 'time-tracker.json', 'calendar-account.dat', 'calendar-cache.json', 'things-account.dat',
     'drive-sync.json', 'drive-base.json', 'folder-sync.json', 'folder-base.json', 'app-activity.dat',
-    'window-state.json', 'startup.log') {
+    'window-state.json', 'startup.log', 'startup.prev.log') {
     if (Test-Path "$data\$f") { Copy-Item "$data\$f" "$backup\data\$f" }
 }
 if ($FullBackup -and (Test-Path "$data\backups")) { Copy-Item "$data\backups" "$backup\data" -Recurse }
@@ -97,6 +97,10 @@ New-Item -ItemType Directory -Force $installDir | Out-Null
 Copy-Item $Exe "$installed.new" -Force
 if ((Get-FileHash "$installed.new").Hash -ne (Get-FileHash $Exe).Hash) { Remove-Item "$installed.new"; throw 'The copied exe does not match the build.' }
 Move-Item "$installed.new" $installed -Force
+# The installed build's symbols, kept with this backup (never installed): a crash dump of
+# this exe can only be read with the PDB from the same build.
+$pdb = [IO.Path]::ChangeExtension($Exe, '.pdb')
+if (Test-Path $pdb) { Copy-Item $pdb "$backup\app\installed-Chrono.pdb" }
 # One copy only: the old exe is in the backup.
 Remove-Item (Join-Path $installDir 'Chrono.previous.exe') -ErrorAction SilentlyContinue
 foreach ($dir in $strayDirs | Where-Object { Test-Path $_ }) { Step "Removing an old install folder: $dir"; Remove-Item $dir -Recurse -Force }

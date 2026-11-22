@@ -52,11 +52,18 @@ pub fn wait(app: &App, limit: Duration, mut pump: impl FnMut()) -> bool {
 
 #[cfg(windows)]
 pub fn install(handle: &AppHandle, window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::System::Power::RegisterSuspendResumeNotification;
     use windows_sys::Win32::UI::Shell::SetWindowSubclass;
+    use windows_sys::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_WINDOW_HANDLE;
     let _ = HANDLE.set(handle.clone());
     if let Ok(hwnd) = window.hwnd() {
         // SAFETY: the window belongs to this thread and lives as long as the app.
         unsafe { SetWindowSubclass(hwnd.0 as _, Some(subclass_proc), 0xC0FE, 0) };
+        // Modern Standby PCs only send WM_POWERBROADCAST suspend/resume to windows that
+        // ask. Logged so a crash after waking can be told apart (audit 2026-11-21, H-01).
+        // The registration lasts as long as the window.
+        // SAFETY: a valid window handle and a documented flag.
+        unsafe { RegisterSuspendResumeNotification(hwnd.0 as _, DEVICE_NOTIFY_WINDOW_HANDLE) };
     }
 }
 
@@ -77,11 +84,28 @@ unsafe extern "system" fn subclass_proc(
     use windows_sys::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
     use windows_sys::Win32::UI::Shell::DefSubclassProc;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE, WM_ENDSESSION, WM_QUERYENDSESSION,
+        DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
+        PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PM_REMOVE, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
     };
 
+    if !matches!(msg, WM_QUERYENDSESSION | WM_ENDSESSION | WM_POWERBROADCAST) {
+        return DefSubclassProc(hwnd, msg, wparam, lparam);
+    }
     let state = HANDLE.get().and_then(|h| h.try_state::<Arc<App>>().map(|s| (h.clone(), s.inner().clone())));
     match (msg, state) {
+        (WM_POWERBROADCAST, Some((_, app))) => {
+            let what = match wparam as u32 {
+                PBT_APMSUSPEND => Some("suspending"),
+                PBT_APMRESUMEAUTOMATIC => Some("resumed"),
+                PBT_APMRESUMESUSPEND => Some("resumed by the user"),
+                PBT_APMPOWERSTATUSCHANGE => Some("power source or battery changed"),
+                _ => None,
+            };
+            if let Some(what) = what {
+                app.log(&format!("power: {what}"));
+            }
+            DefSubclassProc(hwnd, msg, wparam, lparam)
+        }
         (WM_QUERYENDSESSION, Some((handle, app))) => {
             if begin(&handle, &app, "windows session ending") {
                 let reason: Vec<u16> = "Saving your time log…".encode_utf16().chain(std::iter::once(0)).collect();
@@ -104,7 +128,11 @@ unsafe extern "system" fn subclass_proc(
                     if saved { "answered" } else { "did not answer" },
                     started.elapsed().as_millis()
                 ));
-            } else if wparam == 0 {
+            }
+            if wparam != 0 {
+                // Windows ends the process after this returns, without RunEvent::Exit.
+                app.log(&format!("{} (windows session ending)", crate::CLEAN_EXIT));
+            } else {
                 // Sign-out was cancelled: Chronus carries on as before.
                 app.session_ending.store(false, Ordering::SeqCst);
                 app.session_done.store(false, Ordering::SeqCst);

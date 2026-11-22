@@ -901,6 +901,13 @@ body[data-nav-icons='color'] .settings-v2 .settings-tab[aria-selected='true'] .s
   }
 }
 
+/* Choosing what a note covers rebuilds the editor in place (app.js openNoteEditor): no
+   entrance animation then, or the Activities pane flashes through as it fades back in. */
+#note-sheet.note-docked.note-instant,
+#note-sheet.note-popover.note-instant {
+  animation: none;
+}
+
 #note-sheet.note-docked.note-undocked {
   width: 340px;
   max-height: calc(100vh - 70px);
