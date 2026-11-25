@@ -27,8 +27,7 @@ pub struct HistoryPage {
 #[tauri::command]
 pub async fn store_load(app: Shared<'_>) -> Res<Option<Value>> {
     let repo = app.repo.clone();
-    blocking(move || Ok(repo.lock().unwrap().load()?.map(|payload| trim_days_before(&payload, &load_from_today()))))
-        .await
+    blocking(move || Ok(lock_repo(&repo).load()?.map(|payload| trim_days_before(&payload, &load_from_today())))).await
 }
 
 pub(crate) fn load_from_today() -> String {
@@ -40,7 +39,7 @@ pub async fn store_load_state(app: Shared<'_>) -> Res<LoadState> {
     let app = app.inner().clone();
     // Read under the repository lock, so the payload and its generation always belong together.
     blocking(move || {
-        let mut repo = app.repo.lock().unwrap();
+        let mut repo = lock_repo(&app.repo);
         let generation = app.generation.load(Ordering::SeqCst);
         let history_from = load_from_today();
         let payload = repo.load()?.map(|payload| trim_days_before(&payload, &history_from));
@@ -55,7 +54,7 @@ pub async fn store_load_state(app: Shared<'_>) -> Res<LoadState> {
 pub async fn store_load_history(app: Shared<'_>, before: String) -> Res<HistoryPage> {
     let app = app.inner().clone();
     blocking(move || {
-        let mut repo = app.repo.lock().unwrap();
+        let mut repo = lock_repo(&app.repo);
         let generation = app.generation.load(Ordering::SeqCst);
         let days = repo.load()?.map(|payload| days_before(&payload, &before)).unwrap_or_default();
         Ok(HistoryPage { days, generation })
@@ -102,7 +101,7 @@ pub async fn store_save_raw(handle: AppHandle, app: Shared<'_>, request: tauri::
 /// the stored days it doesn't hold, so a save, export or recovery point always has
 /// the whole history.
 pub(crate) fn with_stored_history(repo: &Mutex<Repository>, mut payload: Value) -> Res<Value> {
-    if let Some(stored) = repo.lock().unwrap().stored()? {
+    if let Some(stored) = lock_repo(&repo).stored()? {
         fill_missing_days(stored, &mut payload);
     }
     Ok(payload)
@@ -154,7 +153,7 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
         // One look at the stored tracker (by reference, no copy) fills in the days the
         // page doesn't hold and measures the change.
         let changes = {
-            let mut repo = app.repo.lock().unwrap();
+            let mut repo = lock_repo(&app.repo);
             let current = repo.stored()?;
             if let (false, Some(stored)) = (import, current) {
                 fill_missing_days(stored, &mut payload);
@@ -233,7 +232,7 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
         } else {
             "save"
         };
-        let mut repo = app.repo.lock().unwrap();
+        let mut repo = lock_repo(&app.repo);
         // Checked again under the lock that the write itself holds: a Drive pull
         // (or a restore) may have replaced the tracker while this save waited,
         // or while the confirmation dialog above was open.

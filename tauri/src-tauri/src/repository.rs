@@ -163,6 +163,13 @@ impl Repository {
         Ok(self.current.as_ref())
     }
 
+    /// Forgets the cached stored tracker and recovery index; the next use reads both from
+    /// disk. For a lock recovered after a panic (`lock_repo`).
+    pub(crate) fn forget_cached(&mut self) {
+        self.current = None;
+        self.index = None;
+    }
+
     fn remember_written(&mut self, payload: Value, bytes: Vec<u8>, hash: String) {
         match stat(&self.file_path) {
             Some((len, modified)) => self.current = Some(Current { payload, bytes, hash, len, modified }),
@@ -792,6 +799,30 @@ mod tests {
 
     fn repo(dir: &Path) -> Repository {
         Repository::new(dir.join("time-tracker.json"), dir.join("backups"), "test".into())
+    }
+
+    #[test]
+    fn a_panic_holding_the_tracker_lock_does_not_stop_later_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(repo(dir.path())));
+        crate::lock_repo(&shared)
+            .save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false })
+            .unwrap();
+        let held = shared.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = held.lock().unwrap();
+            panic!("a bug while the tracker is locked");
+        })
+        .join();
+        assert!(shared.is_poisoned());
+        let mut edited = tracker();
+        edited["days"][0]["slots"][4] = json!("S");
+        crate::lock_repo(&shared)
+            .save(&checked(edited), SaveOptions { reason: "save", protected_snapshot: false })
+            .unwrap();
+        assert!(!shared.is_poisoned(), "the poison is cleared once handled");
+        let stored = crate::lock_repo(&shared).load().unwrap().unwrap();
+        assert_eq!(stored["days"][0]["slots"][4], json!("S"));
     }
 
     #[test]

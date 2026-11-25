@@ -11,6 +11,7 @@ use crate::integrity::{self, summarize, validate_payload};
 use crate::jsjson::{self, content_hash};
 use crate::platform;
 use crate::repository::{Repository, SaveOptions};
+use crate::{lock_repo, LockExt};
 use base64::Engine;
 use rand::RngCore;
 use serde_json::{json, Map, Value};
@@ -216,13 +217,13 @@ impl DriveSync {
     }
 
     fn state(&self) -> Map<String, Value> {
-        self.inner.lock().unwrap().state.clone()
+        self.inner.lock_ok().state.clone()
     }
 
     fn write_state(&self, patch: Value) -> Result<(), DriveError> {
         // Keep the whole state transaction serialized, including the rename.
         // Otherwise an older writer can persist its snapshot after a newer one.
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_ok();
         let mut state = inner.state.clone();
         if let Value::Object(patch) = patch {
             for (k, v) in patch {
@@ -278,7 +279,7 @@ impl DriveSync {
     pub fn status(&self) -> Value {
         let state = self.state();
         let (busy, connecting) = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock_ok();
             (inner.busy, inner.connecting)
         };
         let configured = self.credentials().ok().flatten().is_some_and(|(id, _)| !id.is_empty());
@@ -329,7 +330,7 @@ impl DriveSync {
         };
         let mut response = send(self.access_token().await?).await?;
         if response.status().as_u16() == 401 {
-            self.inner.lock().unwrap().access_token = None;
+            self.inner.lock_ok().access_token = None;
             response = send(self.access_token().await?).await?;
         }
         if !response.status().is_success() {
@@ -390,7 +391,7 @@ impl DriveSync {
 
     async fn access_token(&self) -> Result<String, DriveError> {
         {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock_ok();
             if let Some(token) = &inner.access_token {
                 if Instant::now() + Duration::from_secs(60) < inner.access_token_expires_at {
                     return Ok(token.clone());
@@ -426,7 +427,7 @@ impl DriveSync {
                     .map(|v| jsjson::to_number(Some(v)))
                     .filter(|n| n.is_finite() && *n > 0.0)
                     .unwrap_or(3600.0);
-                let mut inner = self.inner.lock().unwrap();
+                let mut inner = self.inner.lock_ok();
                 inner.access_token = Some(token.clone());
                 inner.access_token_expires_at = Instant::now() + Duration::from_secs_f64(expires);
                 Ok(token)
@@ -546,7 +547,7 @@ impl DriveSync {
         };
         {
             let _guard = self.connect_lock.lock().await;
-            self.inner.lock().unwrap().connecting = true;
+            self.inner.lock_ok().connecting = true;
             self.emit_status();
             let result = async {
                 let tokens = self.authorize(&id, &secret).await?;
@@ -555,7 +556,7 @@ impl DriveSync {
                 // write that account's file or sync point into the new account's state.
                 let _turn = self.queue.lock().await;
                 {
-                    let mut inner = self.inner.lock().unwrap();
+                    let mut inner = self.inner.lock_ok();
                     inner.access_token = tokens.get("access_token").map(jsjson::js_string);
                     let expires = tokens.get("expires_in").map(|v| jsjson::to_number(Some(v))).filter(|n| n.is_finite() && *n > 0.0).unwrap_or(3600.0);
                     inner.access_token_expires_at = Instant::now() + Duration::from_secs_f64(expires);
@@ -574,7 +575,7 @@ impl DriveSync {
                 Ok::<(), DriveError>(())
             }
             .await;
-            self.inner.lock().unwrap().connecting = false;
+            self.inner.lock_ok().connecting = false;
             self.emit_status();
             result?;
         }
@@ -586,7 +587,7 @@ impl DriveSync {
         // sync point back into the state this clears.
         let _turn = self.queue.lock().await;
         let refresh = self.refresh_token();
-        self.inner.lock().unwrap().access_token = None;
+        self.inner.lock_ok().access_token = None;
         self.write_state(json!({ "refreshTokenEnc": null, "needsReconnect": null, "email": null, "name": null, "fileId": null, "lastSyncedHash": null, "conflict": false, "lastError": null, "lastAction": null, "remoteModifiedTime": null }))?;
         if let Some(token) = refresh {
             // Signed out on this PC regardless; say so if Google didn't confirm the revoke.
@@ -616,7 +617,7 @@ impl DriveSync {
             ));
         }
         let changed = id != str_of(&self.state(), "clientId").unwrap_or_default();
-        self.inner.lock().unwrap().access_token = None;
+        self.inner.lock_ok().access_token = None;
         let mut patch = json!({ "clientId": if id.is_empty() { Value::Null } else { json!(id) }, "clientSecretEnc": if secret.is_empty() { Value::Null } else { json!(platform::encrypt(secret)?) } });
         if changed {
             for key in ["refreshTokenEnc", "needsReconnect", "email", "name", "fileId", "lastSyncedHash"] {
@@ -863,7 +864,7 @@ impl DriveSync {
 
     fn load_local(&self) -> Result<(Option<Value>, Option<String>), DriveError> {
         let repository = self.host.repository();
-        let mut repo = repository.lock().unwrap();
+        let mut repo = lock_repo(&repository);
         let local = repo.load()?;
         let hash = local.as_ref().map(content_hash);
         Ok((local, hash))
@@ -871,7 +872,7 @@ impl DriveSync {
 
     fn apply_remote(&self, payload: &Value, expected_local_hash: Option<&str>) -> Result<(), DriveError> {
         let repository = self.host.repository();
-        let mut repo = repository.lock().unwrap();
+        let mut repo = lock_repo(&repository);
         let current_hash = repo.current_hash()?;
         if current_hash.as_deref() != expected_local_hash {
             return Err(DriveError::code(
@@ -1052,7 +1053,7 @@ impl DriveSync {
     pub async fn sync(&self, interactive: bool, push_only: bool, merge: bool) -> Value {
         let _turn = self.queue.lock().await;
         let started = std::time::Instant::now();
-        self.inner.lock().unwrap().busy = true;
+        self.inner.lock_ok().busy = true;
         self.emit_status();
         let mut outcome = self.run_sync(interactive, push_only, merge).await;
         // Switched to another device's file: compare with it straight away.
@@ -1080,7 +1081,7 @@ impl DriveSync {
                 (json!("error"), Some(error.message))
             }
         };
-        self.inner.lock().unwrap().busy = false;
+        self.inner.lock_ok().busy = false;
         self.emit_status();
         let mut out = json!({ "action": result.0, "status": self.status() });
         if let Some(error) = result.1 {

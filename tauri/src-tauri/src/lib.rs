@@ -49,6 +49,38 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 
 const INITIAL_DATA: &str = include_str!("../../ui/data/initial-data.json");
 
+/// Locks a mutex even when a panic elsewhere poisoned it. Every value these locks guard
+/// is whole between statements, so the data is still good; before this, one panic while
+/// the tracker's lock was held made every later save fail until Chronus restarted (audit
+/// 2026-11-24, A-05; release audit M-02). The poison is cleared, so it's handled once.
+pub(crate) trait LockExt<T> {
+    fn lock_ok(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T> LockExt<T> for Mutex<T> {
+    fn lock_ok(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|poisoned| {
+            self.clear_poison();
+            poisoned.into_inner()
+        })
+    }
+}
+
+/// The tracker's lock. After a panic it also drops the repository's in-memory copies of
+/// the stored tracker and the recovery index, which a panic mid-save may have left behind
+/// the file on disk; both are read again from disk.
+pub(crate) fn lock_repo(repo: &Mutex<Repository>) -> std::sync::MutexGuard<'_, Repository> {
+    match repo.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            repo.clear_poison();
+            let mut guard = poisoned.into_inner();
+            guard.forget_cached();
+            guard
+        }
+    }
+}
+
 pub struct App {
     data_dir: PathBuf,
     isolated: bool,
@@ -189,13 +221,13 @@ fn migrate_legacy_store(app: &App) -> Res<()> {
         .map(|name| base.join(name).join("time-tracker.json"))
         .find(|candidate| *candidate != app.store_path() && candidate.exists());
     if let Some(source) = source {
-        app.repo.lock().unwrap().migrate_from(&source)?;
+        lock_repo(&app.repo).migrate_from(&source)?;
     }
     Ok(())
 }
 
 fn prompt_for_recovery(app: &App, load_error: &str) -> Res<bool> {
-    let mut repo = app.repo.lock().unwrap();
+    let mut repo = lock_repo(&app.repo);
     let available: Vec<Value> =
         repo.list_revisions(usize::MAX).into_iter().filter(|r| r["valid"] == json!(true)).collect();
     let backups = app.backups_path();
@@ -461,8 +493,8 @@ pub fn run() {
             });
             tauri_app.manage(Arc::new(folder_sync::FolderSync::new(&app.data_dir, folder_host)));
             tauri_app.manage(activity_sense::Sense::start(app.data_dir.clone(), app.isolated));
-            let loaded = migrate_legacy_store(&app)
-                .and_then(|_| app.repo.lock().unwrap().load().map(|_| ()).map_err(Into::into));
+            let loaded =
+                migrate_legacy_store(&app).and_then(|_| lock_repo(&app.repo).load().map(|_| ()).map_err(Into::into));
             if let Err(error) = loaded {
                 match prompt_for_recovery(&app, &error.to_string()) {
                     Ok(true) => {}
@@ -494,7 +526,7 @@ pub fn run() {
             let indexer = app.clone();
             std::thread::spawn(move || {
                 let index = Repository::scan_index(&indexer.backups_path());
-                indexer.repo.lock().unwrap().install_index(index);
+                lock_repo(&indexer.repo).install_index(index);
             });
             // Diagnostics: CHRONO_TRACE_MAIN_THREAD=1 logs every main-thread stall over 40 ms.
             if std::env::var("CHRONO_TRACE_MAIN_THREAD").as_deref() == Ok("1") {
