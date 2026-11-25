@@ -288,6 +288,11 @@ impl DriveSync {
             "bundledCredentials": self.bundled_credentials().is_some(),
             "clientId": str_of(&state, "clientId").unwrap_or_default(),
             "connected": jsjson::truthy(state.get("refreshTokenEnc")),
+            // Google stopped accepting the saved sign-in: sync is off until it's connected again.
+            // (Before 1.1.2 there was no flag; an account still named with an error means the same.)
+            "needsReconnect": !jsjson::truthy(state.get("refreshTokenEnc"))
+                && (jsjson::truthy(state.get("needsReconnect"))
+                    || (jsjson::truthy(state.get("email")) && jsjson::truthy(state.get("lastError")))),
             "email": get("email"),
             "name": get("name"),
             "autoSync": state.get("autoSync") != Some(&Value::Bool(false)),
@@ -398,7 +403,7 @@ impl DriveSync {
             // Saved on another computer or Windows account: the key differs.
             let message =
                 "Chronus couldn’t read the saved Google sign-in on this computer. Connect Google Drive again.";
-            self.write_state(json!({ "refreshTokenEnc": null, "lastError": message }))?;
+            self.write_state(json!({ "refreshTokenEnc": null, "needsReconnect": true, "lastError": message }))?;
             return Err(DriveError::code(message, "unreadable_token"));
         }
         let creds = self.credentials()?;
@@ -428,7 +433,7 @@ impl DriveSync {
             }
             Err(error) if error.code == "invalid_grant" => {
                 let message = "Google access was removed or expired. Connect Google Drive again.";
-                self.write_state(json!({ "refreshTokenEnc": null, "lastError": message }))?;
+                self.write_state(json!({ "refreshTokenEnc": null, "needsReconnect": true, "lastError": message }))?;
                 Err(DriveError::code(message, "invalid_grant"))
             }
             Err(error) => Err(error),
@@ -556,7 +561,7 @@ impl DriveSync {
                     inner.access_token_expires_at = Instant::now() + Duration::from_secs_f64(expires);
                 }
                 // A different account starts from scratch: its file is unrelated to the last one.
-                self.write_state(json!({ "refreshTokenEnc": platform::encrypt(&refresh)?, "fileId": null, "lastSyncedHash": null, "conflict": false, "lastError": null }))?;
+                self.write_state(json!({ "refreshTokenEnc": platform::encrypt(&refresh)?, "needsReconnect": null, "fileId": null, "lastSyncedHash": null, "conflict": false, "lastError": null }))?;
                 match self.request_json(&format!("{DRIVE}/about?fields=user(displayName,emailAddress)"), reqwest::Method::GET, vec![], None).await {
                     Ok(about) => {
                         let user = about.get("user");
@@ -582,7 +587,7 @@ impl DriveSync {
         let _turn = self.queue.lock().await;
         let refresh = self.refresh_token();
         self.inner.lock().unwrap().access_token = None;
-        self.write_state(json!({ "refreshTokenEnc": null, "email": null, "name": null, "fileId": null, "lastSyncedHash": null, "conflict": false, "lastError": null, "lastAction": null, "remoteModifiedTime": null }))?;
+        self.write_state(json!({ "refreshTokenEnc": null, "needsReconnect": null, "email": null, "name": null, "fileId": null, "lastSyncedHash": null, "conflict": false, "lastError": null, "lastAction": null, "remoteModifiedTime": null }))?;
         if let Some(token) = refresh {
             // Signed out on this PC regardless; say so if Google didn't confirm the revoke.
             // (400 means the token was already invalid, so there's nothing left to revoke.)
@@ -614,7 +619,7 @@ impl DriveSync {
         self.inner.lock().unwrap().access_token = None;
         let mut patch = json!({ "clientId": if id.is_empty() { Value::Null } else { json!(id) }, "clientSecretEnc": if secret.is_empty() { Value::Null } else { json!(platform::encrypt(secret)?) } });
         if changed {
-            for key in ["refreshTokenEnc", "email", "name", "fileId", "lastSyncedHash"] {
+            for key in ["refreshTokenEnc", "needsReconnect", "email", "name", "fileId", "lastSyncedHash"] {
                 patch[key] = Value::Null;
             }
         }
@@ -1176,6 +1181,24 @@ mod tests {
         for i in 0..8 {
             assert_eq!(disk[format!("setting-{i}")], json!(i));
         }
+    }
+
+    #[test]
+    fn lost_google_access_is_reported_until_connected_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let sync = DriveSync::new(dir.path().to_path_buf(), None, "test".into(), Arc::new(TestHost));
+        // A state written before 1.1.2: token gone, account and error kept, no flag.
+        sync.write_state(json!({ "email": "synthetic@example.test", "refreshTokenEnc": null, "lastError": "Google access was removed or expired. Connect Google Drive again." })).unwrap();
+        assert_eq!(sync.status()["needsReconnect"], json!(true));
+        // Disconnected on purpose: nothing to reconnect.
+        sync.write_state(json!({ "needsReconnect": null, "email": null, "lastError": null })).unwrap();
+        assert_eq!(sync.status()["needsReconnect"], json!(false));
+        // The flag written on invalid_grant.
+        sync.write_state(json!({ "needsReconnect": true })).unwrap();
+        assert_eq!(sync.status()["needsReconnect"], json!(true));
+        // Connected again (a token is saved): no longer reported.
+        sync.write_state(json!({ "refreshTokenEnc": "dpapi:x" })).unwrap();
+        assert_eq!(sync.status()["needsReconnect"], json!(false));
     }
 
     #[test]

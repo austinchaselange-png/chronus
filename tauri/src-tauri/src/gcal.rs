@@ -133,6 +133,9 @@ pub struct CalStatus {
     /// Epoch ms of the last successful fetch from Google.
     pub last_sync_at: Option<i64>,
     pub last_error: Option<String>,
+    /// Google stopped accepting the saved sign-in (expired or removed): the account is still
+    /// named but has no token. Survives a restart, unlike `last_error`.
+    pub needs_reconnect: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -597,6 +600,7 @@ impl GCal {
         CalStatus {
             configured: self.client().is_some(),
             connected: s.refresh_token.is_some(),
+            needs_reconnect: s.refresh_token.is_none() && s.email.is_some(),
             email: s.email,
             last_sync_at: self.with_cache(|c| c.fetched_at),
             last_error: self.last_error.lock().unwrap().clone(),

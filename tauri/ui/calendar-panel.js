@@ -607,6 +607,7 @@
         <li>In Google Cloud, use the project you made for Things 3 (or Drive sync), and <a href="#" data-url="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com">enable the Google Calendar API</a>.</li>
         <li>Under <a href="#" data-url="https://console.cloud.google.com/apis/credentials">Credentials</a>, open your <b>Desktop app</b> OAuth client (the Things 3 one works).</li>
         <li>Paste its client ID and secret here.</li>
+        <li>Under <a href="#" data-url="https://console.cloud.google.com/auth/audience">Audience</a>, choose <b>Publish app</b>. While it says “Testing”, Google signs you out after 7 days.</li>
       </ol>
       <label class="cal-field"><span>Client ID</span><input id="cal-cid" value="${esc(u.clientId)}" placeholder="1234-abc.apps.googleusercontent.com" spellcheck="false" autocomplete="off"></label>
       <label class="cal-field"><span>Client secret</span><input id="cal-secret" type="password" value="${esc(u.secret)}" placeholder="GOCSPX-…" autocomplete="off"></label>
@@ -619,7 +620,12 @@
       <p class="cal-fine">${u.busy ? 'Finish signing in in your browser, then come back here.' : 'Your browser opens Google’s sign-in page. Only “See your calendars” is requested.'}</p>
       <button class="cal-link" data-act="edit-client"${u.busy ? ' disabled' : ''}>Use a different client ID</button>`
         : '';
-    const e = u.err || st.lastError;
+    const e =
+      u.err ||
+      st.lastError ||
+      (st.needsReconnect
+        ? `Google stopped accepting the sign-in for ${st.email}, so Calendar can’t update. Connect again to see new events.`
+        : '');
     return `<div class="cal-setup">
       <div class="cal-setup-art"><img class="cal-gicon" src="assets/gcal-icon@2x.png" width="40" height="40" alt="" draggable="false"></div>
       <h2>Google Calendar</h2>

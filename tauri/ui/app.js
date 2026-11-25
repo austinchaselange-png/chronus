@@ -6639,8 +6639,12 @@ function driveWhen(iso) {
     ? `at ${then.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
     : `on ${then.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
 }
+// Google stopped accepting the saved sign-in (expired or removed): sync is off until it is
+// connected again. Said everywhere the sync state shows, not only in Settings (audit A-01).
+const DRIVE_RECONNECT_TEXT = 'Sync is off: Google Drive needs to be connected again';
 function driveStatusLine(s = driveStatus) {
-  if (!s?.connected) return { tone: 'off', text: 'Not connected' };
+  if (!s?.connected)
+    return s?.needsReconnect ? { tone: 'error', text: DRIVE_RECONNECT_TEXT } : { tone: 'off', text: 'Not connected' };
   if (s.busy) return { tone: 'busy', text: 'Syncing…' };
   if (s.conflict) return { tone: 'error', text: 'Paused — this computer and Google Drive both changed' };
   if (s.lastError) return { tone: 'error', text: s.lastError };
@@ -6669,7 +6673,9 @@ function driveSectionMarkup() {
     rows =
       settingsRow(
         `<span class="drive-account">${DRIVE_LOGO}<strong>Google Drive</strong></span>`,
-        'Keep this tracker in sync on every computer you use, through your Google account.',
+        s.needsReconnect
+          ? `<span class="drive-status" data-tone="error">${esc(DRIVE_RECONNECT_TEXT)}</span>`
+          : 'Keep this tracker in sync on every computer you use, through your Google account.',
         `<div class="inline">${s.bundledCredentials ? '' : '<button class="button" data-drive="setup">Change Client…</button>'}<button class="button primary" data-drive="connect" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Waiting for Google…' : 'Connect…'}</button></div>`,
       ) +
       (s.lastError
@@ -6684,7 +6690,7 @@ function driveSectionMarkup() {
   } else {
     rows = settingsRow(
       'Google OAuth client',
-      `<div class="drive-help">Chronus signs in with your own Google Cloud client, so no one else is involved.<ol><li>In <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Cloud</a>, enable the Google Drive API.</li><li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients</a>, create a <b>Desktop app</b> client.</li><li>Paste its client ID and secret here. Use the same client on each computer.</li></ol></div>`,
+      `<div class="drive-help">Chronus signs in with your own Google Cloud client, so no one else is involved.<ol><li>In <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Cloud</a>, enable the Google Drive API.</li><li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients</a>, create a <b>Desktop app</b> client.</li><li>Paste its client ID and secret here. Use the same client on each computer.</li><li>Under <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a>, choose <b>Publish app</b>. While it says “Testing”, Google signs you out after 7 days and sync stops.</li></ol></div>`,
       `<div class="drive-fields"><input type="text" id="drive-client-id" placeholder="Client ID (….apps.googleusercontent.com)" value="${esc(s.clientId || '')}" spellcheck="false" autocomplete="off"><input type="password" id="drive-client-secret" placeholder="Client secret" spellcheck="false" autocomplete="off"><div class="inline"><button class="button" data-drive="cancel-setup">Cancel</button><button class="button primary" data-drive="save-client">Save</button></div></div>`,
     );
   }
@@ -6695,10 +6701,12 @@ function refreshDriveIndicator() {
   if (indicator) {
     const line = driveStatusLine();
     if (driveStatus?.connected) indicator.dataset.sync = line.tone === 'off' ? 'ok' : line.tone;
+    else if (driveStatus?.needsReconnect) indicator.dataset.sync = 'error';
     else delete indicator.dataset.sync;
-    indicator.title = driveStatus?.connected
-      ? `${indicator.textContent} · Google Drive: ${line.text}`
-      : indicator.textContent;
+    indicator.title =
+      driveStatus?.connected || driveStatus?.needsReconnect
+        ? `${indicator.textContent} · Google Drive: ${line.text}`
+        : indicator.textContent;
   }
 }
 function refreshDriveUI() {
@@ -6712,10 +6720,37 @@ function refreshDriveUI() {
 }
 function setDriveStatus(next) {
   if (!next) return;
-  const wasConnected = driveStatus?.connected;
+  const wasConnected = driveStatus?.connected,
+    first = driveStatus === null || driveStatus === undefined;
   driveStatus = next;
   refreshDriveUI();
   if (next.connected && !wasConnected) scheduleDriveSync(1500);
+  // Lost while running, or found lost at launch: say so once, with the way back.
+  if (next.needsReconnect && (wasConnected || first)) notifyDriveReconnect();
+}
+// Once per launch. Waits for any other dialog: showing one closes the dialog before it.
+let driveReconnectNotified = false;
+function notifyDriveReconnect() {
+  if (driveReconnectNotified) return;
+  if (document.querySelector('#chrono-dialog, #note-sheet') || !document.body.classList.contains('ready')) {
+    setTimeout(notifyDriveReconnect, 5000);
+    return;
+  }
+  driveReconnectNotified = true;
+  const since = driveStatus?.lastSyncAt
+    ? ` since ${new Date(driveStatus.lastSyncAt).toLocaleDateString([], { month: 'long', day: 'numeric' })}`
+    : '';
+  showDialog({
+    title: 'Google Drive sync is off',
+    message: `Google stopped accepting Chronus’s sign-in (it expired or was removed), so this tracker hasn’t synced${since}. Your data on this computer is safe. Connect Google Drive again to sync.`,
+    tone: 'warning',
+    actions: [
+      { label: 'Later', value: false, role: 'cancel' },
+      { label: 'Open Sync Settings', value: true, role: 'default' },
+    ],
+  }).then(open => {
+    if (open && driveStatus?.needsReconnect) openSettings('sync');
+  });
 }
 function driveIdle() {
   return (
