@@ -101,7 +101,7 @@ pub async fn store_save_raw(handle: AppHandle, app: Shared<'_>, request: tauri::
 /// the stored days it doesn't hold, so a save, export or recovery point always has
 /// the whole history.
 pub(crate) fn with_stored_history(repo: &Mutex<Repository>, mut payload: Value) -> Res<Value> {
-    if let Some(stored) = lock_repo(&repo).stored()? {
+    if let Some(stored) = lock_repo(repo).stored()? {
         fill_missing_days(stored, &mut payload);
     }
     Ok(payload)
