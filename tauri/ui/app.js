@@ -4946,7 +4946,26 @@ function bindV3() {
     railSearch.addEventListener('blur', () => nav.setActive(null));
   }
   bindMoodButtons();
-  $('#tracker-scroll')?.addEventListener('scroll', closeMoodEditor, { passive: true });
+  // Scrolling closes the mood popover, but only scrolls the person makes (wheel, touch,
+  // the scrollbar, keys); the Timeline's own scroll to today just after launch closed a
+  // popover opened in that moment (audit 2026-11-24, A-11).
+  const trackerScroll = $('#tracker-scroll');
+  if (trackerScroll) {
+    let userScrollAt = 0;
+    const byUser = () => (userScrollAt = Date.now());
+    for (const type of ['wheel', 'touchmove', 'keydown'])
+      trackerScroll.addEventListener(type, byUser, { passive: true });
+    trackerScroll.addEventListener('pointerdown', event => event.target === trackerScroll && byUser(), {
+      passive: true,
+    });
+    trackerScroll.addEventListener(
+      'scroll',
+      () => {
+        if (Date.now() - userScrollAt < 1000) closeMoodEditor();
+      },
+      { passive: true },
+    );
+  }
   $('#jump-latest')?.addEventListener('click', () => {
     $('#tracker-scroll').scrollTop = $('#tracker-scroll').scrollHeight;
   });
