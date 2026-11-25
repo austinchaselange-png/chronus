@@ -419,6 +419,14 @@ await step(
   `const was = Boolean(state.preferences.compactNav); setPreference('compactNav', true); await new Promise(r => setTimeout(r, 400)); const labels = [...document.querySelectorAll('#sidebar .side-label')]; const sizes = [...new Set(labels.map(l => getComputedStyle(l).fontSize))], attr = document.body.dataset.compactNav; setPreference('compactNav', was); await new Promise(r => setTimeout(r, 400)); return JSON.stringify({ labels: labels.length, sizes, attr, width: innerWidth })`,
   v => JSON.parse(v).labels > 0 && JSON.parse(v).sizes.join() === '0px',
 );
+// Google stopped accepting the Drive sign-in: sync was off for 17 days with only "Not
+// connected" deep in Settings (audit 2026-11-24, A-01). It now shows in the sidebar's sync
+// icon and its tooltip, and a dialog says so once.
+await step(
+  'lost Google Drive access is shown outside Settings, once',
+  `await switchView('tracker'); const before = driveStatus; setDriveStatus({ connected: false, needsReconnect: true, lastSyncAt: '2026-11-07T14:13:10.192Z', lastError: 'Google access was removed or expired.' }); await new Promise(r => setTimeout(r, 300)); const indicator = document.querySelector('#save-state'); const dialog = document.querySelector('#chrono-dialog'); const out = { sync: indicator?.dataset.sync, tip: /needs to be connected again/.test(indicator?.title || ''), title: dialog?.querySelector('h2')?.textContent }; dialog?.querySelector('[data-dialog-index="0"]')?.click(); await new Promise(r => setTimeout(r, 300)); setDriveStatus({ connected: false, needsReconnect: true }); await new Promise(r => setTimeout(r, 300)); out.again = !!document.querySelector('#chrono-dialog'); driveStatus = before; refreshDriveIndicator(); return JSON.stringify(out)`,
+  v => v === JSON.stringify({ sync: 'error', tip: true, title: 'Google Drive sync is off', again: false }),
+);
 // Windows High Contrast: activity colours stay, and the selection gets a Highlight outline
 // (it was a box-shadow, which forced colours removes).
 await send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }] });
