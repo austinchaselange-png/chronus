@@ -50,6 +50,18 @@ pub fn wait(app: &App, limit: Duration, mut pump: impl FnMut()) -> bool {
     true
 }
 
+/// True unless `event` was already seen in the last second.
+fn first_in_a_while(event: &str) -> bool {
+    use std::sync::Mutex;
+    static LAST: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    let now = std::time::Instant::now();
+    let repeat =
+        last.as_ref().is_some_and(|(seen, at)| seen == event && now.duration_since(*at) < Duration::from_secs(1));
+    *last = Some((event.to_string(), now));
+    !repeat
+}
+
 #[cfg(windows)]
 pub fn install(handle: &AppHandle, window: &tauri::WebviewWindow) {
     use windows_sys::Win32::System::Power::RegisterSuspendResumeNotification;
@@ -101,7 +113,9 @@ unsafe extern "system" fn subclass_proc(
                 PBT_APMPOWERSTATUSCHANGE => Some("power source or battery changed"),
                 _ => None,
             };
-            if let Some(what) = what {
+            // Windows often sends the same event twice (once for the registration, once as the
+            // broadcast to top-level windows): log it once (audit 2026-11-24, A-09).
+            if let Some(what) = what.filter(|what| first_in_a_while(what)) {
                 app.log(&format!("power: {what}"));
             }
             DefSubclassProc(hwnd, msg, wparam, lparam)
@@ -146,6 +160,14 @@ unsafe extern "system" fn subclass_proc(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_repeated_power_event_is_logged_once() {
+        assert!(super::first_in_a_while("test: resumed"));
+        assert!(!super::first_in_a_while("test: resumed"), "the duplicate within a second");
+        assert!(super::first_in_a_while("test: suspending"), "another event");
+        assert!(super::first_in_a_while("test: resumed"), "after another event, it counts again");
+    }
+
     use super::*;
 
     #[test]
