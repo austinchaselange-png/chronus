@@ -502,6 +502,11 @@ impl CheckedTracker {
 pub struct Comparison {
     pub slot_changes: u64,
     pub secondary_slot_changes: u64,
+    /// Half-hours that lost their secondary activity.
+    pub secondary_removed: u64,
+    /// Half-hours whose company ("with Family") changed, and how many of those lost it.
+    pub with_changes: u64,
+    pub with_removed: u64,
     pub note_changes: u64,
     pub planned_changes: u64,
     pub notes_removed: u64,
@@ -570,9 +575,22 @@ pub fn compare_payloads(before: &Value, after: &Value) -> Comparison {
                     }
                 }
             }
-            if !strict_eq(&field(old_day, "secondarySlots", slot), &field(new_day, "secondarySlots", slot)) {
+            let (old_secondary, new_secondary) =
+                (field(old_day, "secondarySlots", slot), field(new_day, "secondarySlots", slot));
+            if !strict_eq(&old_secondary, &new_secondary) {
                 c.secondary_slot_changes += 1;
                 touched = true;
+                if truthy(Some(&old_secondary)) && !truthy(Some(&new_secondary)) {
+                    c.secondary_removed += 1;
+                }
+            }
+            let (old_with, new_with) = (field(old_day, "withSlots", slot), field(new_day, "withSlots", slot));
+            if !strict_eq(&old_with, &new_with) {
+                c.with_changes += 1;
+                touched = true;
+                if truthy(Some(&old_with)) && !truthy(Some(&new_with)) {
+                    c.with_removed += 1;
+                }
             }
             let (old_note, new_note) = (field(old_day, "notes", slot), field(new_day, "notes", slot));
             if !strict_eq(&old_note, &new_note) {
@@ -607,6 +625,17 @@ pub fn compare_payloads(before: &Value, after: &Value) -> Comparison {
     if c.planned_removed >= 12 {
         c.warnings.push(format!("{} planned blocks would be cleared.", c.planned_removed));
     }
+    // Secondary activities, like primary ones: two days' worth changed, or a day's worth
+    // cleared, asks first (audit 2026-11-24, A-12).
+    if c.secondary_removed >= 48 {
+        c.warnings.push(format!("Secondary activities would be removed from {} half-hours.", c.secondary_removed));
+    } else if c.secondary_slot_changes > 96 {
+        c.warnings.push(format!("{} secondary activity blocks changed.", c.secondary_slot_changes));
+    }
+    // A day's worth of "with" cleared at once is worth a recovery point, like notes and plans.
+    if c.with_removed >= 48 {
+        c.warnings.push(format!("Company would be removed from {} half-hours.", c.with_removed));
+    }
     c.previous_total = old_summary.assigned_blocks;
     c.next_total = new_summary.assigned_blocks;
     let categories = |p: &Value| match p.get("categories") {
@@ -614,7 +643,7 @@ pub fn compare_payloads(before: &Value, after: &Value) -> Comparison {
         _ => "[]".to_string(),
     };
     c.category_changes = categories(before) != categories(after);
-    c.changed_values = c.slot_changes + c.secondary_slot_changes + c.note_changes + c.planned_changes;
+    c.changed_values = c.slot_changes + c.secondary_slot_changes + c.with_changes + c.note_changes + c.planned_changes;
     let (prev, next) = (c.previous_total as i64, c.next_total as i64);
     if prev > 0 && (next - prev).abs() > 96.max((prev as f64 * 0.5).ceil() as i64) {
         c.warnings.push(format!("Tracked time would change from {prev} to {next} blocks."));
@@ -662,7 +691,10 @@ pub fn describe_changes(before: &Value, after: &Value) -> Value {
         let mut moved: HashMap<String, i64> = HashMap::new();
         for i in 0..SLOT_COUNT {
             let (sa, sb) = (at(a, "slots", i), at(b, "slots", i));
-            if !strict_eq(&sa, &sb) || !strict_eq(&at(a, "secondarySlots", i), &at(b, "secondarySlots", i)) {
+            if !strict_eq(&sa, &sb)
+                || !strict_eq(&at(a, "secondarySlots", i), &at(b, "secondarySlots", i))
+                || !strict_eq(&at(a, "withSlots", i), &at(b, "withSlots", i))
+            {
                 changed += 1;
             }
             if !strict_eq(&sa, &sb) {
@@ -1034,5 +1066,93 @@ mod load_window_tests {
         let days = page["days"].as_array().unwrap();
         assert_eq!(days.len(), 2);
         assert!(days.iter().all(|d| d["slots"][0] == "4c"));
+    }
+}
+
+#[cfg(test)]
+mod company_change_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn days(with: Option<&str>) -> Value {
+        let dates = ["2026-11-02", "2026-11-03"];
+        json!({ "days": dates.iter().map(|d| json!({
+            "date": d,
+            "slots": vec![json!("M"); SLOT_COUNT],
+            "withSlots": vec![with.map_or(Value::Null, |w| json!(w)); SLOT_COUNT],
+        })).collect::<Vec<_>>() })
+    }
+
+    #[test]
+    fn clearing_a_lot_of_company_asks_first_and_shows_in_what_changed() {
+        let (before, after) = (days(Some("FA")), days(None));
+        let c = compare_payloads(&before, &after);
+        assert_eq!((c.with_changes, c.with_removed), (96, 96));
+        assert_eq!(c.slot_changes, 0, "the activities themselves are untouched");
+        assert!(c.requires_confirmation, "{:?}", c.warnings);
+        assert!(c.warnings.iter().any(|w| w.contains("Company would be removed from 96")));
+        assert_eq!(c.changed_values, 96);
+        let diff = describe_changes(&before, &after);
+        assert!(diff.to_string().contains("2026-11-02"), "the days with changed company are listed: {diff}");
+    }
+
+    #[test]
+    fn a_little_company_change_saves_without_asking() {
+        let before = days(None);
+        let mut after = days(None);
+        after["days"][0]["withSlots"][20] = json!("F");
+        let c = compare_payloads(&before, &after);
+        assert_eq!((c.with_changes, c.with_removed), (1, 0));
+        assert!(!c.requires_confirmation);
+    }
+}
+
+#[cfg(test)]
+mod secondary_change_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn days(secondary: Option<&str>, count: usize) -> Value {
+        let dates = ["2026-11-02", "2026-11-03"];
+        json!({ "days": dates.iter().map(|d| {
+            let mut second = vec![Value::Null; SLOT_COUNT];
+            for slot in second.iter_mut().take(count) {
+                *slot = secondary.map_or(Value::Null, |s| json!(s));
+            }
+            json!({ "date": d, "slots": vec![json!("M"); SLOT_COUNT], "secondarySlots": second })
+        }).collect::<Vec<_>>() })
+    }
+
+    #[test]
+    fn clearing_a_lot_of_secondary_activity_asks_first() {
+        let c = compare_payloads(&days(Some("R"), SLOT_COUNT), &days(None, SLOT_COUNT));
+        assert_eq!((c.secondary_slot_changes, c.secondary_removed), (96, 96));
+        assert!(c.requires_confirmation, "{:?}", c.warnings);
+        assert!(c.warnings.iter().any(|w| w.contains("Secondary activities would be removed from 96")));
+    }
+
+    #[test]
+    fn swapping_a_lot_of_secondary_activity_asks_first() {
+        // 96 changed over two days saves as is; a third day makes 144, which asks.
+        let c = compare_payloads(&days(Some("R"), SLOT_COUNT), &days(Some("S"), SLOT_COUNT));
+        assert_eq!((c.secondary_slot_changes, c.secondary_removed), (96, 0));
+        assert!(!c.requires_confirmation, "{:?}", c.warnings);
+        let mut before = days(Some("R"), SLOT_COUNT);
+        let mut after = days(Some("S"), SLOT_COUNT);
+        let extra = json!({ "date": "2026-11-04", "slots": vec![json!("M"); SLOT_COUNT], "secondarySlots": vec![json!("R"); SLOT_COUNT] });
+        before["days"].as_array_mut().unwrap().push(extra.clone());
+        let mut extra_after = extra;
+        extra_after["secondarySlots"] = json!(vec![json!("S"); SLOT_COUNT]);
+        after["days"].as_array_mut().unwrap().push(extra_after);
+        let c = compare_payloads(&before, &after);
+        assert!(c.requires_confirmation, "{:?}", c.warnings);
+        assert!(c.warnings.iter().any(|w| w.contains("144 secondary activity blocks changed")));
+    }
+
+    #[test]
+    fn a_little_secondary_change_saves_without_asking() {
+        let c = compare_payloads(&days(Some("R"), 4), &days(None, 4));
+        assert_eq!(c.secondary_removed, 8);
+        assert!(!c.requires_confirmation);
     }
 }

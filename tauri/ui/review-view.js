@@ -70,8 +70,8 @@ function renderPeriodReview() {
   const title =
     reviewOffset === 0 ? 'This ' + mode : reviewOffset === -1 ? 'Last ' + mode : -reviewOffset + ' ' + mode + 's ago';
   const vs = reviewOffset === 0 ? 'the same days last ' + mode : 'the ' + mode + ' before';
-  const col = code => uiColor(cat(code)?.color) || '#8e8e93',
-    name = code => esc(cat(code)?.name || code);
+  const col = reviewColor,
+    name = key => esc(reviewName(key));
   const rows = [...counts.entries()].sort((a, b) => b[1] - a[1]);
   const Cap = mode === 'month' ? 'Month' : 'Year';
   const head =
@@ -264,12 +264,33 @@ function reviewWeek(offset = reviewOffset) {
   });
   return { dates, days: state.days.filter(d => d.date >= dates[0] && d.date <= dates[6] && d.date <= localDateKey()) };
 }
+// Hours per activity as reports show it: time with someone ("Meals with Family") is its own
+// activity, while second-activity time stays with the main one (analysis.js).
+// With fewer than three goals the card has room to say what goals do, and where to add one.
+function reviewGoalsHint() {
+  const goals = state.goals || {},
+    count =
+      (goals.groupTargets || []).filter(g => g.weeklyHours > 0).length +
+      (goals.activityTargets || []).filter(g => g.hours > 0).length;
+  if (count >= 3) return '';
+  return (
+    '<div class="rv-goals-hint"><span class="rv-goals-icon" aria-hidden="true">' +
+    icon('target', 16) +
+    '</span><p>Give any activity or group a weekly target and its progress shows up here.</p><button type="button" class="button" data-review-goals>Add a Goal…</button></div>'
+  );
+}
 function reviewCounts(days) {
   const counts = new Map();
   for (const d of Core.realizedDays(days))
-    for (const v of d.slots) if (v && v !== 'X') counts.set(v, (counts.get(v) || 0) + 0.5);
+    for (let i = 0; i < d.slots.length; i++) {
+      const key = Analysis.activityKey(d, i);
+      if (key) counts.set(key, (counts.get(key) || 0) + 0.5);
+    }
   return counts;
 }
+const reviewActivity = key => Analysis.keyCategory(key, state.categories, '#8e8e93');
+const reviewColor = key => uiColor(reviewActivity(key).color) || '#8e8e93';
+const reviewName = key => reviewActivity(key).name;
 function renderReviewV3() {
   if (reviewMode !== 'week') return renderPeriodReview();
   const { dates, days } = reviewWeek(),
@@ -296,8 +317,8 @@ function renderReviewV3() {
       )
     : 0;
   const rows = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  const col = code => uiColor(cat(code)?.color) || '#8e8e93',
-    name = code => esc(cat(code)?.name || code);
+  const col = reviewColor,
+    name = key => esc(reviewName(key));
   const bar = rows.length
     ? '<div class="rv-weekbar">' +
       rows
@@ -454,6 +475,7 @@ function renderReviewV3() {
     '<section class="panel rv-goals"><div class="panel-head"><h2>Goals</h2><span class="panel-meta">this week</span></div>' +
     groupGoalRows(report.counts, days.length ? [...days, ...Array(7 - days.length).fill(days[0])] : days) +
     activityGoalRows(report.counts, Array(7).fill(0)) +
+    reviewGoalsHint() +
     '</section></div></div>' +
     '<section class="panel rv-top"><div class="panel-head"><h2>Top activities</h2><span class="panel-meta">change vs ' +
     (reviewOffset === 0 ? 'the same days last week' : 'the week before') +
@@ -490,6 +512,7 @@ function bindReview() {
       }),
   );
   document.getElementById('review-export')?.addEventListener('click', exportReviewPNG);
+  document.querySelector('[data-review-goals]')?.addEventListener('click', () => openSettings('goals'));
 }
 // A summary card drawn on a canvas: title, total, the week bar and top activities.
 async function exportReviewPNG() {
@@ -534,7 +557,7 @@ async function exportReviewPNG() {
   const bw = W - 168;
   for (const [code, h] of rows) {
     const w = Math.max(3, (h / (total || 1)) * bw);
-    g.fillStyle = uiColor(cat(code)?.color) || '#8e8e93';
+    g.fillStyle = reviewColor(code);
     g.beginPath();
     g.roundRect(x, 300, Math.max(1, w - 4), 22, 6);
     g.fill();
@@ -543,13 +566,13 @@ async function exportReviewPNG() {
   rows.slice(0, 6).forEach(([code, h], i) => {
     const cx = 84 + (i % 2) * 520,
       cy = 380 + Math.floor(i / 2) * 58;
-    g.fillStyle = uiColor(cat(code)?.color) || '#8e8e93';
+    g.fillStyle = reviewColor(code);
     g.beginPath();
     g.roundRect(cx, cy - 18, 20, 20, 6);
     g.fill();
     g.fillStyle = fg;
     g.font = '500 28px "Segoe UI", system-ui';
-    g.fillText((cat(code)?.name || code).slice(0, 26), cx + 34, cy);
+    g.fillText(reviewName(code).slice(0, 26), cx + 34, cy);
     g.fillStyle = sub;
     g.font = '600 28px "Segoe UI", system-ui';
     g.textAlign = 'right';

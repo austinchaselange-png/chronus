@@ -233,6 +233,24 @@
     if (start == null) return null; // no time: not something to log
     if (end - start < 15) return { error: `“${segment.trim()}” is shorter than a quarter of an hour.` };
     if (end - start > 24 * 60) return { error: `“${segment.trim()}” is longer than a day.` };
+    // "dinner with family": the activity it was shared with (Family) is company, not part of
+    // the activity's name. It only counts when it names an activity other than the main one.
+    let company = null;
+    const withMatch = /\bwith\s+(.+)$/i.exec(text);
+    if (withMatch) {
+      const head = text.slice(0, withMatch.index),
+        main = matchActivity(head, ctx.categories),
+        live = ctx.categories.filter(c => c.active !== false && c.code !== 'X'),
+        said = withMatch[1].trim(),
+        target =
+          root.ChronoWith?.fromNote(`with ${said}`, live, main?.code) ||
+          matchActivity(said.replace(/^(?:my|the|our)\s+/, ''), live)?.code ||
+          null;
+      if (main && target && target !== main.code) {
+        company = target;
+        text = head;
+      }
+    }
     const category = matchActivity(text, ctx.categories);
     if (!category) {
       const what = text.replace(/\s+/g, ' ').trim();
@@ -260,7 +278,16 @@
     }
     if (!cells.length) return { error: `“${segment.trim()}” doesn’t cover a half-hour.` };
     return {
-      entry: { code: category.code, name: category.name, startDate: date, start, end, cells, text: segment.trim() },
+      entry: {
+        code: category.code,
+        name: category.name,
+        with: company,
+        startDate: date,
+        start,
+        end,
+        cells,
+        text: segment.trim(),
+      },
     };
   }
 
@@ -303,11 +330,18 @@
   };
   let current = null;
 
+  // "Family" for the code of the activity an entry was shared with.
+  const withNameOf = code =>
+    typeof withName === 'function' ? withName(code) : root.ChronoWith?.short(cat(code)?.name || code) || code;
+
   function preview(box, search) {
     box.querySelector('.ql-nl')?.remove();
     current = null;
     if (!on() || !box.querySelector('.ql-title')?.textContent.startsWith('Quick log')) return;
-    const result = parse(search.value, { categories: state.categories, today: localDateKey() });
+    const result = parse(search.value, {
+      categories: state.categories,
+      today: localDateKey(),
+    });
     if (!result.looksLikeTimes) return;
     current = result;
     const nowKey = localDateKey(),
@@ -325,7 +359,7 @@
             : e.startDate === addDays(nowKey, -1)
               ? 'Yesterday '
               : `${new Date(`${e.startDate}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} `;
-        return `<div class="ql-nl-row"><i style="background:${typeof uiColor === 'function' ? uiColor(cat(e.code)?.color) : '#888'}"></i><span>${esc(day)}${clock(e.start)} – ${clock(e.end)}</span><b>${esc(e.name)}</b>${future ? '<small>planned</small>' : ''}${replaced ? `<small>replaces ${replaced / 2} h</small>` : ''}</div>`;
+        return `<div class="ql-nl-row"><i style="background:${typeof uiColor === 'function' ? uiColor(cat(e.code)?.color) : '#888'}"></i><span>${esc(day)}${clock(e.start)} – ${clock(e.end)}</span><b>${esc(e.name)}${e.with ? `<em> with ${esc(withNameOf(e.with))}</em>` : ''}</b>${future ? '<small>planned</small>' : ''}${replaced ? `<small>replaces ${replaced / 2} h</small>` : ''}</div>`;
       })
       .join('');
     const errors = result.errors.map(t => `<div class="ql-nl-error">${esc(t)}</div>`).join('');
@@ -347,6 +381,7 @@
       for (const c of e.cells)
         plan.set(`${c.date}|${c.index}`, {
           code: e.code,
+          with: e.with || null,
           planned: c.date > nowKey || (c.date === nowKey && c.index > nowSlot),
         });
     const keys = [...plan.keys()].filter(k => dayByDate(k.split('|')[0]));
@@ -362,12 +397,15 @@
           const p = plan.get(k);
           day.slots[index] = p.code;
           Core.ensureSecondarySlots(day)[index] = null;
+          Core.setWith(day, index, p.with);
           day.planned[index] = p.planned;
         }
       },
     });
     for (const e of current.entries) Core.updateRecent?.(state, e.code);
-    toast(`Logged ${current.entries.map(e => e.name).join(', ')} (${changes.length / 2} h)`);
+    toast(
+      `Logged ${current.entries.map(e => (e.with ? `${e.name} with ${withNameOf(e.with)}` : e.name)).join(', ')} (${changes.length / 2} h)`,
+    );
     if (typeof render === 'function') render();
     return true;
   }

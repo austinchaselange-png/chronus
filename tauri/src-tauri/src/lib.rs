@@ -49,6 +49,38 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 
 const INITIAL_DATA: &str = include_str!("../../ui/data/initial-data.json");
 
+/// Locks a mutex even when a panic elsewhere poisoned it. Every value these locks guard
+/// is whole between statements, so the data is still good; before this, one panic while
+/// the tracker's lock was held made every later save fail until Chronus restarted (audit
+/// 2026-11-24, A-05; release audit M-02). The poison is cleared, so it's handled once.
+pub(crate) trait LockExt<T> {
+    fn lock_ok(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T> LockExt<T> for Mutex<T> {
+    fn lock_ok(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(|poisoned| {
+            self.clear_poison();
+            poisoned.into_inner()
+        })
+    }
+}
+
+/// The tracker's lock. After a panic it also drops the repository's in-memory copies of
+/// the stored tracker and the recovery index, which a panic mid-save may have left behind
+/// the file on disk; both are read again from disk.
+pub(crate) fn lock_repo(repo: &Mutex<Repository>) -> std::sync::MutexGuard<'_, Repository> {
+    match repo.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            repo.clear_poison();
+            let mut guard = poisoned.into_inner();
+            guard.forget_cached();
+            guard
+        }
+    }
+}
+
 pub struct App {
     data_dir: PathBuf,
     isolated: bool,
@@ -189,13 +221,13 @@ fn migrate_legacy_store(app: &App) -> Res<()> {
         .map(|name| base.join(name).join("time-tracker.json"))
         .find(|candidate| *candidate != app.store_path() && candidate.exists());
     if let Some(source) = source {
-        app.repo.lock().unwrap().migrate_from(&source)?;
+        lock_repo(&app.repo).migrate_from(&source)?;
     }
     Ok(())
 }
 
 fn prompt_for_recovery(app: &App, load_error: &str) -> Res<bool> {
-    let mut repo = app.repo.lock().unwrap();
+    let mut repo = lock_repo(&app.repo);
     let available: Vec<Value> =
         repo.list_revisions(usize::MAX).into_iter().filter(|r| r["valid"] == json!(true)).collect();
     let backups = app.backups_path();
@@ -242,16 +274,38 @@ fn prompt_for_recovery(app: &App, load_error: &str) -> Res<bool> {
     }
 }
 
-/// Keeps startup.log to this launch: everything before this process's
-/// `launch pid=` line belongs to earlier runs.
-fn trim_log_to_launch(path: &std::path::Path, pid: u32) {
-    let Ok(text) = fs::read_to_string(path) else { return };
-    let marker = format!(" launch pid={pid} ");
-    let Some(at) = text.rfind(&marker) else { return };
+/// Written when Chronus ends normally. A previous run whose log lacks it crashed, was
+/// ended by force or lost power.
+pub(crate) const CLEAN_EXIT: &str = "exit: clean";
+/// How much of the earlier runs' log `startup.prev.log` keeps.
+const PREV_LOG_LIMIT: usize = 256 * 1024;
+
+/// Keeps startup.log to this launch and moves what came before it (earlier runs) to
+/// startup.prev.log, so the log of a run that crashed survives the next start (audit
+/// 2026-11-21, H-01). Returns whether the last run that really started (logged
+/// "instance lock acquired") ended cleanly, or None if there is no such run.
+fn trim_log_to_launch(path: &std::path::Path, pid: u32) -> Option<bool> {
+    let text = fs::read_to_string(path).ok()?;
+    let at = text.rfind(&format!(" launch pid={pid} "))?;
     let start = text[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    if start > 0 {
-        let _ = fs::write(path, &text[start..]);
+    if start == 0 {
+        return None;
     }
+    let earlier = &text[..start];
+    // The last PREV_LOG_LIMIT bytes, from a line start.
+    let mut cut = earlier.len().saturating_sub(PREV_LOG_LIMIT);
+    while !earlier.is_char_boundary(cut) {
+        cut += 1;
+    }
+    if cut > 0 {
+        cut = earlier[cut..].find('\n').map_or(earlier.len(), |i| cut + i + 1);
+    }
+    let previous = &earlier[cut..];
+    let _ = fs::write(path.with_file_name("startup.prev.log"), previous);
+    let _ = fs::write(path, &text[start..]);
+    // A second copy turned away by the one-copy rule logs only its launch line.
+    let ran = previous.rfind(" instance lock acquired")?;
+    Some(previous[ran..].contains(CLEAN_EXIT))
 }
 
 fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWindow> {
@@ -329,8 +383,9 @@ pub fn run() {
         log_path,
     });
     app.log(&format!(
-        "launch pid={} chrono={version} argv={:?}",
+        "launch pid={} chrono={version} commit={} argv={:?}",
         std::process::id(),
+        env!("CHRONO_COMMIT"),
         std::env::args().skip(1).collect::<Vec<_>>()
     ));
     // Copies kept by failed saves (F-01): diagnostic for a day, then they only take space.
@@ -407,8 +462,13 @@ pub fn run() {
             if std::env::args().any(|arg| arg == "--quit") {
                 std::process::exit(0);
             }
-            trim_log_to_launch(&app.log_path, std::process::id());
+            let previous_clean = trim_log_to_launch(&app.log_path, std::process::id());
             app.log("instance lock acquired");
+            if previous_clean == Some(false) {
+                app.log(
+                    "the previous run did not exit cleanly (crash, forced end or power loss); see startup.prev.log",
+                );
+            }
             match tray::create(tauri_app.handle()) {
                 Ok(()) => app.tray_ok.store(true, Ordering::SeqCst),
                 Err(e) => app.log(&format!("tray icon unavailable, so closing the window quits: {e}")),
@@ -433,8 +493,8 @@ pub fn run() {
             });
             tauri_app.manage(Arc::new(folder_sync::FolderSync::new(&app.data_dir, folder_host)));
             tauri_app.manage(activity_sense::Sense::start(app.data_dir.clone(), app.isolated));
-            let loaded = migrate_legacy_store(&app)
-                .and_then(|_| app.repo.lock().unwrap().load().map(|_| ()).map_err(Into::into));
+            let loaded =
+                migrate_legacy_store(&app).and_then(|_| lock_repo(&app.repo).load().map(|_| ()).map_err(Into::into));
             if let Err(error) = loaded {
                 match prompt_for_recovery(&app, &error.to_string()) {
                     Ok(true) => {}
@@ -466,7 +526,7 @@ pub fn run() {
             let indexer = app.clone();
             std::thread::spawn(move || {
                 let index = Repository::scan_index(&indexer.backups_path());
-                indexer.repo.lock().unwrap().install_index(index);
+                lock_repo(&indexer.repo).install_index(index);
             });
             // Diagnostics: CHRONO_TRACE_MAIN_THREAD=1 logs every main-thread stall over 40 ms.
             if std::env::var("CHRONO_TRACE_MAIN_THREAD").as_deref() == Ok("1") {
@@ -641,6 +701,9 @@ pub fn run() {
     };
     let exit_app = app.clone();
     tauri_app.run(move |handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            exit_app.log(CLEAN_EXIT);
+        }
         // Chronus is being ended some way other than Quit (F-02): run the same
         // save-before-close handshake first. Quit, and a close the page approved, pass.
         if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
@@ -654,4 +717,55 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::{trim_log_to_launch, CLEAN_EXIT};
+
+    fn run(text: &str) -> (Option<bool>, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("startup.log");
+        std::fs::write(&log, text).unwrap();
+        let clean = trim_log_to_launch(&log, 30);
+        let now = std::fs::read_to_string(&log).unwrap();
+        let prev = std::fs::read_to_string(dir.path().join("startup.prev.log")).unwrap_or_default();
+        (clean, now, prev)
+    }
+
+    #[test]
+    fn a_run_that_crashed_is_kept_and_reported() {
+        let (clean, now, prev) = run(
+            "t launch pid=10 chrono=1.1.1 argv=[]\nt instance lock acquired\nt power: resumed\nt launch pid=30 chrono=1.1.1 argv=[]\n",
+        );
+        assert_eq!(clean, Some(false));
+        assert_eq!(now, "t launch pid=30 chrono=1.1.1 argv=[]\n");
+        assert!(prev.contains("power: resumed") && prev.contains("pid=10"));
+    }
+
+    #[test]
+    fn a_clean_exit_is_recognised_even_after_a_turned_away_copy() {
+        // pid 20 was a second copy the one-copy rule turned away while pid 10 ran.
+        let (clean, _, prev) = run(&format!(
+            "t launch pid=10 chrono=1.1.1 argv=[]\nt instance lock acquired\nt launch pid=20 chrono=1.1.1 argv=[]\nt {CLEAN_EXIT}\nt launch pid=30 chrono=1.1.1 argv=[]\n"
+        ));
+        assert_eq!(clean, Some(true));
+        assert!(prev.contains("pid=20"));
+    }
+
+    #[test]
+    fn a_first_launch_has_nothing_to_report() {
+        let (clean, now, prev) = run("t launch pid=30 chrono=1.1.1 argv=[]\n");
+        assert_eq!(clean, None);
+        assert_eq!(now, "t launch pid=30 chrono=1.1.1 argv=[]\n");
+        assert!(prev.is_empty());
+    }
+
+    #[test]
+    fn the_previous_log_is_capped_at_a_line_start() {
+        let long = "t ünïcode filler line\n".repeat(20_000);
+        let (_, _, prev) = run(&format!("t launch pid=10 x\nt instance lock acquired\n{long}t launch pid=30 x\n"));
+        assert!(prev.len() <= super::PREV_LOG_LIMIT);
+        assert!(prev.starts_with("t ünïcode"));
+    }
 }

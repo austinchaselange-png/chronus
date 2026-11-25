@@ -10,6 +10,7 @@
 //! The last events seen are kept in `calendar-cache.json` so the panel opens
 //! instantly and works offline; disconnecting deletes it.
 
+use crate::LockExt;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -133,6 +134,9 @@ pub struct CalStatus {
     /// Epoch ms of the last successful fetch from Google.
     pub last_sync_at: Option<i64>,
     pub last_error: Option<String>,
+    /// Google stopped accepting the saved sign-in (expired or removed): the account is still
+    /// named but has no token. Survives a restart, unlike `last_error`.
+    pub needs_reconnect: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -494,7 +498,7 @@ impl GCal {
     // ---------- secrets ----------
 
     fn load(&self) -> Stored {
-        let mut slot = self.stored.lock().unwrap();
+        let mut slot = self.stored.lock_ok();
         if slot.is_none() {
             let s = std::fs::read_to_string(&self.account_path)
                 .ok()
@@ -516,7 +520,7 @@ impl GCal {
             .map_err(|e| err("storage", format!("Couldn't protect the calendar sign-in: {e}")))?;
         write_atomic(&self.account_path, sealed.as_bytes())
             .map_err(|e| err("storage", format!("Couldn't save the calendar sign-in: {e}")))?;
-        *self.stored.lock().unwrap() = Some(s);
+        *self.stored.lock_ok() = Some(s);
         Ok(())
     }
 
@@ -529,7 +533,7 @@ impl GCal {
     /// cache lock, the same locks under which a fetch checks the generation before
     /// it stores anything, so a fetch for the old account can never store after this.
     fn new_account_gen(&self) {
-        let mut access = self.access.lock().unwrap();
+        let mut access = self.access.lock_ok();
         self.account_gen.fetch_add(1, Ordering::AcqRel);
         *access = None;
         drop(access);
@@ -550,7 +554,7 @@ impl GCal {
     // ---------- cache ----------
 
     fn with_cache<T>(&self, f: impl FnOnce(&mut Cache) -> T) -> T {
-        let mut slot = self.cache.lock().unwrap();
+        let mut slot = self.cache.lock_ok();
         if slot.is_none() {
             // 1.0.3 encrypts the cache (event titles, notes and places are personal); older plain files still read.
             let mut cache: Cache = std::fs::read(&self.cache_path)
@@ -597,9 +601,10 @@ impl GCal {
         CalStatus {
             configured: self.client().is_some(),
             connected: s.refresh_token.is_some(),
+            needs_reconnect: s.refresh_token.is_none() && s.email.is_some(),
             email: s.email,
             last_sync_at: self.with_cache(|c| c.fetched_at),
-            last_error: self.last_error.lock().unwrap().clone(),
+            last_error: self.last_error.lock_ok().clone(),
         }
     }
 
@@ -686,7 +691,7 @@ impl GCal {
             s.email = email;
         })?;
         self.save_cache();
-        *self.last_error.lock().unwrap() = None;
+        *self.last_error.lock_ok() = None;
         Ok(self.status())
     }
 
@@ -713,7 +718,7 @@ impl GCal {
         if let Err(e) = removed {
             problems.push(format!("the saved events couldn't be deleted from {} ({e})", self.cache_path.display()));
         }
-        *self.last_error.lock().unwrap() =
+        *self.last_error.lock_ok() =
             (!problems.is_empty()).then(|| format!("Disconnected on this PC, but {}.", problems.join(", and ")));
         Ok(self.status())
     }
@@ -722,7 +727,7 @@ impl GCal {
     fn set_access(&self, gen: u64, resp: &Value) -> bool {
         let token = resp["access_token"].as_str().unwrap_or_default().to_string();
         let expires = resp["expires_in"].as_u64().unwrap_or(3000);
-        let mut access = self.access.lock().unwrap();
+        let mut access = self.access.lock_ok();
         if gen != self.account_gen.load(Ordering::Acquire) {
             return false;
         }
@@ -731,7 +736,7 @@ impl GCal {
     }
 
     fn token(&self) -> Res<String> {
-        if let Some(a) = self.access.lock().unwrap().as_ref() {
+        if let Some(a) = self.access.lock_ok().as_ref() {
             if a.expires > Instant::now() {
                 return Ok(a.token.clone());
             }
@@ -797,11 +802,11 @@ impl GCal {
 
     /// Forgets the cached access token, so the next request refreshes it.
     fn drop_access(&self) {
-        *self.access.lock().unwrap() = None;
+        *self.access.lock_ok() = None;
     }
 
     fn remember_error<T>(&self, r: &Res<T>) {
-        *self.last_error.lock().unwrap() = r.as_ref().err().and_then(|e| e["message"].as_str().map(str::to_string));
+        *self.last_error.lock_ok() = r.as_ref().err().and_then(|e| e["message"].as_str().map(str::to_string));
     }
 
     // ---------- calendars ----------
@@ -908,7 +913,7 @@ impl GCal {
         match fresh {
             Ok((events, failed)) => {
                 if let Some(e) = &failed {
-                    *self.last_error.lock().unwrap() =
+                    *self.last_error.lock_ok() =
                         e["message"].as_str().map(|m| format!("Some calendars couldn't be updated: {m}"));
                 }
                 Ok(EventsResult {
@@ -1256,7 +1261,7 @@ mod tests {
             !g.set_access(old, &json!({ "access_token": "old-token", "expires_in": 3600 })),
             "the old account's token is not cached"
         );
-        assert!(g.access.lock().unwrap().is_none());
+        assert!(g.access.lock_ok().is_none());
         assert!(!dir.join("calendar-cache.json").exists());
         let _ = std::fs::remove_dir_all(dir);
     }

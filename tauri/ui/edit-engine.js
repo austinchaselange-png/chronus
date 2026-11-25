@@ -11,7 +11,7 @@
   'use strict';
 
   const SLOT_COUNT = 48;
-  const FIELDS = ['slot', 'secondarySlot', 'note', 'planned', 'plan', 'project'];
+  const FIELDS = ['slot', 'secondarySlot', 'note', 'planned', 'plan', 'project', 'with'];
 
   // What one half-hour cell holds, read the same way before and after an edit.
   function cellState(day, index) {
@@ -22,12 +22,13 @@
       planned: Boolean(day.planned?.[index]),
       plan: day.plan?.[index] ?? null,
       project: day.projects?.[index] ?? null,
+      with: day.withSlots?.[index] ?? null,
     };
   }
 
-  // Per-cell extras (Beta): planned code and project tag. Arrays are created only when needed,
-  // and `undefined` leaves a field alone.
-  function setCellExtras(day, index, plan, project) {
+  // Per-cell extras: planned code and project tag (Beta), and the activity it was shared with.
+  // Arrays are created only when needed, and `undefined` leaves a field alone.
+  function setCellExtras(day, index, plan, project, withCode) {
     if (plan !== undefined && (plan !== null || Array.isArray(day.plan))) {
       if (!Array.isArray(day.plan)) day.plan = Array(SLOT_COUNT).fill(null);
       day.plan[index] = plan;
@@ -35,6 +36,10 @@
     if (project !== undefined && (project !== null || Array.isArray(day.projects))) {
       if (!Array.isArray(day.projects)) day.projects = Array(SLOT_COUNT).fill(null);
       day.projects[index] = project;
+    }
+    if (withCode !== undefined && (withCode !== null || Array.isArray(day.withSlots))) {
+      if (!Array.isArray(day.withSlots)) day.withSlots = Array(SLOT_COUNT).fill(null);
+      day.withSlots[index] = withCode;
     }
   }
 
@@ -73,6 +78,8 @@
         throw new Error('Edit contains an invalid secondary activity.');
       if (after.note !== null && typeof after.note !== 'string') throw new Error('Edit contains an invalid note.');
       if (typeof after.planned !== 'boolean') throw new Error('Edit contains an invalid planned flag.');
+      if (after.with !== null && (!isKnown(after.with) || after.with === 'X' || after.with === after.slot))
+        throw new Error('Edit contains an invalid "with" activity.');
     }
   }
 
@@ -82,7 +89,7 @@
       ensureSecondarySlots(day)[index] = before.secondarySlot;
       day.notes[index] = before.note;
       day.planned[index] = before.planned;
-      setCellExtras(day, index, before.plan, before.project);
+      setCellExtras(day, index, before.plan, before.project, before.with);
     }
   }
 
@@ -98,6 +105,13 @@
       categoriesBefore = copyCategories(env.getCategories());
     try {
       apply(snapshots);
+      // Company needs an activity other than itself: whatever cleared the activity, or made it
+      // the same as the company, clears the company too.
+      for (const { day, index } of snapshots) {
+        const company = day.withSlots?.[index],
+          primary = day.slots[index];
+        if (company && (!primary || primary === 'X' || primary === company)) day.withSlots[index] = null;
+      }
       const changes = diff(snapshots);
       validate(changes, env);
       const categoriesChanged = JSON.stringify(categoriesBefore) !== JSON.stringify(env.getCategories());

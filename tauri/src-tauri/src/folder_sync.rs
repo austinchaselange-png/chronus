@@ -12,6 +12,7 @@ use crate::drive::Host;
 use crate::integrity::{self, validate_payload};
 use crate::jsjson::content_hash;
 use crate::repository::SaveOptions;
+use crate::{lock_repo, LockExt};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -60,11 +61,11 @@ impl FolderSync {
     }
 
     fn get(&self, key: &str) -> Value {
-        self.state.lock().unwrap().get(key).cloned().unwrap_or(Value::Null)
+        self.state.lock_ok().get(key).cloned().unwrap_or(Value::Null)
     }
 
     fn write_state(&self, patch: Value) -> Result<(), String> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_ok();
         let mut next = state.clone();
         if let Value::Object(patch) = patch {
             for (k, v) in patch {
@@ -77,7 +78,7 @@ impl FolderSync {
     }
 
     pub fn status(&self) -> Value {
-        let state = self.state.lock().unwrap().clone();
+        let state = self.state.lock_ok().clone();
         let folder = state.get("folder").and_then(Value::as_str).map(str::to_string);
         let available =
             folder.as_deref().is_some_and(|f| Path::new(f).is_dir() || Path::new(f).parent().is_some_and(Path::is_dir));
@@ -94,7 +95,7 @@ impl FolderSync {
 
     /// A different folder starts from scratch: its file is unrelated to the last one.
     pub fn set_folder(&self, folder: Option<String>) -> Result<Value, String> {
-        let _turn = self.turn.lock().unwrap();
+        let _turn = self.turn.lock_ok();
         let folder = folder.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
         if let Some(f) = &folder {
             if !Path::new(f).is_absolute() {
@@ -135,7 +136,7 @@ impl FolderSync {
     /// Saves a version from the folder (or a merge) as this computer's tracker.
     fn apply(&self, payload: &Value, expected_local_hash: Option<&str>) -> Result<(), String> {
         let repository = self.host.repository();
-        let mut repo = repository.lock().unwrap();
+        let mut repo = lock_repo(&repository);
         let current = repo.current_hash()?;
         if current.as_deref() != expected_local_hash {
             return Err("local_moved".into());
@@ -172,7 +173,7 @@ impl FolderSync {
         let file = folder.join(FILE_NAME);
         let (local, local_hash) = {
             let repository = self.host.repository();
-            let mut repo = repository.lock().unwrap();
+            let mut repo = lock_repo(&repository);
             let local = repo.load()?;
             let hash = local.as_ref().map(content_hash);
             (local, hash)
@@ -281,7 +282,7 @@ impl FolderSync {
     }
 
     pub fn sync(&self, interactive: bool, push_only: bool, merge: bool) -> Value {
-        let _turn = self.turn.lock().unwrap();
+        let _turn = self.turn.lock_ok();
         let outcome = self.run(interactive, push_only, merge);
         let (action, error) = match outcome {
             Ok(action) => {
@@ -375,10 +376,10 @@ mod tests {
         other["days"][0]["slots"][20] = json!("W");
         std::fs::write(&file, integrity::pretty_bytes(&other)).unwrap();
         assert_eq!(sync.sync(false, false, true)["action"], "pulled");
-        assert_eq!(host.repo.lock().unwrap().load().unwrap().unwrap()["days"][0]["slots"][20], "W");
+        assert_eq!(lock_repo(&host.repo).load().unwrap().unwrap()["days"][0]["slots"][20], "W");
 
         // Both change different cells: merged, both edits kept, no question asked.
-        let mut mine = host.repo.lock().unwrap().load().unwrap().unwrap();
+        let mut mine = lock_repo(&host.repo).load().unwrap().unwrap();
         mine["days"][0]["slots"][30] = json!("W");
         host.repo
             .lock()
@@ -389,7 +390,7 @@ mod tests {
         theirs["days"][0]["slots"][2] = json!("S");
         std::fs::write(&file, integrity::pretty_bytes(&theirs)).unwrap();
         assert_eq!(sync.sync(false, false, true)["action"], "merged");
-        let now = host.repo.lock().unwrap().load().unwrap().unwrap();
+        let now = lock_repo(&host.repo).load().unwrap().unwrap();
         assert_eq!(now["days"][0]["slots"][30], "W");
         assert_eq!(now["days"][0]["slots"][2], "S");
         let on_disk: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();

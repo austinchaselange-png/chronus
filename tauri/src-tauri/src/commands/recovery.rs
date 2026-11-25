@@ -6,14 +6,14 @@ use crate::*;
 pub async fn recovery_list(app: Shared<'_>) -> Res<Vec<Value>> {
     let repo = app.repo.clone();
     // Settings shows the newest 25; only those are verified when the list opens.
-    blocking(move || Ok(repo.lock().unwrap().list_revisions(25))).await
+    blocking(move || Ok(lock_repo(&repo).list_revisions(25))).await
 }
 
 #[tauri::command]
 pub async fn recovery_create(app: Shared<'_>, payload: Option<Value>) -> Res<Option<Value>> {
     let repo = app.repo.clone();
     blocking(move || {
-        let mut repo = repo.lock().unwrap();
+        let mut repo = lock_repo(&repo);
         if !repo.exists() {
             let initial = match payload.filter(|p| !p.is_null()) {
                 Some(p) => p,
@@ -38,7 +38,7 @@ pub async fn recovery_keep_unsaved(app: Shared<'_>, payload: Value) -> Res<Value
         if !validation.valid {
             return Err(format!("Those edits can't be kept: {}", validation.errors.join(" ")).into());
         }
-        repo.lock().unwrap().snapshot_payload(&payload, "unsaved-edit-during-sync").map_err(Into::into)
+        lock_repo(&repo).snapshot_payload(&payload, "unsaved-edit-during-sync").map_err(Into::into)
     })
     .await
 }
@@ -47,7 +47,7 @@ pub async fn recovery_keep_unsaved(app: Shared<'_>, payload: Value) -> Res<Value
 pub async fn recovery_restore(app: Shared<'_>, revision_id: String) -> Res<Value> {
     let app = app.inner().clone();
     blocking(move || {
-        let mut repo = app.repo.lock().unwrap();
+        let mut repo = lock_repo(&app.repo);
         // The whole restored tracker goes to the page, older days included.
         let mut restored = repo.restore(&revision_id)?;
         // A restore replaces the tracker too: saves queued against the old data are refused.
@@ -64,7 +64,7 @@ pub async fn recovery_restore(app: Shared<'_>, revision_id: String) -> Res<Value
 pub async fn recovery_stats(app: Shared<'_>) -> Res<Value> {
     let repo = app.repo.clone();
     blocking(move || {
-        let (count, bytes) = repo.lock().unwrap().backup_stats();
+        let (count, bytes) = lock_repo(&repo).backup_stats();
         Ok(json!({ "count": count, "bytes": bytes }))
     })
     .await
@@ -79,7 +79,7 @@ pub async fn recovery_cleanup(app: Shared<'_>) -> Res<Value> {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
-        let mut repo = repo.lock().unwrap();
+        let mut repo = lock_repo(&repo);
         let removed = repo.clean_up(now);
         let (count, bytes) = repo.backup_stats();
         Ok(json!({ "removed": removed, "count": count, "bytes": bytes }))
@@ -90,7 +90,7 @@ pub async fn recovery_cleanup(app: Shared<'_>) -> Res<Value> {
 #[tauri::command]
 pub async fn recovery_protect(app: Shared<'_>, revision_id: String, is_protected: bool) -> Res<Value> {
     let repo = app.repo.clone();
-    blocking(move || repo.lock().unwrap().set_protected(&revision_id, is_protected).map_err(Into::into)).await
+    blocking(move || lock_repo(&repo).set_protected(&revision_id, is_protected).map_err(Into::into)).await
 }
 
 #[tauri::command]
@@ -105,7 +105,7 @@ pub async fn recovery_export_revision(handle: AppHandle, app: Shared<'_>, revisi
             dialog = dialog.set_parent(&window);
         }
         let Some(path) = dialog.save_file() else { return Ok(json!({ "canceled": true })) };
-        repo.lock().unwrap().export_revision(&revision_id, &path)?;
+        lock_repo(&repo).export_revision(&revision_id, &path)?;
         Ok(json!({ "canceled": false, "filePath": path.to_string_lossy() }))
     })
     .await
@@ -129,7 +129,7 @@ pub async fn recovery_data_path(app: Shared<'_>) -> Res<String> {
 pub async fn recovery_compare(app: Shared<'_>, revision_id: String, against: Option<String>) -> Res<Value> {
     let repo = app.repo.clone();
     blocking(move || {
-        let mut repo = repo.lock().unwrap();
+        let mut repo = lock_repo(&repo);
         let (_, revision) = repo.resolve_revision(&revision_id)?;
         let other = match against.filter(|a| !a.is_empty()) {
             Some(id) => repo.resolve_revision(&id)?.1.payload,

@@ -3,8 +3,7 @@
 // window.desktop for Chronus 2 (Tauri). Same API as the Electron preload in
 // Chrono 1.x, so the rest of the page is unchanged. Two things differ:
 // - Tauri has no synchronous IPC, so the system clipboard text is kept in a
-//   cache that refreshes on focus, on Ctrl/⌘ and on right-click, which is
-//   always before a paste reads it;
+//   cache that a paste refreshes first (clipboardRefresh) and then reads;
 // - the frameless window is dragged from the same regions 1.x marked with
 //   -webkit-app-region, which WebView2 ignores.
 (function () {
@@ -23,30 +22,33 @@
         : new Error(typeof error === 'string' ? error : (error && error.message) || String(error));
     });
 
+  // The system clipboard is read only when the person pastes, never on focus, keys or
+  // clicks: whatever was copied elsewhere (a password, say) stays out of this page until
+  // they paste it here (audit 2026-11-21, H-03). Every clipboard call also waits its turn
+  // in one queue, so no two are ever in flight together (two at once corrupted the heap
+  // and crashed Chronus, C-01), and a paste right after a copy reads what was just written.
   let clipboardText = '';
   let cellClipboard = null;
-  const refreshClipboard = () =>
-    invoke('clipboard_read')
-      .then(text => {
-        clipboardText = text || '';
-      })
-      .catch(() => {});
-  refreshClipboard();
-  window.addEventListener('focus', refreshClipboard);
-  document.addEventListener(
-    'keydown',
-    event => {
-      if (event.ctrlKey || event.metaKey || event.key === 'Control' || event.key === 'Meta') refreshClipboard();
-    },
-    true,
-  );
-  document.addEventListener(
-    'pointerdown',
-    event => {
-      if (event.button === 2) refreshClipboard();
-    },
-    true,
-  );
+  let clipboardQueue = Promise.resolve();
+  const queueClipboard = run => (clipboardQueue = clipboardQueue.then(run, run));
+  // Pastes close together share one read. A copy starts a new count: a read that began
+  // before it must not put the older clipboard text back over what was just copied.
+  let pendingRead = null,
+    writes = 0;
+  const refreshClipboard = () => {
+    if (pendingRead) return pendingRead;
+    const read = queueClipboard(() => {
+      const seen = writes;
+      return invoke('clipboard_read')
+        .then(text => {
+          if (seen === writes) clipboardText = text || '';
+        })
+        .catch(() => {});
+    }).finally(() => {
+      if (pendingRead === read) pendingRead = null;
+    });
+    return (pendingRead = read);
+  };
 
   window.desktop = {
     load: () => call('store_load'),
@@ -68,9 +70,13 @@
     export: payload => call('file_export', { payload }),
     import: () => call('file_import'),
     clipboardReadText: () => clipboardText,
+    // Reads the system clipboard into clipboardReadText's cache. Call it just before pasting.
+    clipboardRefresh: () => refreshClipboard(),
     clipboardWriteText: value => {
-      clipboardText = String(value ?? '');
-      invoke('clipboard_write', { text: clipboardText }).catch(() => {});
+      const text = (clipboardText = String(value ?? ''));
+      writes += 1;
+      pendingRead = null;
+      queueClipboard(() => invoke('clipboard_write', { text }).catch(() => {}));
       return true;
     },
     clipboardWriteCells: value => {

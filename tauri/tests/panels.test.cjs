@@ -10,26 +10,44 @@ const Panels = require('../ui/panels.js');
 
 const ui = path.join(__dirname, '../ui');
 
-test('a new tracker starts with both panels off', () => {
+test('a new tracker starts with both panels off and the focus timer on', () => {
   const prefs = {};
-  assert.deepEqual(Panels.resolveDefaults(prefs, false), { things: false, macrotrack: false });
+  assert.deepEqual(Panels.resolveDefaults(prefs, false), { things: false, macrotrack: false, focus: true });
   assert.equal(Panels.enabled(prefs, 'things'), false);
+  assert.equal(Panels.enabled(prefs, 'focus'), true);
 });
 
-test('an existing tracker without the setting keeps both panels on', () => {
+test('an existing tracker without the setting keeps both panels and the focus timer on', () => {
   const prefs = { accent: '#000000' };
-  assert.deepEqual(Panels.resolveDefaults(prefs, true), { things: true, macrotrack: true });
+  assert.deepEqual(Panels.resolveDefaults(prefs, true), { things: true, macrotrack: true, focus: true });
 });
 
 test('a choice already made is kept either way', () => {
-  assert.deepEqual(Panels.resolveDefaults({ optionalPanels: { things: false, macrotrack: true } }, true), {
-    things: false,
-    macrotrack: true,
-  });
+  assert.deepEqual(
+    Panels.resolveDefaults({ optionalPanels: { things: false, macrotrack: true, focus: false } }, true),
+    { things: false, macrotrack: true, focus: false },
+  );
   assert.deepEqual(Panels.resolveDefaults({ optionalPanels: { things: true } }, false), {
     things: true,
     macrotrack: false,
+    focus: true,
   });
+});
+
+test('apply() marks a switched-off focus timer without clicking anything', () => {
+  const clicks = [];
+  const body = { classList: classList() };
+  const doc = { body, getElementById: id => ({ click: () => clicks.push(id) }) };
+  const context = { state: { preferences: { optionalPanels: { things: true, macrotrack: true, focus: false } } } };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(ui, 'panels.js'), 'utf8'), context);
+  context.ChronoPanels.apply(doc);
+  assert.equal(body.classList.contains('focus-off'), true);
+  assert.equal(body.classList.contains('things-off'), false);
+  assert.deepEqual(clicks, []);
+  context.state.preferences.optionalPanels.focus = true;
+  context.ChronoPanels.apply(doc);
+  assert.equal(body.classList.contains('focus-off'), false);
 });
 
 function classList() {
@@ -109,7 +127,7 @@ test('the choice survives loading the tracker again (normalize keeps it)', () =>
   assert.deepEqual({ ...loaded.preferences.optionalPanels }, { things: false, macrotrack: false });
   assert.deepEqual(
     Panels.resolveDefaults(loaded.preferences, true),
-    { things: false, macrotrack: false },
+    { things: false, macrotrack: false, focus: true },
     'an existing tracker that chose "off" stays off',
   );
 });

@@ -21,6 +21,28 @@
     forced-color-adjust: none;
   }
 
+  /* Content cards are drawn with a box-shadow, which forced colours removes:
+     give Insights, Notes and Upcoming cards a real outline. */
+  body[data-page='analysis'] .page > .panel,
+  .nv-list,
+  .nv-empty,
+  .ev-hero,
+  .ev-list {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  /* A note's activity colour (bar and filter dot) and the next event's accent are data. */
+  .nv-bar,
+  .nv-chip i,
+  .ev-hero::before {
+    forced-color-adjust: none;
+  }
+
+  .nv-chip.is-on {
+    outline: 2px solid Highlight;
+  }
+
   /* Empty cells keep a faint frame, so the grid still reads as a grid. */
   .time-grid .slot:not(.filled) {
     outline: 1px solid GrayText;

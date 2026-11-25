@@ -97,6 +97,7 @@
     'legacyMood',
     'plan',
     'projects',
+    'withSlots',
   ]);
   const arr = v => (Array.isArray(v) ? v : []),
     obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -104,6 +105,22 @@
   const localDateKey = (date = new Date()) =>
     `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   const daysOf = input => (Array.isArray(input) ? input : input && Array.isArray(input.days) ? input.days : []);
+  // The activity a half-hour was shared with (companions.js): an activity code, kept only on
+  // cells with a real activity and never that same activity. validCodes, when given, must
+  // hold it.
+  const cleanWith = (code, value, validCodes) => {
+    const next = normalizeCode(value);
+    return code && code !== 'X' && next && next !== 'X' && next !== code && (!validCodes || validCodes.has(next))
+      ? next
+      : null;
+  };
+  const withAt = (day, index) => day?.withSlots?.[index] ?? null;
+  function setWith(day, index, value) {
+    const next = cleanWith(day.slots?.[index], value);
+    if (next === null && !Array.isArray(day.withSlots)) return;
+    if (!Array.isArray(day.withSlots)) day.withSlots = Array(SLOT_COUNT).fill(null);
+    day.withSlots[index] = next;
+  }
   const ensureNotes = day => {
     if (!Array.isArray(day.notes)) day.notes = [];
     if (day.notes.length < SLOT_COUNT) day.notes.length = SLOT_COUNT;
@@ -174,6 +191,9 @@
                 ),
               }
             : {}),
+          ...(withSlots => (withSlots.some(Boolean) ? { withSlots } : {}))(
+            Array.from({ length: SLOT_COUNT }, (_, i) => cleanWith(slots[i], arr(d.withSlots)[i], validCodes)),
+          ),
         };
       });
     s.days.sort((a, b) => a.date.localeCompare(b.date));
@@ -577,6 +597,7 @@
           secondarySlot: day?.secondarySlots?.[c] ?? null,
           note: day?.notes?.[c] ?? null,
           planned: Boolean(day?.planned?.[c]),
+          with: withAt(day, c),
         });
       rows.push(row);
     }
@@ -614,12 +635,14 @@
             secondarySlot: day.secondarySlots[index],
             note: day.notes[index],
             planned: Boolean(day.planned[index]),
+            with: withAt(day, index),
           },
           after: {
             slot: source.slot ?? null,
             secondarySlot: source.secondarySlot ?? null,
             note: source.note ?? null,
             planned: Boolean(source.planned),
+            with: cleanWith(source.slot, source.with),
           },
         });
         day.slots[index] = source.slot ?? null;
@@ -628,6 +651,7 @@
           : null;
         day.notes[index] = source.note ?? null;
         day.planned[index] = Boolean(source.planned);
+        setWith(day, index, source.with ?? null);
       }
     return changes;
   }
@@ -653,12 +677,14 @@
             secondarySlot: day.secondarySlots[c],
             note: day.notes[c],
             planned: Boolean(day.planned[c]),
+            with: withAt(day, c),
           },
           after: {
             slot: sourceCell.slot ?? null,
             secondarySlot: sourceCell.secondarySlot ?? null,
             note: sourceCell.note ?? null,
             planned: Boolean(sourceCell.planned),
+            with: cleanWith(sourceCell.slot, sourceCell.with),
           },
         });
         day.slots[c] = sourceCell.slot ?? null;
@@ -667,6 +693,7 @@
           : null;
         day.notes[c] = sourceCell.note ?? null;
         day.planned[c] = Boolean(sourceCell.planned);
+        setWith(day, c, sourceCell.with ?? null);
       }
     return changes;
   }
@@ -677,17 +704,15 @@
       at = Math.max(0, Math.min(SLOT_COUNT - 1, Number(index) || 0));
     if (!day) return [];
     const value = day.slots[at],
-      secondary = day.secondarySlots?.[at] ?? null;
+      secondary = day.secondarySlots?.[at] ?? null,
+      company = withAt(day, at),
+      same = i =>
+        day.slots[i] === value && (day.secondarySlots?.[i] ?? null) === secondary && withAt(day, i) === company;
     if (value === null || value === undefined) return [`${date}|${at}`];
     let left = at,
       right = at;
-    while (left > 0 && day.slots[left - 1] === value && (day.secondarySlots?.[left - 1] ?? null) === secondary) left--;
-    while (
-      right < SLOT_COUNT - 1 &&
-      day.slots[right + 1] === value &&
-      (day.secondarySlots?.[right + 1] ?? null) === secondary
-    )
-      right++;
+    while (left > 0 && same(left - 1)) left--;
+    while (right < SLOT_COUNT - 1 && same(right + 1)) right++;
     return Array.from({ length: right - left + 1 }, (_, i) => `${date}|${left + i}`);
   }
   const sessionKeySet = sessionKeys;
@@ -737,6 +762,9 @@
     updateRecentCombination,
     ensureSecondarySlots,
     validSecondary,
+    cleanWith,
+    withAt,
+    setWith,
     rectangleKeys,
     selectionBounds,
     getSelectionBounds,

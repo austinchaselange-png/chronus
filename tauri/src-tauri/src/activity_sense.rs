@@ -7,6 +7,7 @@
 //! Stays on this computer: `app-activity.dat` in the data folder, encrypted with
 //! DPAPI, never synced, never part of the tracker, kept for 21 days.
 
+use crate::LockExt;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -163,7 +164,7 @@ impl Sense {
 
     fn save(&self) {
         let value = {
-            let mut store = self.store.lock().unwrap();
+            let mut store = self.store.lock_ok();
             let cutoff =
                 (chrono::Local::now().date_naive() - chrono::Duration::days(KEEP_DAYS)).format("%Y-%m-%d").to_string();
             store.retain(|date, _| *date >= cutoff);
@@ -193,7 +194,7 @@ impl Sense {
         let date = at.format("%Y-%m-%d").to_string();
         let slot = (at.hour() * 2 + at.minute() / 30) as u8;
         let key = format!("{}\u{1f}{}", fg.app, clean_title(&fg.title));
-        let mut store = self.store.lock().unwrap();
+        let mut store = self.store.lock_ok();
         let apps = store.entry(date).or_default().entry(slot).or_default();
         *apps.entry(key).or_insert(0) += seconds;
         if apps.len() > PER_SLOT {
@@ -215,7 +216,7 @@ impl Sense {
 
     /// { "YYYY-MM-DD": { "28": [{ app, title, seconds }, …] } } between two dates, most used first.
     pub fn between(&self, from: &str, to: &str) -> Value {
-        let store = self.store.lock().unwrap();
+        let store = self.store.lock_ok();
         let mut out = Map::new();
         for (date, slots) in store.range(from.to_string()..=to.to_string()) {
             let mut day = Map::new();
@@ -237,7 +238,7 @@ impl Sense {
     }
 
     pub fn clear(&self) -> Result<(), String> {
-        self.store.lock().unwrap().clear();
+        self.store.lock_ok().clear();
         self.dirty.store(false, Ordering::Relaxed);
         match std::fs::remove_file(&self.path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),

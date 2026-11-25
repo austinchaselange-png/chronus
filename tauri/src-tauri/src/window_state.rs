@@ -2,6 +2,7 @@
 //! and keep-on-top. Kept per computer in `window-state.json` beside the tracker
 //! (never synced: a second monitor here means nothing on another PC).
 
+use crate::LockExt;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,7 +52,7 @@ impl WindowState {
     }
 
     pub fn saved(&self) -> Option<Saved> {
-        *self.current.lock().unwrap()
+        *self.current.lock_ok()
     }
 
     /// Reads the window's current placement. The normal rectangle is only taken
@@ -69,7 +70,7 @@ impl WindowState {
         let maximized = window.is_maximized().unwrap_or(false);
         let fullscreen = window.is_fullscreen().unwrap_or(false);
         let on_top = window.is_always_on_top().unwrap_or(false);
-        let mut current = self.current.lock().unwrap();
+        let mut current = self.current.lock_ok();
         let mut next = current.unwrap_or(Saved { x: 0, y: 0, width: 0, height: 0, maximized, fullscreen, on_top });
         if !maximized && !fullscreen {
             if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
@@ -91,7 +92,7 @@ impl WindowState {
     /// Captures and writes, at most about once a second while the window is moved or resized.
     pub fn capture_throttled(&self, window: &WebviewWindow) {
         self.capture(window);
-        let mut last = self.last_write.lock().unwrap();
+        let mut last = self.last_write.lock_ok();
         if last.map(|t| t.elapsed() < Duration::from_millis(1200)).unwrap_or(false) {
             return;
         }

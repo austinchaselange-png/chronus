@@ -244,6 +244,7 @@
       return { type: 'MOVE_CURSOR', direction: key, extend: Boolean(event.shiftKey) };
     if ((key === 'Delete' || key === 'Backspace') && hasSelection) return { type: 'CLEAR_SELECTION' };
     if (event.altKey && altLetter === 'n' && hasSelection) return { type: 'OPEN_NOTE' };
+    if (event.altKey && altLetter === 'w' && hasSelection) return { type: 'OPEN_WITH' };
     if (event.altKey && altLetter === 'm') return { type: 'OPEN_MOOD' };
     if (key.length === 1 && !modified && !event.altKey && /^[a-zA-Z0-9]$/.test(key) && hasSelection) {
       return { type: 'BEGIN_QUICK_ENTRY', value: key };

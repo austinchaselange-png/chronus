@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanUpOnExit } from './browser-cleanup.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', 'ui');
@@ -53,17 +54,19 @@ if (!exe) {
   process.exit(2);
 }
 const debugPort = 9800 + Math.floor(Math.random() * 150);
+const profile = mkdtempSync(join(tmpdir(), 'chrono-smoke-'));
 const browser = spawn(
   exe,
   [
     '--headless=new',
     `--remote-debugging-port=${debugPort}`,
-    `--user-data-dir=${mkdtempSync(join(tmpdir(), 'chrono-smoke-'))}`,
+    `--user-data-dir=${profile}`,
     '--window-size=1440,900',
     'about:blank',
   ],
   { stdio: 'ignore' },
 );
+cleanUpOnExit(browser, profile);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 60 && !target; i++) {
@@ -128,6 +131,7 @@ await send('Runtime.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await send('Page.navigate', { url: `http://localhost:${port}/` });
 await sleep(2500);
+console.log(`Browser: ${await run('browser', 'return navigator.userAgent')}`);
 const checks = [];
 const step = async (label, expr, expect) => {
   const before = problems.length;
@@ -355,6 +359,73 @@ await step(
   'history load failure is shown',
   `const real = { from: Storage.historyFrom, load: Storage.loadHistory, mark: Storage.markFullHistory }; let from = '2026-10-01'; Storage.historyFrom = () => from; Storage.markFullHistory = () => { from = null; }; Storage.loadHistory = async () => { throw new Error('disk unavailable'); }; await switchView('dashboard'); await loadOlderHistory(); await new Promise(r => setTimeout(r, HistoryNotice.RETRY_MS + 400)); const shown = !!document.querySelector('.history-notice'); const onTimeline = (await switchView('tracker'), !!document.querySelector('.history-notice')); await switchView('dashboard'); Storage.loadHistory = async () => ({ days: [] }); document.querySelector('.history-notice button').click(); await new Promise(r => setTimeout(r, 400)); const cleared = !document.querySelector('.history-notice'); Storage.historyFrom = real.from; Storage.loadHistory = real.load; Storage.markFullHistory = real.mark; return JSON.stringify({ shown, onTimeline, cleared })`,
   v => v === JSON.stringify({ shown: true, onTimeline: false, cleared: true }),
+);
+// A chip under the note's With field redraws itself when clicked. The page-wide click handler
+// read that as a click outside the note and closed it (2026-11-21), so this clicks a chip with
+// real mouse events, the only way to catch it.
+await run(
+  'note with chip: open',
+  `document.querySelector('.first-run-dismiss')?.click(); await switchView('tracker'); const cell = document.querySelector('.time-grid .slot.filled'); const [day, i] = cell.dataset.key.split('|'); await selectSlots(day, +i, +i); openNoteEditor(); return 1`,
+);
+await sleep(400);
+const chipAt = await run(
+  'note with chip: find',
+  `const c = document.querySelector('.note-with-chip'); if (!c) return null; const r = c.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, name: c.textContent }`,
+);
+if (chipAt) {
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased'])
+    await send('Input.dispatchMouseEvent', { type, x: chipAt.x, y: chipAt.y, button: 'left', clickCount: 1 });
+}
+await step(
+  'clicking a "with" chip in a note keeps the note open and fills the field',
+  `return JSON.stringify({ open: !!document.querySelector('#note-sheet'), value: document.querySelector('#note-with')?.value || '' })`,
+  v => Boolean(chipAt) && v === JSON.stringify({ open: true, value: chipAt.name }),
+);
+await step(
+  'the note editor opens in the Activities pane, and floats beside the selection when the pane is hidden',
+  `const rail = document.querySelector('.activity-rail').getBoundingClientRect(), s = document.querySelector('#note-sheet').getBoundingClientRect(); const docked = document.querySelector('#note-sheet').classList.contains('note-docked') && Math.abs(s.left - rail.left) < 1 && Math.abs(s.width - rail.width) < 1; closeNoteEditor(); const was = document.body.dataset.activityRail; document.body.dataset.activityRail = 'hidden'; await new Promise(r => setTimeout(r, 100)); const cell = document.querySelector('.time-grid .slot.filled'); const [day, i] = cell.dataset.key.split('|'); await selectSlots(day, +i, +i); openNoteEditor(); const floats = document.querySelector('#note-sheet')?.classList.contains('note-popover'); closeNoteEditor(); document.body.dataset.activityRail = was; return JSON.stringify({ docked, floats })`,
+  v => v === JSON.stringify({ docked: true, floats: true }),
+);
+await run('note with chip: close', `closeNoteEditor(); return 1`);
+// Choosing what a note covers rebuilds the editor; it replayed its fade-in each time, so the
+// Activities pane flashed through behind it (2026-11-21). Only keyframe animations count:
+// with reduced motion on (as on CI's runner), base.css turns every style change into a
+// 0.01 ms transition, which shows up in getAnimations() but can't be seen.
+await step(
+  'switching what a note covers does not replay the note editor’s entrance (no Activities flash)',
+  `await switchView('tracker'); let at = null; for (const d of state.days) { for (let i = 0; i < 47 && !at; i++) if (d.slots[i] && d.slots[i] !== 'X' && d.slots[i] === d.slots[i + 1]) at = [d.date, i]; if (at) break; } await selectSlots(at[0], at[1], at[1]); openNoteEditor(); let sheet = document.querySelector('#note-sheet'); const docked = sheet.classList.contains('note-docked'), firstAnimates = sheet.getAnimations().some(x => x instanceof CSSAnimation); const other = sheet.querySelector('[data-note-scope][aria-checked="false"]'); other.click(); sheet = document.querySelector('#note-sheet'); const switched = sheet.querySelector('[data-note-scope][aria-checked="true"]')?.dataset.noteScope === other.dataset.noteScope; const replay = sheet.getAnimations().filter(x => x instanceof CSSAnimation).map(x => x.animationName), why = { cls: sheet.className, animation: getComputedStyle(sheet).animationName }; closeNoteEditor(); return JSON.stringify({ docked, firstAnimates, switched, replay, why })`,
+  v => {
+    const r = JSON.parse(v);
+    return r.docked && r.firstAnimates && r.switched && !r.replay.length;
+  },
+);
+// The cell menu grows after it is placed (Beta and Recurring add items), so a right-click
+// near the bottom pushed its last items below the window (2026-11-21).
+await step(
+  'the cell menu stays inside the window when opened near the bottom',
+  `await switchView('tracker'); const cell = document.querySelector('.time-grid .slot.filled'); const [day, i] = cell.dataset.key.split('|'); await selectSlots(day, +i, +i); cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: innerWidth - 300, clientY: innerHeight - 20, button: 2 })); await new Promise(r => setTimeout(r, 300)); const m = document.querySelector('#cell-context-menu'); const r = m?.getBoundingClientRect(); const ok = !!r && r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth; closeCellContextMenu(); return ok`,
+  v => v === true,
+);
+await step(
+  'the Timeline runs 40 days past today',
+  `await switchView('tracker'); const rows = [...document.querySelectorAll('[data-grid-date]')]; return rows.some(r => r.dataset.gridDate === localDateKey()) && rows.at(-1).dataset.gridDate === addDaysKey(localDateKey(), 40)`,
+  v => v === true,
+);
+// Collapsed through the preference, as Ctrl+\ does. Setting data-compact-nav by hand only
+// lasted until the app re-applied the preference; the check read it in that instant, which
+// with reduced motion (CI) fell inside a 0.01 ms transition and gave the old 11px.
+await step(
+  'the collapsed sidebar hides its section labels (Track no longer overlaps)',
+  `const was = Boolean(state.preferences.compactNav); setPreference('compactNav', true); await new Promise(r => setTimeout(r, 400)); const labels = [...document.querySelectorAll('#sidebar .side-label')]; const sizes = [...new Set(labels.map(l => getComputedStyle(l).fontSize))], attr = document.body.dataset.compactNav; setPreference('compactNav', was); await new Promise(r => setTimeout(r, 400)); return JSON.stringify({ labels: labels.length, sizes, attr, width: innerWidth })`,
+  v => JSON.parse(v).labels > 0 && JSON.parse(v).sizes.join() === '0px',
+);
+// Google stopped accepting the Drive sign-in: sync was off for 17 days with only "Not
+// connected" deep in Settings (audit 2026-11-24, A-01). It now shows in the sidebar's sync
+// icon and its tooltip, and a dialog says so once.
+await step(
+  'lost Google Drive access is shown outside Settings, once',
+  `await switchView('tracker'); const before = driveStatus; setDriveStatus({ connected: false, needsReconnect: true, lastSyncAt: '2026-11-07T14:13:10.192Z', lastError: 'Google access was removed or expired.' }); await new Promise(r => setTimeout(r, 300)); const indicator = document.querySelector('#save-state'); const dialog = document.querySelector('#chrono-dialog'); const out = { sync: indicator?.dataset.sync, tip: /needs to be connected again/.test(indicator?.title || ''), title: dialog?.querySelector('h2')?.textContent }; dialog?.querySelector('[data-dialog-index="0"]')?.click(); await new Promise(r => setTimeout(r, 300)); setDriveStatus({ connected: false, needsReconnect: true }); await new Promise(r => setTimeout(r, 300)); out.again = !!document.querySelector('#chrono-dialog'); driveStatus = before; refreshDriveIndicator(); return JSON.stringify(out)`,
+  v => v === JSON.stringify({ sync: 'error', tip: true, title: 'Google Drive sync is off', again: false }),
 );
 // Windows High Contrast: activity colours stay, and the selection gets a Highlight outline
 // (it was a box-shadow, which forced colours removes).

@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, copyFileSync } fr
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanUpOnExit } from './browser-cleanup.mjs';
 
 const id = process.argv[2] || 'dial';
 const here = dirname(fileURLToPath(import.meta.url)),
@@ -41,16 +42,13 @@ const exe = [
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
 ].find(existsSync);
 const port = 9950 + Math.floor(Math.random() * 40);
+const profile = mkdtempSync(join(tmpdir(), 'chrono-icon-'));
 const browser = spawn(
   exe,
-  [
-    '--headless=new',
-    `--remote-debugging-port=${port}`,
-    `--user-data-dir=${mkdtempSync(join(tmpdir(), 'chrono-icon-'))}`,
-    'about:blank',
-  ],
+  ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'],
   { stdio: 'ignore' },
 );
+cleanUpOnExit(browser, profile);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 60 && !target; i++) {

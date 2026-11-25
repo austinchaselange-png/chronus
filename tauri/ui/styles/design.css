@@ -1,0 +1,1189 @@
+/* =========================================================================
+   Design proposal (Nov 2026)
+   One sheet, loaded after every other sheet except High Contrast, so the whole proposal can
+   be adopted or dropped by its <link> in index.html. Each numbered section is one proposal.
+   ========================================================================= */
+
+:root {
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --radius-card: 14px;
+}
+
+/* ---------- 0. Surfaces: content on cards over a grouped background ----------
+   Light: a cool grey window (#f2f2f7, the grouped background) with white cards.
+   Dark: near-black window with raised grey cards, as in Health and Fitness. The sidebar and
+   title bar share one material so the chrome reads as a single frame. */
+:root[data-theme='light'] {
+  --window: #f2f2f7;
+  --chrome: #e9e9ee;
+  --sidebar: #e9e9ee;
+  --box: #ffffff;
+  --card-bg: #ffffff;
+  --card-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.045), 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 18px rgba(0, 0, 0, 0.035);
+  --t-heading: var(--label);
+  --d-sel: color-mix(in srgb, var(--accent) 14%, transparent);
+  --d-inset: rgba(255, 255, 255, 0.62);
+  --d-inset-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+}
+
+:root,
+:root[data-theme='dark'] {
+  --window: #141416;
+  --chrome: #1f1f22;
+  --sidebar: #1f1f22;
+  --box: #222225;
+  --box-2: #2a2a2d;
+  --card-bg: #222225;
+  --card-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.05), 0 1px 3px rgba(0, 0, 0, 0.35);
+  --t-heading: var(--label);
+  --d-sel: color-mix(in srgb, var(--accent) 19%, transparent);
+  --d-inset: rgba(255, 255, 255, 0.045);
+  --d-inset-edge: 0 0 0 0.5px rgba(255, 255, 255, 0.04);
+}
+
+/* ---------- 1. One quiet sidebar: grey icons, accent only on the current page ----------
+   Nine differently coloured icons compete with the activity colours, which are the app's
+   real content. Icons go grey; the current page is the one place the accent shows. */
+body .sidebar .nav-button[data-view] .nav-icon,
+body .sidebar .settings-button .nav-icon {
+  color: var(--label-2);
+}
+
+body .sidebar .nav-button[data-view].active,
+body .sidebar .side-foot .settings-button.active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+body .sidebar .nav-button[data-view].active .nav-icon,
+body .sidebar .side-foot .settings-button.active .nav-icon {
+  color: var(--accent);
+}
+
+body .sidebar .side-sel,
+body .sidebar .side-sel.ready {
+  border-radius: 8px;
+  background: var(--d-sel);
+  box-shadow: none;
+}
+
+body .sidebar .side-label {
+  color: var(--label-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ---------- 2. The glance belongs to the sidebar ----------
+   Three bordered cards become soft inset tiles in the sidebar's own material. */
+body .side-glance .sg-tile {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+body .side-glance .sg-block {
+  border-radius: 11px;
+  background: var(--d-inset);
+  box-shadow: var(--d-inset-edge);
+}
+
+body .side-glance .sg-row i,
+body .side-glance .sg-dots i {
+  border-radius: 50%;
+}
+
+/* ---------- 3. Large titles without icon tiles ----------
+   A coloured tile beside every page title is a Settings-row idiom. A page title stands
+   alone, large and tight, the way Health and Fitness set theirs. */
+body .page-head .page-icon,
+body .page-head .rv-icon {
+  display: none;
+}
+
+body .page-head h1,
+body .page-head .rv-title {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+/* ---------- 4. Cards ---------- */
+body .ov-card,
+body .panel,
+body .metric-featured,
+body .overview-stats,
+body .empty-card {
+  border-radius: var(--radius-card);
+  background: var(--card-bg);
+  box-shadow: var(--card-shadow);
+}
+
+body .panel-head h2,
+body .panel > h2 {
+  color: var(--label);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+body .panel-head {
+  border-bottom: 0;
+}
+
+/* ---------- 5. Numbers set like numbers ----------
+   Every big figure in the display face, tabular, with its unit small and grey. */
+body :is(.ov-value, .kpi-value, .rv-big, .metric-value, .sg-big) {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+body :is(.ov-unit, .kpi-unit, .sg-big small) {
+  color: var(--label-3);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+/* ---------- 6. Colour dots, not squares ----------
+   Activity colours read as tags: round, as Calendar and Reminders draw them. */
+:root
+  body
+  :is(
+    .swatch,
+    .legend i,
+    .ovh-legend i,
+    .sl-legend i,
+    .note-swatch,
+    .cell-menu-swatch,
+    .note-with-chip i,
+    .note-with-swatch,
+    .picker-chip i,
+    .ts-chip i
+  ) {
+  border-radius: 50%;
+}
+
+/* ---------- 7. Charts: separated bars with round tops ----------
+   Each day is its own column with air around it, and the stack's segments are split by a
+   hairline gap, the way Screen Time draws a week. */
+body .ovd-bars.wide {
+  gap: 18px;
+}
+
+body .ovd-stack {
+  gap: 2px;
+  border-radius: 7px 7px 3px 3px;
+}
+
+/* ---------- 8. Timeline: month titles, a quiet mood column ---------- */
+body .month-divider span {
+  color: var(--label);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+body .month-divider em {
+  color: var(--label-3);
+  font-weight: 600;
+}
+
+/* Mood: a soft coloured disc with its number, not a boxed badge. */
+body .grid-row .mood-chip:not(.empty) {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--mood-color) 22%, transparent);
+  box-shadow: none;
+}
+
+body .grid-row .mood-chip:not(.empty) b {
+  font-size: 9px;
+}
+
+body .grid-row .mood-energy {
+  display: none;
+}
+
+/* ---------- 9. Insights: a punch card ----------
+   "When activities happen" draws each half-hour as a dot instead of a tile, so the pattern
+   of a day reads at a glance and the empty hours fall away. */
+body .heat-value::before,
+body .heat-value.hour-start::before {
+  inset: 0;
+  width: 15px;
+  height: 15px;
+  margin: auto;
+  border-radius: 50%;
+}
+
+body .heat-value:not(.has-value)::before {
+  width: 5px;
+  height: 5px;
+  background: var(--label-4);
+}
+
+body .heat-value {
+  box-shadow: none;
+}
+
+/* ---------- 10. Glass popovers ----------
+   The picker, the right-click menu and the note editor float on a frosted material, so the
+   timeline stays faintly visible behind them and they read as temporary. (The current solid
+   surfaces were chosen for speed; the blur is small and only drawn while one is open.) */
+:root[data-theme='light'] {
+  --d-glass: rgba(248, 248, 250, 0.8);
+}
+
+:root,
+:root[data-theme='dark'] {
+  --d-glass: rgba(38, 38, 42, 0.76);
+}
+
+body .floating-picker,
+body .cell-context-menu,
+body .note-sheet.note-popover {
+  --note-bg: transparent;
+  border-radius: 14px;
+  background: var(--d-glass);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  backdrop-filter: blur(28px) saturate(1.8);
+}
+
+/* =========================================================================
+   Round two
+   ========================================================================= */
+
+/* ---------- 11. A title bar that doesn't repeat the page ----------
+   Every page now has its own large title, so the centred window title said the same thing
+   twice. It goes, and so does the "Chronus" wordmark: the app icon is enough. */
+body .app-titlebar .titlebar-title {
+  opacity: 0;
+}
+
+body .app-titlebar .brand-title,
+body .app-titlebar .brand-version {
+  display: none;
+}
+
+/* ---------- 12. Timeline toolbar ----------
+   The title matches the other pages' display face; "Today" becomes a tinted capsule, the
+   one action you reach for most, and undo/redo step back into plain glyphs. */
+body .toolbar-title h1 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+body .toolbar-title .toolbar-meta {
+  color: var(--label-3);
+  font-weight: 500;
+}
+
+body #jump-today.button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+body #jump-today.button:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+body .history-controls.segmented {
+  background: transparent;
+  box-shadow: none;
+}
+
+body .history-controls.segmented button {
+  border-radius: 7px;
+  color: var(--label-2);
+}
+
+/* ---------- 13. Today and weekends on the Timeline ----------
+   Today is a soft accent band with its weekday in the accent, and weekends sit on a faint
+   tint, the way Calendar sets them apart, so the shape of a week shows before you read it. */
+body .grid-row.today,
+body .grid-row.today > .day,
+body .grid-row.today > .date {
+  background: color-mix(in srgb, var(--accent) 9%, var(--grid-bg));
+}
+
+body .grid-row.today > .day {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+body .grid-row.weekend,
+body .grid-row.weekend > .day,
+body .grid-row.weekend > .date {
+  background: color-mix(in srgb, var(--label) 3.5%, var(--grid-bg));
+}
+
+/* ---------- 14. The Activities rail reads as a list, not a keyboard ----------
+   Codes drop their keycaps and sit as quiet grey text at the end of each row; rows and
+   group headers sit close together, so the whole list fits; group headers match the
+   sidebar's; the hint sits small and centred. */
+body .rail-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+body .activity-rail .activity-group {
+  color: var(--label-3);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+body .activity-rail .activity-item {
+  min-height: 22px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  border-radius: 7px;
+}
+
+body .activity-rail .activity-group {
+  padding-top: 8px;
+  padding-bottom: 2px;
+}
+
+body .activity-rail .activity-code {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--label-3);
+  font: 500 12px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+body .activity-rail .activity-item:hover .activity-code {
+  color: var(--label-2);
+}
+
+body .rail-foot {
+  border-top: 0;
+  color: var(--label-3);
+  font-size: 11.5px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* ---------- 15. Upcoming: the countdown is the hero ----------
+   The next event's days-to-go are set huge in its own colour; the gradient and side bar go.
+   Row actions (pin, hide, edit, delete) appear only on hover, so the list is just dates
+   and names until you reach for one. */
+body .ev-hero {
+  padding: 22px 24px;
+  background: var(--card-bg);
+}
+
+body .ev-hero::before {
+  display: none;
+}
+
+body .ev-hero-count strong {
+  color: var(--ev-color, var(--accent));
+  font-family: var(--font-display);
+  font-size: 56px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+body .ev-hero-title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+body .ev-actions,
+body .ev-hero .ev-actions {
+  opacity: 0;
+}
+
+body .ev-row:hover .ev-actions,
+body .ev-hero:hover .ev-actions,
+body .ev-actions:focus-within {
+  opacity: 1;
+}
+
+body .ev-month {
+  color: var(--label);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+/* ---------- 16. Softer empty states ----------
+   A dashed outline says "drop something here". An empty state is an invitation, so it gets
+   a soft inset panel instead. */
+body .rv-goals-hint {
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--label) 4%, transparent);
+}
+
+/* ---------- 17. Buttons: filled capsules instead of bordered boxes ----------
+   Secondary buttons become soft grey fills without an outline; primary stays solid accent.
+   Segmented controls get the same rounder track. */
+body .button:not(.primary):not(.danger):not(.destructive):not(#jump-today) {
+  border: 0;
+  border-radius: 8px;
+  background: var(--fill);
+  box-shadow: none;
+}
+
+body .button:not(.primary):not(.danger):not(.destructive):not(#jump-today):hover {
+  background: var(--fill-press);
+}
+
+body .button.primary {
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+body .segmented:not(.history-controls) {
+  border-radius: 9px;
+}
+
+body .segmented:not(.history-controls) button {
+  border-radius: 7px;
+}
+
+/* =========================================================================
+   Round three
+   ========================================================================= */
+
+/* ---------- 18. Activity picker, tidied ----------
+   Group headers no longer stick as solid strips over the glass; codes lose their keycaps
+   (as in the Activities panel); the arrow-key hint goes, so the footer fits. */
+body .floating-picker .picker-list .activity-group {
+  position: static;
+  background: transparent;
+}
+
+body .floating-picker .activity-code {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  font: 500 12px/1 var(--font);
+}
+
+body .picker-foot > span:first-child:has(> kbd:only-child) {
+  display: none;
+}
+
+/* ---------- 19. Notes read like Reminders ----------
+   The activity becomes a coloured dot and its name in grey, not a tinted chip: the bar on
+   the left already carries the colour. Month headings match Upcoming's. */
+body .nv-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  background: none;
+  color: var(--label-2);
+  font-weight: 500;
+}
+
+body .nv-tag::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--note-tint);
+}
+
+body .nv-month {
+  color: var(--label);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+body .nv-text {
+  font-weight: 500;
+}
+
+/* ---------- 20. Toasts as a glass capsule ---------- */
+body .toast {
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: var(--d-glass);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  backdrop-filter: blur(28px) saturate(1.8);
+}
+
+/* ---------- 21. Every popover on the same glass ----------
+   The hover card and the mood picker join the picker, menu and note editor. */
+body .note-card,
+body .mood-popover {
+  background: var(--d-glass);
+  -webkit-backdrop-filter: blur(28px) saturate(1.8);
+  backdrop-filter: blur(28px) saturate(1.8);
+}
+
+body .note-card {
+  border-radius: 12px;
+}
+
+/* ---------- 22. Sparklines with a soft area under the line ---------- */
+body .ov-spark .ov-spark-area {
+  fill: color-mix(in srgb, var(--accent) 12%, transparent);
+  stroke: none;
+}
+
+body .ov-spark polyline {
+  stroke-width: 2;
+  opacity: 1;
+}
+
+/* ---------- 23. Glance tiles read like widgets ----------
+   Bigger figures, and the day's bar becomes a thicker rounded capsule. */
+body .side-glance .sg-big {
+  font-size: 26px;
+  font-weight: 700;
+}
+
+body .side-glance .sg-stack {
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+/* ---------- 24. The right-click menu follows the accent ----------
+   Its hover was always blue; now it follows the accent colour like the picker does. */
+body .cell-menu-item:hover {
+  background: var(--accent);
+  color: var(--accent-text, #fff);
+}
+
+body .cell-menu-item {
+  border-radius: 6px;
+}
+
+/* =========================================================================
+   Round four: dark mode
+   Every rule here applies to dark mode only (:root without data-theme='light').
+   ========================================================================= */
+
+/* ---------- 25. A real elevation model ----------
+   Dark mode had five surfaces within a few shades of each other (#141416 to #232326), and
+   the Timeline's toolbar and hour row were darker than the grid under them, so the panel
+   looked split in two. Now there are three clear levels, as in Apple's dark palette:
+   the base everything sits on (#19191c, the Timeline included), the frame and cards one
+   step up (#222226 and #27272b), and things inside a card one more (#323237). */
+:root:not([data-theme='light']) {
+  --window: #19191c;
+  --grid-bg: #19191c;
+  --surface: #19191c;
+  --chrome: #222226;
+  --sidebar: #222226;
+  --box: #27272b;
+  --box-2: #323237;
+  --card-bg: #27272b;
+  --material-solid: #2d2d32;
+  --sep: rgba(255, 255, 255, 0.07);
+  --hair: rgba(255, 255, 255, 0.06);
+  --empty-cell: rgba(118, 118, 128, 0.12);
+  --empty-cell-alt: rgba(118, 118, 128, 0.15);
+  --fill: rgba(255, 255, 255, 0.075);
+  --fill-press: rgba(255, 255, 255, 0.12);
+  --d-inset: rgba(255, 255, 255, 0.05);
+  --d-glass: rgba(40, 40, 45, 0.7);
+  /* Cards: a hairline of light along the top edge, the way raised dark materials catch it. */
+  --card-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.08), 0 0 0 0.5px rgba(255, 255, 255, 0.04), 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+:root:not([data-theme='light']) body .tracker-panel,
+:root:not([data-theme='light']) body .tracker-toolbar,
+:root:not([data-theme='light']) body .grid-head,
+:root:not([data-theme='light']) body .grid-row:not(.today):not(.weekend) > .day,
+:root:not([data-theme='light']) body .grid-row:not(.today):not(.weekend) > .date,
+:root:not([data-theme='light']) body .month-divider {
+  background: var(--grid-bg);
+}
+
+/* ---------- 26. Blocks lit from above ----------
+   On a near-black grid, flat colour reads as stickers. Each block gets a faint top light that
+   fades out by its middle, so the Timeline has depth without any colour changing. */
+:root:not([data-theme='light']) body .time-grid .slot.filled {
+  --block: linear-gradient(180deg, color-mix(in srgb, var(--cell-color) 82%, #fff) 0%, var(--cell-color) 55%);
+}
+
+:root:not([data-theme='light']) body .time-grid .slot.filled:hover {
+  --block: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--cell-color) 70%, #fff) 0%,
+    color-mix(in srgb, var(--cell-color) 88%, #fff) 60%
+  );
+}
+
+/* ---------- 27. Light that glows ----------
+   Things that mean "now" or "progress" emit a soft glow of their own colour, as Fitness
+   rings do: the now marker, today's date, the Overview rings and the busiest punch-card dots. */
+:root:not([data-theme='light']) body .now-pill {
+  box-shadow: 0 0 12px color-mix(in srgb, var(--t-red) 60%, transparent);
+}
+
+:root:not([data-theme='light']) body .now-line {
+  box-shadow: 0 0 8px color-mix(in srgb, var(--t-red) 70%, transparent);
+}
+
+:root:not([data-theme='light']) body .grid-row.today > .date span {
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
+:root:not([data-theme='light']) body .ov-ring-g .ring-fill {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--t-blue) 70%, transparent));
+}
+
+:root:not([data-theme='light']) body .ov-ring + .ov-ring .ring-fill {
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--t-green) 70%, transparent));
+}
+
+:root:not([data-theme='light']) body .heat-value.strong::before {
+  box-shadow: 0 0 9px color-mix(in srgb, var(--heat-color) 75%, transparent);
+}
+
+/* ---------- 28. Deeper glass ----------
+   Popovers go darker and blur more, with a hairline of light around the edge, so they float
+   clearly over a busy grid instead of looking like grey boxes. */
+:root:not([data-theme='light'])
+  body
+  :is(.floating-picker, .cell-context-menu, .note-sheet.note-popover, .note-card, .mood-popover, .toast) {
+  -webkit-backdrop-filter: blur(40px) saturate(2);
+  backdrop-filter: blur(40px) saturate(2);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 18px 50px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+/* ---------- 29. A neutral sidebar selection ----------
+   A blue fill under blue text is heavy on black. The current page gets a soft white fill
+   with white text; only its icon carries the accent, as in the macOS sidebar. */
+:root:not([data-theme='light']) body .sidebar .side-sel,
+:root:not([data-theme='light']) body .sidebar .side-sel.ready {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+:root:not([data-theme='light']) body .sidebar .nav-button[data-view].active,
+:root:not([data-theme='light']) body .sidebar .side-foot .settings-button.active {
+  color: var(--label);
+}
+
+/* ---------- 30. Quieter fields ----------
+   Search boxes were a solid grey slab; they become a faint fill that brightens on focus. */
+:root:not([data-theme='light']) body :is(.search-field, .nv-search, #rail-search) {
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+}
+
+:root:not([data-theme='light']) body .search-field #rail-search {
+  background: transparent;
+}
+
+:root:not([data-theme='light']) body :is(.search-field, .nv-search):focus-within {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+/* ---------- 31. Charts on black ----------
+   Gridlines step back so the bars carry the chart. */
+:root:not([data-theme='light']) body .ovd-grid i {
+  opacity: 0.5;
+}
+
+/* ---------- 32. Settings selects like the sidebar ----------
+   The selected section was a solid blue row; on black it now matches the sidebar: a soft
+   white fill, with the accent kept for its icon tile. */
+:root:not([data-theme='light']) body .settings-v2 .settings-tab[aria-selected='true'] {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+/* ---------- 33. Note editor fields on glass ----------
+   The With box and the text area drop their grey slab for a faint fill, so the editor
+   reads as one sheet of glass. */
+:root:not([data-theme='light']) body .note-with-box {
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: none;
+}
+
+:root:not([data-theme='light']) body .note-with-chip {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:root:not([data-theme='light']) body .note-with-chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- 34. Round swatches in the activity lists (both themes) ----------
+   The Activities panel and the picker kept square swatches; a more specific rule there
+   outranked round one's. */
+body .activity-list .activity-item .swatch {
+  border-radius: 50%;
+}
+
+/* =========================================================================
+   Round five
+   ========================================================================= */
+
+/* ---------- 35. Dialogs: a glass sheet with a red destructive button ----------
+   Alerts join the other popovers on the frosted material, over a darker scrim. Round two's
+   filled-button rule had also greyed out destructive buttons ("Remove"); they are red again. */
+body .dialog,
+body .shortcuts-sheet {
+  border-radius: 16px;
+  background: var(--d-glass);
+  -webkit-backdrop-filter: blur(40px) saturate(2);
+  backdrop-filter: blur(40px) saturate(2);
+}
+
+:root:not([data-theme='light']) body .dialog,
+:root:not([data-theme='light']) body .shortcuts-sheet {
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+:root:not([data-theme='light']) body .dialog-scrim {
+  background: rgba(0, 0, 0, 0.38);
+}
+
+body .button.destructive {
+  border-radius: 8px;
+  background: var(--red);
+  box-shadow: none;
+  color: #fff;
+}
+
+body .button.destructive:hover {
+  background: color-mix(in srgb, var(--red) 88%, #fff);
+}
+
+/* ---------- 36. Quick log on the same glass ----------
+   The quick-log box (Ctrl+Alt+L) was a solid grey card; it floats like the picker now. */
+body .ql-card {
+  border-radius: 16px;
+  background: var(--d-glass);
+  -webkit-backdrop-filter: blur(40px) saturate(2);
+  backdrop-filter: blur(40px) saturate(2);
+}
+
+:root:not([data-theme='light']) body .ql-card {
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+/* ---------- 37. The year as dots ----------
+   "The year" matches the punch card above it: each day is a dot, and empty days shrink to
+   a point, so the logged stretch stands out instead of a field of grey tiles. */
+body .yh-day {
+  border-radius: 50%;
+}
+
+body .yh-day:not(.l1):not(.l2):not(.l3):not(.l4) {
+  transform: scale(0.42);
+  background: var(--label-4);
+}
+
+:root:not([data-theme='light']) body .yh-day.l4 {
+  box-shadow: 0 0 6px color-mix(in srgb, var(--yh) 55%, transparent);
+}
+
+/* ---------- 38. Mood bars as slim capsules ----------
+   The Mood and Energy weekday bars in Insights were chunky blocks; they become narrow
+   rounded capsules. (Mood "By weekday" keeps its wide bars.) */
+body .mood-insights .mi-wd i {
+  max-width: 12px;
+  border-radius: 6px;
+}
+
+/* ---------- 39. Sleep figures as soft tiles ----------
+   The Sleep panel's figures drop their outlines for a faint inset fill, like Highlights. */
+body .sl-stat {
+  background: color-mix(in srgb, var(--label) 4%, transparent);
+  box-shadow: none;
+}
+
+body .sl-value {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+/* =========================================================================
+   Round 6: Settings
+   ========================================================================= */
+
+/* ---------- 40. Section icons in colour ----------
+   Each Settings section keeps its own tinted tile, as in System Settings, so a section is
+   found by colour as well as by name. The selected row keeps its soft fill. With
+   Sidebar › Page icons set to Greyscale they stay grey. */
+body[data-nav-icons='color'] .settings-v2 .st-icon,
+body[data-nav-icons='color'] .settings-v2 .settings-tab[aria-selected='true'] .st-icon {
+  background: var(--tint);
+  color: #fff;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22);
+}
+
+:root[data-theme='light'] body .settings-v2 .settings-tab[aria-selected='true'] {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+/* ---------- 41. Room for wide controls ----------
+   "Move or swap cells" has four controls; beside its label they squeezed the description
+   into a six-line column. The controls now get their own line under it. */
+.settings-v2 #activity-tools .form-row.at-move {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.settings-v2 #activity-tools .form-row.at-move > .form-label {
+  flex: 1 0 100%;
+}
+
+.settings-v2 #activity-tools .form-row.at-move > .form-control {
+  flex: 1 0 100%;
+  justify-content: flex-start;
+}
+
+/* ---------- 42. Reset only when there is something to reset ----------
+   Every group showed a greyed Reset beside its own default colour. It now appears once a
+   group has a colour of its own; the space stays so the swatches line up. */
+.settings-v2 .group-color-cell .button[disabled] {
+  visibility: hidden;
+}
+
+/* ---------- 43. Notes open in the Activities pane ----------
+   With the pane showing, the note editor takes it over like an inspector: the activity as a
+   coloured tile and a large title, then the note, who it was with and what it covers, each
+   in an inset card. "‹ Activities" goes back. app.js sizes it to the pane; when the pane is
+   hidden the editor floats beside the selection as before (.note-undocked keeps it usable
+   if the pane goes away while it is open). */
+#note-sheet.note-docked {
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-left: 0.5px solid var(--sep);
+  border-radius: 0;
+  background: var(--window);
+  box-shadow: none;
+  animation: note-dock-in 0.14s var(--ease, ease) both;
+}
+
+@keyframes note-dock-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+/* Choosing what a note covers rebuilds the editor in place (app.js openNoteEditor): no
+   entrance animation then, or the Activities pane flashes through as it fades back in. */
+#note-sheet.note-docked.note-instant,
+#note-sheet.note-popover.note-instant {
+  animation: none;
+}
+
+#note-sheet.note-docked.note-undocked {
+  width: 340px;
+  max-height: calc(100vh - 70px);
+  border: 0;
+  border-radius: 14px;
+  background: var(--d-glass, var(--box));
+  -webkit-backdrop-filter: blur(40px) saturate(2);
+  backdrop-filter: blur(40px) saturate(2);
+  box-shadow:
+    0 0 0 0.5px var(--sep),
+    0 18px 48px rgba(0, 0, 0, 0.35);
+}
+
+#note-sheet.note-docked .note-dock-nav {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 44px;
+  padding: 0 10px;
+}
+
+#note-sheet.note-docked .note-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent);
+  font: 500 var(--t13) / 1 var(--font);
+  cursor: default;
+}
+
+#note-sheet.note-docked .note-back:hover {
+  background: var(--fill);
+}
+
+#note-sheet.note-docked .note-back svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.9;
+}
+
+#note-sheet.note-docked .note-dock-body {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 14px 12px;
+  overflow-y: auto;
+}
+
+#note-sheet.note-docked .note-dock-hero {
+  padding: 4px 6px 16px;
+}
+
+#note-sheet.note-docked .note-dock-tile {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: var(--note-tint);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.14);
+  color: #fff;
+  font: 700 calc(17px * var(--text-scale, 1)) / 1 var(--font);
+}
+
+#note-sheet.note-docked .note-dock-tile svg {
+  width: 18px;
+  height: 18px;
+}
+
+#note-sheet.note-docked h2 {
+  margin: 0;
+  color: var(--label);
+  font: 700 calc(21px * var(--text-scale, 1)) / 1.15 var(--font);
+  letter-spacing: -0.012em;
+}
+
+#note-sheet.note-docked .eyebrow {
+  margin-top: 4px;
+  color: var(--label-2);
+  font-size: var(--t13);
+}
+
+#note-sheet.note-docked .note-dock-cap {
+  margin: 14px 6px 6px;
+  color: var(--label-3);
+  font: 600 var(--t11) / 1.2 var(--font);
+}
+
+#note-sheet.note-docked .note-dock-hero + .note-dock-cap {
+  margin-top: 0;
+}
+
+/* Note */
+#note-sheet.note-docked .note-fields {
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 10px;
+  background: var(--d-inset);
+  box-shadow: var(--d-inset-edge);
+}
+
+#note-sheet.note-docked .note-field {
+  padding: 10px 12px;
+}
+
+#note-sheet.note-docked .note-field + .note-field {
+  border-top: 0.5px solid var(--sep);
+}
+
+#note-sheet.note-docked .note-field textarea {
+  min-height: 132px;
+  max-height: 360px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  color: var(--label);
+  font: 400 var(--t14, calc(14px * var(--text-scale, 1))) / 1.5 var(--font);
+  resize: none;
+}
+
+#note-sheet.note-docked .note-field textarea[rows='2'] {
+  min-height: 52px;
+}
+
+/* With: the field is the card's first row, the people it suggests are rows below it. */
+#note-sheet.note-docked .note-with {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+
+#note-sheet.note-docked .note-with-label {
+  display: none;
+}
+
+#note-sheet.note-docked .note-with-main {
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--d-inset);
+  box-shadow: var(--d-inset-edge);
+}
+
+#note-sheet.note-docked .note-with-box {
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#note-sheet.note-docked .note-with-box:focus-within {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent);
+  border-radius: 10px;
+}
+
+#note-sheet.note-docked .note-with-people {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+}
+
+#note-sheet.note-docked .note-with-chip {
+  display: flex;
+  gap: 9px;
+  width: 100%;
+  max-width: none;
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: inset 0 0.5px 0 var(--sep);
+  font: 400 var(--t13) / 34px var(--font);
+  text-align: left;
+}
+
+#note-sheet.note-docked .note-with-chip:hover {
+  background: var(--fill);
+}
+
+#note-sheet.note-docked .note-with-chip i,
+#note-sheet.note-docked .note-with-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+/* Covers: a checklist instead of a segmented control. */
+#note-sheet.note-docked .note-dock-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--d-inset);
+  box-shadow: var(--d-inset-edge);
+}
+
+#note-sheet.note-docked .note-dock-option {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--label);
+  font: 400 var(--t13) / 1 var(--font);
+  text-align: left;
+  cursor: default;
+}
+
+#note-sheet.note-docked .note-dock-option + .note-dock-option {
+  box-shadow: inset 0 0.5px 0 var(--sep);
+}
+
+#note-sheet.note-docked .note-dock-option:hover {
+  background: var(--fill);
+}
+
+#note-sheet.note-docked .note-dock-check {
+  display: grid;
+  color: var(--accent);
+}
+
+#note-sheet.note-docked .note-dock-check svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.2;
+}
+
+#note-sheet.note-docked .note-usual {
+  margin: 8px 0 2px;
+}
+
+#note-sheet.note-docked .note-existing {
+  margin: 0 0 10px;
+}
+
+/* Remove on the left as a red text button, Save on the right. */
+#note-sheet.note-docked .note-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 14px;
+  border-top: 0.5px solid var(--sep);
+}
+
+#note-sheet.note-docked .note-dock-spacer {
+  flex: 1;
+}
+
+#note-sheet.note-docked #note-remove {
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--red, #ff453a);
+}
+
+#note-sheet.note-docked #note-remove:hover {
+  background: color-mix(in srgb, var(--red, #ff453a) 12%, transparent);
+}

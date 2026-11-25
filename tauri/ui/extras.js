@@ -75,7 +75,7 @@
   };
   function toCSV() {
     const s = S(),
-      out = ['date,time,code,activity,secondary,planned,note,project'];
+      out = ['date,time,code,activity,secondary,planned,note,project,with'];
     const proj = id => s.projects?.find(p => p.id === id)?.name || '';
     for (const d of [...s.days].sort((a, b) => (a.date < b.date ? -1 : 1)))
       for (let i = 0; i < 48; i++) {
@@ -91,6 +91,7 @@
             d.planned?.[i] ? 'yes' : '',
             d.notes?.[i] || '',
             proj(d.projects?.[i]),
+            d.withSlots?.[i] || '',
           ]
             .map(cell)
             .join(','),
@@ -299,7 +300,7 @@ ${runs.length ? `<section><h2>Today, in order</h2>${runs.map(r => `<div class="r
     if (!pane || $('#extras-group', pane) || typeof settingsRow !== 'function') return;
     pane.insertAdjacentHTML(
       'afterbegin',
-      `<div class="settings-group" id="extras-group"><h2>Spreadsheet and phone</h2><div class="form-group">${settingsRow('Export CSV', 'Every logged half-hour as a row: date, time, activity, note, project. Opens in Excel or Google Sheets.', '<button class="button" id="csv-export">Export CSV…</button>')}${settingsRow('Import CSV', 'Log time from a CSV with date, time and code (or activity) columns. Shows what will change first; Ctrl+Z undoes it.', '<button class="button" id="csv-import">Import CSV…</button>')}${settingsRow('Phone summary', 'A read-only page with today and this week. Save it to Google Drive to view it on your phone.', '<button class="button" id="phone-export">Save summary…</button>')}</div></div>`,
+      `<div class="settings-group" id="extras-group"><h2>Spreadsheet and phone</h2><div class="form-group">${settingsRow('Export CSV', 'Every logged half-hour as a row: date, time, activity, note, project. Opens in Excel or Google Sheets.', '<button class="button" id="csv-export">Export CSV…</button>')}${settingsRow('Import CSV', 'Log time from a CSV with date, time and code (or activity) columns. Shows what will change first; Ctrl+Z undoes it.', '<button class="button" id="csv-import">Import CSV…</button>')}${settingsRow('Phone summary', 'A read-only page with today and this week. Save it to Google Drive to view it on your phone.', '<button class="button" id="phone-export">Save Summary…</button>')}</div></div>`,
     );
     $('#csv-export', pane).onclick = exportCSV;
     $('#csv-import', pane).onclick = importCSV;

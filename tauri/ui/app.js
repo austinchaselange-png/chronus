@@ -59,6 +59,8 @@ const ICONS = {
     '<path d="M12.75 6.25A5 5 0 0 0 3.6 5.1M3.25 9.75a5 5 0 0 0 9.15 1.15"/><path d="M3.25 2.75v2.6h2.6M12.75 13.25v-2.6h-2.6"/>',
   check: '<path d="m3.5 8.5 3 3 6-7"/>',
   clock: '<circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/>',
+  people:
+    '<circle cx="6" cy="5.25" r="2.25"/><path d="M2.25 13c.3-2.2 1.8-3.5 3.75-3.5s3.45 1.3 3.75 3.5"/><path d="M10.5 3.2a2.1 2.1 0 0 1 0 4.1M11.6 9.6c1.2.4 1.95 1.6 2.15 3.4"/>',
   pencil: '<path d="M10.5 3.25 12.75 5.5 6 12.25l-3 .75.75-3z"/><path d="m9.25 4.5 2.25 2.25"/>',
   copy: '<rect x="5.25" y="5.25" width="8" height="8" rx="1.75"/><path d="M10.75 5.25V4.5a1.75 1.75 0 0 0-1.75-1.75H4.5A1.75 1.75 0 0 0 2.75 4.5V9a1.75 1.75 0 0 0 1.75 1.75h.75"/>',
   paste:
@@ -200,7 +202,7 @@ function ensureCellColorSheet() {
   for (const c of state.categories) {
     const id = cellColorId(c.code),
       color = uiColor(c.color) || '#636366';
-    css += `.slot.k${id}{--cell-color:${color};--cell-text:${readableText(color)}}.slot.q${id}{--secondary-color:${color};--secondary-text:${readableText(color)}}`;
+    css += `.slot.k${id}{--cell-color:${color};--cell-text:${readableText(color)}}.slot.q${id}{--secondary-color:${color};--secondary-text:${readableText(color)}}.slot.w${id}{--with-color:${color};--with-text:${readableText(color)}}`;
   }
   let sheet = document.getElementById('cell-colors');
   if (!sheet) {
@@ -409,6 +411,25 @@ const cat = code => {
   }
   return catMap.get(String(code));
 };
+// "With": the activity a half-hour was shared with (an activity code such as Family's), by
+// its short name: "Friends / Socialization" reads "Friends". Null for no company.
+function withName(code) {
+  if (!code) return null;
+  const c = cat(code);
+  return c ? window.ChronoWith?.short(c.name) || c.name : String(code);
+}
+// Activities that can be company, best first: those used as company before (or as a second
+// activity in a "Social" group), then the rest of the Social group, then everything else.
+function withCandidates(exclude = new Set()) {
+  const live = state.categories.filter(c => c.active && c.code !== 'X' && !exclude.has(c.code)),
+    used = (
+      window.ChronoWith?.companions(state.days, { limit: 12, social: code => cat(code)?.group === 'Social' }) || []
+    )
+      .map(u => live.find(c => c.code === u.code))
+      .filter(Boolean),
+    social = live.filter(c => c.group === 'Social' && !used.includes(c));
+  return { used, social, rest: live.filter(c => !used.includes(c) && !social.includes(c)) };
+}
 const dateObj = d => new Date(`${d}T12:00:00`);
 // Intl formatters are costly to create; build each once and reuse it for every row.
 const FORMAT = {
@@ -802,8 +823,8 @@ function scrollToToday(behavior = 'smooth') {
   const row = document.querySelector(`[data-grid-date="${localDateKey()}"]`) || $$('[data-grid-date]').at(-1);
   if (!row) return;
   const head = view.querySelector('.grid-head')?.getBoundingClientRect().height || 0;
-  // Range reads forward from today, so today sits at the top; Timeline ends at today,
-  // so today sits low with the past week above it.
+  // Range reads forward from today, so today sits at the top; on the Timeline today sits
+  // low with the past week above it and the days ahead below.
   const top =
     currentView === 'range'
       ? row.offsetTop - head - 10
@@ -1004,8 +1025,8 @@ function setActivePoint(point) {
 }
 // Cell edits go through EditEngine (edit-engine.js): snapshot, apply, diff, validate, and roll
 // back on any error. These wrappers keep the names other scripts already call.
-function setCellExtras(day, index, plan, project) {
-  EditEngine.setCellExtras(day, index, plan, project);
+function setCellExtras(day, index, plan, project, withName) {
+  EditEngine.setCellExtras(day, index, plan, project, withName);
 }
 function snapshotKeys(keys) {
   return EditEngine.snapshot(keys, dayByDate);
@@ -1138,7 +1159,7 @@ function cellSpokenName(key) {
     activity = split
       ? `${c?.name || v} and ${cat(secondary)?.name || secondary}`
       : c?.name || (v === 'X' ? 'Not tracked' : 'Unlogged');
-  return `${dateObj(date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}, ${slotLabels[index]}, ${activity}${day.planned?.[index] ? ', pre-planned' : ''}${day.notes[index] ? ', has note' : ''}`;
+  return `${dateObj(date).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}, ${slotLabels[index]}, ${activity}${Core.withAt(day, index) ? ` with ${withName(Core.withAt(day, index))}` : ''}${day.planned?.[index] ? ', pre-planned' : ''}${day.notes[index] ? ', has note' : ''}`;
 }
 function gridEntryCell() {
   const now = new Date(),
@@ -1467,6 +1488,14 @@ function copySelection() {
   toast(`${internalClipboard.width} × ${internalClipboard.height} copied`);
   return internalClipboard;
 }
+// Ctrl+V and the cell menu's Paste: read the system clipboard once, now, then paste.
+// It is never read in the background (audit 2026-11-21, H-03).
+async function pasteFromSystem() {
+  try {
+    await window.desktop?.clipboardRefresh?.();
+  } catch {}
+  return pasteSelection();
+}
 function pasteSelection() {
   const clipboard = systemClipboard() || internalClipboard;
   if (!clipboard) {
@@ -1554,7 +1583,7 @@ function undoEdit() {
           Core.ensureSecondarySlots(item.day)[item.index] = change.before.secondarySlot ?? null;
           item.day.notes[item.index] = change.before.note;
           item.day.planned[item.index] = change.before.planned;
-          setCellExtras(item.day, item.index, change.before.plan, change.before.project);
+          setCellExtras(item.day, item.index, change.before.plan, change.before.project, change.before.with ?? null);
         }
       }
       if (edit.metadata?.categoriesBefore)
@@ -1590,7 +1619,7 @@ function redoEdit() {
           Core.ensureSecondarySlots(item.day)[item.index] = change.after.secondarySlot ?? null;
           item.day.notes[item.index] = change.after.note;
           item.day.planned[item.index] = change.after.planned;
-          setCellExtras(item.day, item.index, change.after.plan, change.after.project);
+          setCellExtras(item.day, item.index, change.after.plan, change.after.project, change.after.with ?? null);
         }
       }
       if (edit.metadata?.categoriesAfter)
@@ -1750,6 +1779,7 @@ function sameSplit(day, a, b) {
   if (!va || va === 'X' || va !== day.slots[b]) return false;
   return (
     (day.secondarySlots?.[a] ?? null) === (day.secondarySlots?.[b] ?? null) &&
+    Core.withAt(day, a) === Core.withAt(day, b) &&
     Boolean(day.planned?.[a]) === Boolean(day.planned?.[b])
   );
 }
@@ -1760,16 +1790,30 @@ function sameRun(day, a, b) {
   if (!va || va === 'X' || va !== vb) return false;
   return (
     (day.secondarySlots?.[a] ?? null) === (day.secondarySlots?.[b] ?? null) &&
+    Core.withAt(day, a) === Core.withAt(day, b) &&
     Boolean(day.planned?.[a]) === Boolean(day.planned?.[b]) &&
     (day.notes[a] || null) === (day.notes[b] || null)
   );
 }
 const noteEnds = (day, index) =>
   Boolean(day.notes[index]) && !(day.notes[index + 1] === day.notes[index] && sameRun(day, index, index + 1));
+// Who a logged half-hour was spent with (Family, say), or null.
+function companyAt(day, index) {
+  const value = day.slots[index],
+    company = Core.withAt(day, index);
+  return value && value !== 'X' && company && company !== value ? company : null;
+}
+// Company splits the block across: the activity on top, the company's colour below.
+// `with` marks every such half-hour and wN carries the company's colour.
+function withClasses(day, index) {
+  const company = companyAt(day, index);
+  return company ? ` with w${cellColorId(company)}` : '';
+}
 function runClasses(day, index) {
   const value = day.slots[index];
   if (!value || value === 'X') return noteEnds(day, index) ? ' note-end' : '';
-  return `${sameRun(day, index, index - 1) ? '' : ' run-start'}${sameRun(day, index, index + 1) ? '' : ' run-end'}${noteEnds(day, index) ? ' note-end' : ''}`;
+  const start = !sameRun(day, index, index - 1);
+  return `${start ? ' run-start' : ''}${sameRun(day, index, index + 1) ? '' : ' run-end'}${noteEnds(day, index) ? ' note-end' : ''}${withClasses(day, index)}`;
 }
 // A run of half-hours that share both a primary and a secondary activity draws one
 // diagonal across the whole run instead of one per cell. Each cell gets its length
@@ -1787,15 +1831,23 @@ function splitRun(day, index) {
 function splitStyle(run) {
   return run && run.length > 1 ? `--rl:${run.length};--rp:${run.position}` : '';
 }
+// With company, the activity's code(s) sit in the top half and the company's code below.
+// A lone half-hour with a second activity and company has room for two codes, not three,
+// so it shows the main activity and the company.
 function cellCodes(day, index, run = splitRun(day, index)) {
   if (!state.preferences.showCodes) return '';
-  const value = day.slots[index];
-  if (!run) return esc(value ?? '');
-  const secondary = day.secondarySlots[index],
-    primaryCode = `<span class="primary-code">${esc(value)}</span>`,
-    secondaryCode = `<span class="secondary-code">${esc(secondary)}</span>`;
-  if (run.length === 1) return primaryCode + secondaryCode;
-  return run.position === 0 ? primaryCode : run.position === run.length - 1 ? secondaryCode : '';
+  const value = day.slots[index],
+    company = companyAt(day, index);
+  if (!run && !company) return esc(value ?? '');
+  const primaryCode = `<span class="primary-code">${esc(value)}</span>`;
+  let top = primaryCode;
+  if (run) {
+    const secondaryCode = `<span class="secondary-code">${esc(day.secondarySlots[index])}</span>`;
+    if (run.length === 1) top = company ? primaryCode : primaryCode + secondaryCode;
+    else top = run.position === 0 ? primaryCode : run.position === run.length - 1 ? secondaryCode : '';
+  }
+  if (!company) return top;
+  return `${top || '<span class="primary-code"></span>'}<span class="with-code">${esc(company)}</span>`;
 }
 function syncSplitRuns(day, index) {
   let start = Math.max(0, index - 1),
@@ -1822,6 +1874,11 @@ function syncRunEdges(day, index) {
     const value = day.slots[i],
       filled = value && value !== 'X';
     cell.classList.toggle('run-start', Boolean(filled && !sameRun(day, i, i - 1)));
+    const company = companyAt(day, i);
+    cell.classList.toggle('with', Boolean(company));
+    // wN: the colour of the activity it was done with (Family's green, say), for the lower half.
+    for (const name of [...cell.classList]) if (/^w\d+$/.test(name)) cell.classList.remove(name);
+    if (company) cell.classList.add(`w${cellColorId(company)}`);
     cell.classList.toggle('run-end', Boolean(filled && !sameRun(day, i, i + 1)));
     cell.classList.toggle('note-end', noteEnds(day, i));
   }
@@ -1849,7 +1906,8 @@ function syncCell(day, index) {
   syncSplitRuns(day, index);
   if (cell.hasAttribute('title')) cell.title = cellTitle(day, index);
 }
-function assignSelection(code, planned = false) {
+// withCode (optional): the activity it was done with ("Meals" with Family), set in the same edit.
+function assignSelection(code, planned = false, withCode = undefined) {
   if (!selection.size) {
     toast('Select time first');
     return;
@@ -1862,7 +1920,10 @@ function assignSelection(code, planned = false) {
     affectedKeys: keys,
     apply: items => {
       for (const { day, index } of items) {
+        // Company belongs to the activity it was logged with: a new activity starts alone.
+        if (day.slots[index] !== code) Core.setWith(day, index, null);
         day.slots[index] = code;
+        if (withCode !== undefined) Core.setWith(day, index, withCode);
         Core.ensureSecondarySlots(day)[index] = null;
         day.planned[index] = Boolean(planned);
         // Plan vs actual (Beta): remember what was planned, even after it is logged over.
@@ -1880,7 +1941,32 @@ function assignSelection(code, planned = false) {
   $('#floating-picker')?.classList.add('hidden');
   paintSelection();
   restoreScrollPosition(scroll);
-  toast(`${cells.length} block${cells.length === 1 ? '' : 's'} ${planned ? 'pre-planned' : 'updated'}`);
+  toast(
+    withCode
+      ? `${cat(code)?.name || code} with ${withName(withCode)} ${planned ? 'pre-planned' : 'assigned'}`
+      : `${cells.length} block${cells.length === 1 ? '' : 's'} ${planned ? 'pre-planned' : 'updated'}`,
+  );
+}
+// "Done with…": marks the selected time as shared with another activity (Family, Friends…).
+// Unlike a second activity it makes a new activity in reports: Meals with Family. null clears it.
+function assignWith(code) {
+  if (!selection.size) return toast('Select time first');
+  const cells = selectedCells();
+  if (code !== null && !cat(code)) return;
+  if (code !== null && !cells.every(({ day, index }) => Core.cleanWith(day.slots[index], code)))
+    return toast(`Every selected half-hour needs an activity other than ${cat(code).name}`);
+  const scroll = captureScrollPosition();
+  const changes = performEdit({
+    label: code ? 'Mark as done with' : 'Remove “with”',
+    affectedKeys: [...selection],
+    apply: items => {
+      for (const { day, index } of items) Core.setWith(day, index, code);
+    },
+  });
+  closePicker();
+  restoreScrollPosition(scroll);
+  paintSelection();
+  if (changes.length) toast(code ? `Done with ${withName(code)}` : 'Back to just you');
 }
 // Log a range on one date without touching the selection or view (calendar
 // rules, background tools). Only empty cells are filled unless overwrite is set.
@@ -1966,7 +2052,7 @@ function swapActivities() {
   if (first) Core.updateRecentCombination(state, first.day.slots[first.index], first.day.secondarySlots[first.index]);
   toast('Primary and secondary swapped');
 }
-function applyCombination(primary, secondary, planned = false) {
+function applyCombination(primary, secondary, planned = false, withCode = undefined) {
   if (!selection.size) return toast('Select time first');
   if (!cat(primary) || !cat(secondary) || !Core.validSecondary(primary, secondary))
     return toast('That combination is no longer available');
@@ -1976,8 +2062,10 @@ function applyCombination(primary, secondary, planned = false) {
     affectedKeys: keys,
     apply: items => {
       for (const { day, index } of items) {
+        if (day.slots[index] !== primary) Core.setWith(day, index, null);
         day.slots[index] = primary;
         Core.ensureSecondarySlots(day)[index] = secondary;
+        if (withCode !== undefined) Core.setWith(day, index, withCode);
         if (!Array.isArray(day.planned)) day.planned = Array(Core.SLOT_COUNT).fill(false);
         day.planned[index] = Boolean(planned);
       }
@@ -1988,7 +2076,9 @@ function applyCombination(primary, secondary, planned = false) {
   $('#floating-picker')?.classList.add('hidden');
   pickerPurpose = 'primary';
   paintSelection();
-  toast(`${cat(primary).name} + ${cat(secondary).name} ${planned ? 'pre-planned' : 'assigned'}`);
+  toast(
+    `${cat(primary).name} + ${cat(secondary).name}${withCode ? ` with ${withName(withCode)}` : ''} ${planned ? 'pre-planned' : 'assigned'}`,
+  );
 }
 function repeatLastAssignment() {
   const last = state.preferences.lastAssignment;
@@ -2088,9 +2178,13 @@ function groupedActivities(q = '', withCombos = false) {
 // primary and planning modes it takes up to two activities (primary, then
 // secondary): Shift+Enter, Ctrl/Shift+click or typing "+" adds the highlighted
 // activity as a chip, and Enter or a click finishes with the chips plus the
-// highlighted one. Backspace in an empty field removes the last chip.
+// highlighted one. Backspace in an empty field removes the last chip. Typing "@" or
+// " with " ("meals@fam", "meals with fam") turns the best match into the main activity and
+// asks which activity it was done with (company, see assignWith). The "with" mode
+// (Opt+W) only picks that company.
 let pickerPicks = [],
-  pickerNav = null;
+  pickerNav = null,
+  pickerWantsWith = false;
 function picker() {
   return `<div id="floating-picker" class="floating-picker hidden" role="dialog" aria-labelledby="picker-mode"><div class="picker-top"><div class="picker-mode" id="picker-mode">Choose activity</div><div class="picker-field" id="picker-field">${icon('search')}<span class="picker-chips" id="picker-chips"></span><input id="picker-search" type="text" placeholder="Search activities or enter a code…" aria-label="Search activities" autocomplete="off" spellcheck="false" aria-expanded="true"></div></div><div class="activity-list picker-list" id="picker-list" role="listbox" aria-label="Activities"></div><div class="picker-foot" id="picker-foot"></div></div>`;
 }
@@ -2115,11 +2209,45 @@ function renderPickerList({ keep = false } = {}) {
   const A = window.ChronoAutocomplete,
     query = input.value.trim(),
     secondary = pickerPurpose === 'secondary',
+    choosingWith = pickerPurpose === 'with' || pickerWantsWith,
     planned = assignmentMode === 'planned',
     blocked = secondary ? pickerPrimaries() : null,
+    withBlocked = pickerWantsWith ? new Set(pickerPicks) : pickerPrimaries(),
     active = state.categories.filter(c => c.active && c.code !== 'X'),
     sections = [];
-  if (!query) {
+  if (choosingWith) {
+    // Company: the activities usually shared, then the Social group, then the rest.
+    const { used, social, rest } = withCandidates(withBlocked),
+      option = c => pickerOption(c, query, { group: Boolean(query) }),
+      hasCompany = pickerPurpose === 'with' && selectedCells().some(({ day, index }) => Core.withAt(day, index));
+    if (!query) {
+      if (hasCompany)
+        sections.push(
+          `<div role="option" class="activity-item picker-option picker-alone" data-with-none aria-selected="false"><span class="swatch is-alone">${icon('close', 10)}</span><span class="activity-name">Just you</span><span class="picker-role">No company</span></div>`,
+        );
+      if (used.length)
+        sections.push(
+          `<div class="activity-group" role="presentation">Usually with</div>${used.slice(0, 5).map(option).join('')}`,
+        );
+      const more = [...used.slice(5), ...social];
+      if (more.length)
+        sections.push(`<div class="activity-group" role="presentation">Social</div>${more.map(option).join('')}`);
+      for (const group of [...new Set(rest.map(c => c.group))])
+        sections.push(
+          `<div class="activity-group" role="presentation">${esc(group)}</div>${rest
+            .filter(c => c.group === group)
+            .map(option)
+            .join('')}`,
+        );
+    } else {
+      const matches = A.rank([...used, ...social, ...rest], query, c => [c.code, c.name, c.group]);
+      sections.push(
+        matches.length
+          ? `<div class="activity-group" role="presentation">${matches.length} match${matches.length === 1 ? '' : 'es'}</div>${matches.map(option).join('')}`
+          : `<div class="picker-empty" role="presentation">No activity matches “${esc(query)}”</div>`,
+      );
+    }
+  } else if (!query) {
     if (!secondary && !pickerPicks.length) {
       const combos = (state.preferences.recentCombinations || [])
         .filter(pair => cat(pair.primary)?.active && cat(pair.secondary)?.active)
@@ -2159,12 +2287,26 @@ function renderPickerList({ keep = false } = {}) {
     else sections.push(`<div class="picker-empty" role="presentation">No activity matches “${esc(query)}”</div>`);
   }
   list.innerHTML = sections.join('');
-  $('#picker-chips').innerHTML = pickerPicks
-    .map((code, i) => {
-      const c = cat(code);
-      return `<span class="picker-chip" style="--chip:${uiColor(c?.color)}" title="${i === 0 ? 'Primary' : 'Secondary'}"><i></i>${esc(c?.name || code)}<button type="button" data-unpick="${esc(code)}" aria-label="Remove ${esc(c?.name || code)}" tabindex="-1">${icon('close', 10)}</button></span>`;
-    })
-    .join('');
+  $('#picker-chips').innerHTML =
+    pickerPicks
+      .map((code, i) => {
+        const c = cat(code);
+        return `<span class="picker-chip" style="--chip:${uiColor(c?.color)}" title="${i === 0 ? 'Primary' : 'Secondary'}"><i></i>${esc(c?.name || code)}<button type="button" data-unpick="${esc(code)}" aria-label="Remove ${esc(c?.name || code)}" tabindex="-1">${icon('close', 10)}</button></span>`;
+      })
+      .join('') +
+    (pickerWantsWith
+      ? `<span class="picker-chip is-with" title="Done with">${icon('people', 11)}with…<button type="button" data-unpick-with aria-label="Not with anyone" tabindex="-1">${icon('close', 10)}</button></span>`
+      : '');
+  const unpickWith = $('#picker-chips').querySelector('[data-unpick-with]');
+  if (unpickWith) {
+    unpickWith.onmousedown = e => e.preventDefault();
+    unpickWith.onclick = e => {
+      e.stopPropagation();
+      pickerWantsWith = false;
+      renderPickerList();
+      input.focus();
+    };
+  }
   $('#picker-chips')
     .querySelectorAll('[data-unpick]')
     .forEach(button => {
@@ -2176,8 +2318,9 @@ function renderPickerList({ keep = false } = {}) {
         input.focus();
       };
     });
-  input.placeholder =
-    pickerPicks.length === 1
+  input.placeholder = choosingWith
+    ? 'Done with… Family, Friends?'
+    : pickerPicks.length === 1
       ? 'Add a second activity, or press Enter…'
       : pickerPicks.length === 2
         ? 'Press Enter to apply'
@@ -2187,10 +2330,10 @@ function renderPickerList({ keep = false } = {}) {
             ? 'Search an activity to schedule…'
             : 'Search activities or enter a code…';
   const foot = $('#picker-foot'),
-    names = pickerPicks.map(code => esc(cat(code)?.name || code)).join(' + ');
+    names = pickerPicks.map(code => esc(cat(code)?.name || code)).join(' + ') + (pickerWantsWith ? ' with…' : '');
   foot.innerHTML = pickerPicks.length
     ? `<span class="picker-foot-summary">${names}</span><button type="button" class="button small" data-picker-clear>Clear</button><button type="button" class="button small primary" data-picker-apply>${planned ? 'Plan' : 'Apply'}</button>`
-    : `<span><kbd>↑↓</kbd></span><span><kbd>${shortcutLabel('Enter')}</kbd> choose</span>${secondary ? '' : `<span><kbd>${shortcutLabel('Shift+Enter')}</kbd> add second</span>`}<span><kbd>esc</kbd> close</span>`;
+    : `<span><kbd>↑↓</kbd></span><span><kbd>${shortcutLabel('Enter')}</kbd> choose</span>${secondary || choosingWith ? '' : `<span><kbd>${shortcutLabel('Shift+Enter')}</kbd> second</span><span><kbd>@</kbd> with</span>`}<span><kbd>esc</kbd> close</span>`;
   foot.querySelector('[data-picker-apply]')?.addEventListener('click', e => {
     e.stopPropagation();
     commitPicker(pickerPicks);
@@ -2216,13 +2359,14 @@ function closePicker() {
   $('#floating-picker')?.classList.add('hidden');
   pickerPurpose = 'primary';
   pickerPicks = [];
+  pickerWantsWith = false;
 }
-function commitPicker(codes) {
+function commitPicker(codes, withCode = undefined) {
   const planned = assignmentMode === 'planned',
     [primary, secondary] = codes;
   if (!primary) return;
-  if (secondary && primary !== secondary) applyCombination(primary, secondary, planned);
-  else assignSelection(primary, planned);
+  if (secondary && primary !== secondary) applyCombination(primary, secondary, planned, withCode);
+  else assignSelection(primary, planned, withCode);
   closePicker();
   if ($('#floating-picker')?.classList.contains('hidden')) cellByKey([...selection][0])?.focus({ preventScroll: true });
 }
@@ -2236,6 +2380,12 @@ function pickFromPicker(el, event, { navigated } = {}) {
   const code = el.dataset.pick,
     input = $('#picker-search'),
     keyboard = event.type === 'keydown';
+  if (el.dataset.withNone !== undefined || pickerPurpose === 'with') {
+    assignWith(el.dataset.withNone !== undefined ? null : code);
+    cellByKey([...selection][0])?.focus({ preventScroll: true });
+    return;
+  }
+  if (pickerWantsWith) return commitPicker(pickerPicks, code);
   if (pickerPurpose === 'secondary') {
     assignSecondary(code);
     closePicker();
@@ -2272,9 +2422,27 @@ function ensurePickerNav() {
     },
   });
   input.addEventListener('input', () => {
+    // "meals@fam", "meals with fam": the best match so far becomes the main activity and the
+    // rest of the text looks for what it was done with.
+    const withAt = /^(.*?)(?:@|\s+with\s)(.*)$/i.exec(input.value);
+    if (withAt && pickerPurpose === 'primary' && !pickerWantsWith) {
+      const before = withAt[1].replace(/\+/g, ' ').trim();
+      if (before) {
+        const best = window.ChronoAutocomplete.rank(
+          state.categories.filter(c => c.active && c.code !== 'X'),
+          before,
+          c => [c.code, c.name, c.group],
+        )[0];
+        if (best && !pickerPicks.includes(best.code)) pickerPicks = [...pickerPicks.slice(0, 1), best.code];
+      }
+      if (pickerPicks.length) {
+        pickerWantsWith = true;
+        input.value = withAt[2].replace(/@/g, '').trimStart();
+      }
+    }
     // "read+mus": a "+" turns the best match so far into a chip and starts the second search.
     const plus = input.value.indexOf('+');
-    if (plus >= 0 && pickerPurpose !== 'secondary') {
+    if (plus >= 0 && pickerPurpose === 'primary' && !pickerWantsWith) {
       const before = input.value.slice(0, plus).trim(),
         after = input.value.slice(plus + 1);
       if (before) {
@@ -2293,7 +2461,8 @@ function ensurePickerNav() {
     if (e.key === 'Backspace' && !input.value && pickerPicks.length && input.selectionStart === 0) {
       e.preventDefault();
       e.stopPropagation();
-      pickerPicks = pickerPicks.slice(0, -1);
+      if (pickerWantsWith) pickerWantsWith = false;
+      else pickerPicks = pickerPicks.slice(0, -1);
       renderPickerList();
     }
   });
@@ -2303,20 +2472,23 @@ function ensurePickerNav() {
 }
 function openPicker(cell, mode = 'actual') {
   assignmentMode = mode === 'planned' ? 'planned' : 'actual';
-  pickerPurpose = mode === 'secondary' ? 'secondary' : 'primary';
+  pickerPurpose = mode === 'secondary' || mode === 'with' ? mode : 'primary';
   pickerPicks = [];
+  pickerWantsWith = false;
   ensurePickerNav();
   const p = $('#floating-picker'),
     r = cell.getBoundingClientRect(),
     planned = mode === 'planned',
     secondary = mode === 'secondary',
+    withMode = mode === 'with',
     cells = selection.size || 1,
     input = $('#picker-search');
   $('#picker-mode').innerHTML =
-    `<span>${secondary ? 'Add secondary activity' : planned ? 'Pre-plan an activity' : 'Choose activity'}</span><small>${cells === 1 ? '1 half-hour' : `${cells} half-hours`}</small>`;
+    `<span>${withMode ? 'Done with…' : secondary ? 'Add secondary activity' : planned ? 'Pre-plan an activity' : 'Choose activity'}</span><small>${cells === 1 ? '1 half-hour' : `${cells} half-hours`}</small>`;
   input.value = '';
   p.classList.toggle('planned-picker', planned);
   p.classList.toggle('secondary-picker', secondary);
+  p.classList.toggle('with-picker', withMode);
   p.classList.remove('hidden');
   renderPickerList();
   // Open below the cell, or above it when there is no room below.
@@ -2368,17 +2540,26 @@ function openCellContextMenu(event, cell) {
     notes = cells.filter(({ day, index }) => day.notes[index]).length,
     hasPlanned = cells.some(({ day, index }) => day.planned[index]),
     hasSecondary = cells.some(({ day, index }) => day.secondarySlots?.[index]),
+    company = [...new Set(cells.map(({ day, index }) => Core.withAt(day, index)).filter(Boolean))],
     allSplit = cells.every(({ day, index }) => Core.validSecondary(day.slots[index], day.secondarySlots?.[index])),
     allEligible = cells.every(({ day, index }) => day.slots[index] && day.slots[index] !== 'X'),
-    bounds = Core.selectionBounds(selectionBounds?.anchor || point, selectionBounds?.current || point),
-    canPaste = Boolean(systemClipboard() || internalClipboard);
+    // Paste stays enabled: telling whether the system clipboard holds cells would mean
+    // reading it on every right-click. Pasting nothing compatible says so.
+    bounds = Core.selectionBounds(selectionBounds?.anchor || point, selectionBounds?.current || point);
   document.body.insertAdjacentHTML(
     'beforeend',
-    `<section class="cell-context-menu" id="cell-context-menu" role="menu" aria-label="Cell actions"><header><span class="cell-menu-swatch ${category ? '' : 'is-empty'}" style="--menu-color:${uiColor(category?.color) || 'transparent'}"></span><div><strong>${esc(title)}</strong><small>${esc(time)}</small></div></header><div class="cell-menu-section">${contextMenuButton('assign', 'plus', 'Choose activity…', '', 'Enter')}${contextMenuButton('secondary', 'layers', hasSecondary ? 'Change secondary activity…' : 'Add secondary activity…', 'Full interval; simultaneous', 'Opt+S', { disabled: !allEligible })}${hasSecondary ? contextMenuButton('remove-secondary', 'minusCircle', 'Remove secondary activity') : ''}${contextMenuButton('swap', 'swap', 'Swap primary and secondary', '', '', { disabled: !allSplit })}${contextMenuButton('repeat', 'repeat', 'Repeat last assignment', '', 'Opt+R', { disabled: !state.preferences.lastAssignment })}${hasPlanned ? contextMenuButton('confirm', 'check', 'Mark plan as done') : contextMenuButton('planned', 'clock', 'Plan an activity…')}${contextMenuButton('note', 'pencil', notes ? 'Edit note…' : 'Add note…', '', 'Opt+N')}</div><div class="cell-menu-section">${contextMenuButton('event', 'flag', (state.events || []).some(e => e.date === first?.day.date) ? 'Add another event on this day…' : 'Add upcoming event…')}</div><div class="cell-menu-section">${contextMenuButton('copy', 'copy', 'Copy', `${bounds.cols} × ${bounds.rows} cells with notes`, 'Mod+C')}${contextMenuButton('paste', 'paste', 'Paste', '', 'Mod+V', { disabled: !canPaste })}${contextMenuButton('fill-right', 'arrowRight', 'Fill right', '', 'Mod+R', { disabled: bounds.cols < 2 })}${contextMenuButton('fill-down', 'arrowDown', 'Fill down', '', 'Mod+D', { disabled: bounds.rows < 2 })}</div><div class="cell-menu-section">${contextMenuButton('clear', 'trash', 'Clear', '', 'Delete', { danger: true })}</div></section>`,
+    `<section class="cell-context-menu" id="cell-context-menu" role="menu" aria-label="Cell actions"><header><span class="cell-menu-swatch ${category ? '' : 'is-empty'}" style="--menu-color:${uiColor(category?.color) || 'transparent'}"></span><div><strong>${esc(title)}${company.length === 1 && selection.size === 1 ? `<span class="cell-menu-with"> with ${esc(withName(company[0]))}</span>` : ''}</strong><small>${esc(time)}</small></div></header><div class="cell-menu-section">${contextMenuButton('assign', 'plus', 'Choose activity…', '', 'Enter')}${contextMenuButton('secondary', 'layers', hasSecondary ? 'Change secondary activity…' : 'Add secondary activity…', 'Full interval; simultaneous', 'Opt+S', { disabled: !allEligible })}${hasSecondary ? contextMenuButton('remove-secondary', 'minusCircle', 'Remove secondary activity') : ''}${contextMenuButton('swap', 'swap', 'Swap primary and secondary', '', '', { disabled: !allSplit })}${contextMenuButton('repeat', 'repeat', 'Repeat last assignment', '', 'Opt+R', { disabled: !state.preferences.lastAssignment })}${hasPlanned ? contextMenuButton('confirm', 'check', 'Mark plan as done') : contextMenuButton('planned', 'clock', 'Plan an activity…')}${contextMenuButton('with', 'people', company.length === 1 ? `With ${withName(company[0])}…` : company.length ? 'Change “with” activity…' : 'Done with…', '', 'Opt+W', { disabled: !allEligible })}${company.length ? contextMenuButton('remove-with', 'minusCircle', 'Remove “with”') : ''}${contextMenuButton('note', 'pencil', notes ? 'Edit note…' : 'Add note…', '', 'Opt+N')}</div><div class="cell-menu-section">${contextMenuButton('event', 'flag', (state.events || []).some(e => e.date === first?.day.date) ? 'Add another event on this day…' : 'Add upcoming event…')}</div><div class="cell-menu-section">${contextMenuButton('copy', 'copy', 'Copy', `${bounds.cols} × ${bounds.rows} cells with notes`, 'Mod+C')}${contextMenuButton('paste', 'paste', 'Paste', '', 'Mod+V')}${contextMenuButton('fill-right', 'arrowRight', 'Fill right', '', 'Mod+R', { disabled: bounds.cols < 2 })}${contextMenuButton('fill-down', 'arrowDown', 'Fill down', '', 'Mod+D', { disabled: bounds.rows < 2 })}</div><div class="cell-menu-section">${contextMenuButton('clear', 'trash', 'Clear', '', 'Delete', { danger: true })}</div></section>`,
   );
-  const menu = $('#cell-context-menu');
-  menu.style.left = `${Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, event.clientX))}px`;
-  menu.style.top = `${Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, event.clientY))}px`;
+  const menu = $('#cell-context-menu'),
+    { clientX, clientY } = event;
+  // Beta features and Recurring add their items after this runs, so the menu grows after it
+  // is placed: keep it inside the window whenever its size changes, not only now.
+  const keepOnScreen = () => {
+    menu.style.left = `${Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, clientX))}px`;
+    menu.style.top = `${Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, clientY))}px`;
+  };
+  keepOnScreen();
+  new ResizeObserver((_, observer) => (menu.isConnected ? keepOnScreen() : observer.disconnect())).observe(menu);
   menu.querySelectorAll('[data-context-action]').forEach(
     button =>
       (button.onclick = e => {
@@ -2394,8 +2575,10 @@ function openCellContextMenu(event, cell) {
         else if (action === 'planned') openPicker(cell, 'planned');
         else if (action === 'confirm') confirmSelection();
         else if (action === 'note') openNoteEditor();
+        else if (action === 'with') openPicker(cell, 'with');
+        else if (action === 'remove-with') assignWith(null);
         else if (action === 'copy') copySelection();
-        else if (action === 'paste') pasteSelection();
+        else if (action === 'paste') pasteFromSystem();
         else if (action === 'fill-right') fillSelection('right');
         else if (action === 'fill-down') fillSelection('down');
         else if (action === 'event')
@@ -2558,7 +2741,7 @@ function showNoteCard(cell) {
   hideNoteCard();
   document.body.insertAdjacentHTML(
     'beforeend',
-    `<div class="note-card" id="note-card" role="tooltip" style="--note-tint:${act.color || 'var(--label-3)'}"><div class="note-card-head"><span class="note-swatch"></span><strong>${esc(act.name)}</strong><span>${esc(`${slotLabels[left]}–${slotLabels[right + 1] || '12:00 AM'}`)}</span></div><p>${esc(note)}</p></div>`,
+    `<div class="note-card" id="note-card" role="tooltip" style="--note-tint:${act.color || 'var(--label-3)'}"><div class="note-card-head"><span class="note-swatch"></span><strong>${esc(act.name)}${Core.withAt(day, left) ? `<em> with ${esc(withName(Core.withAt(day, left)))}</em>` : ''}</strong><span>${esc(`${slotLabels[left]}–${slotLabels[right + 1] || '12:00 AM'}`)}</span></div><p>${esc(note)}</p></div>`,
   );
   const card = document.getElementById('note-card'),
     r = cell.getBoundingClientRect();
@@ -2590,6 +2773,13 @@ document.addEventListener('scroll', hideNoteCard, { capture: true, passive: true
 // When the note editor closes, an Enter that follows straight after (a double press, or the
 // key still repeating) must not open the activity picker and overwrite the block.
 let noteClosedAt = 0;
+// Where the docked note editor goes: the Activities pane, when it is showing and roomy enough.
+function noteDockRect() {
+  const rail = document.querySelector('.activity-rail');
+  if (!rail || getComputedStyle(rail).visibility === 'hidden') return null;
+  const r = rail.getBoundingClientRect();
+  return r.width >= 240 && r.height >= 360 ? r : null;
+}
 function closeNoteEditor() {
   commitActiveNote = null;
   if (document.querySelector('#note-sheet')) noteClosedAt = Date.now();
@@ -2615,7 +2805,8 @@ function noteBlocks(keys) {
       Number(lastIndex) === index - 1 &&
       day &&
       (day.slots[index] ?? null) === (day.slots[index - 1] ?? null) &&
-      (day.secondarySlots?.[index] ?? null) === (day.secondarySlots?.[index - 1] ?? null)
+      (day.secondarySlots?.[index] ?? null) === (day.secondarySlots?.[index - 1] ?? null) &&
+      Core.withAt(day, index) === Core.withAt(day, index - 1)
     )
       prev.keys.push(key);
     else groups.push({ keys: [key] });
@@ -2645,6 +2836,7 @@ function noteActivity(keys) {
   return {
     name: code === 'X' ? 'Not tracked' : c?.name || 'Unlogged',
     color: c && code !== 'X' ? uiColor(c.color) : null,
+    code: c && code !== 'X' ? code : null,
   };
 }
 function notesIn(keys) {
@@ -2654,73 +2846,121 @@ function notesIn(keys) {
   });
 }
 let noteScope = null;
-// Note suggestions: after two typed letters, a short list offers earlier notes that
-// start with (or contain a word starting with) what you typed. Arrows move, Tab or
-// Enter after an arrow takes the highlighted one, a click takes any, and Esc hides
-// the list. Plain Enter still saves the note. Most recent and most used come first.
-function noteSuggestionPool() {
-  const seen = new Map();
-  for (let d = state.days.length - 1, age = 0; d >= 0 && seen.size < 400; d--, age++) {
-    for (const n of state.days[d].notes || []) {
-      if (!n || n.length > 200) continue;
-      const line = n.split('\n')[0].trim();
-      if (line.length < 3) continue;
-      const hit = seen.get(line);
-      seen.set(line, (hit || 0) + 1 / (1 + age / 30));
+// Note suggestions. Earlier notes are offered while you type, best first: notes written for
+// the same activity rank above the rest, then those with the same company or from the same
+// time of day, then the most recent and most used. One letter is enough for this activity's
+// own notes; other notes need two. While the box is still empty, the notes you write most
+// for this activity sit under it as one-click chips. Arrows move, Tab or Enter after an arrow
+// takes the highlighted one, a click takes any, and Esc hides the list. Plain Enter still
+// saves the note. Taking a note that was written "with" someone also fills in With.
+function noteSuggestionPool(context = {}) {
+  const seen = new Map(),
+    company = context.with || null;
+  for (let d = state.days.length - 1, age = 0; d >= 0 && age < 400; d--, age++) {
+    const day = state.days[d],
+      notes = day.notes || [];
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      // A note covering several half-hours counts once.
+      if (!n || n.length > 200 || (n === notes[i - 1] && day.slots[i] === day.slots[i - 1])) continue;
+      const text = n.split('\n')[0].trim();
+      if (text.length < 3) continue;
+      const code = day.slots[i],
+        who = Core.withAt(day, i),
+        same = Boolean(context.code) && code === context.code;
+      let weight = 1 / (1 + age / 30);
+      if (same) weight *= 4;
+      if (company && who === company) weight *= 1.6;
+      if (Number.isInteger(context.slot) && Math.abs(i - context.slot) <= 4) weight *= 1.3;
+      const key = text.toLowerCase(),
+        hit = seen.get(key);
+      if (hit) {
+        hit.score += weight;
+        hit.same ||= same;
+        hit.with ||= who;
+      } else seen.set(key, { text, score: weight, code, with: who, same });
     }
   }
-  return [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+  return [...seen.values()].sort((a, b) => b.same - a.same || b.score - a.score);
 }
-function attachNoteSuggestions(sheet) {
-  const pool = noteSuggestionPool(),
-    A = window.ChronoAutocomplete;
-  if (!pool.length || !A) return;
-  sheet.querySelectorAll('.note-input').forEach(input => {
+function attachNoteSuggestions(sheet, contexts, { offerWith, place } = {}) {
+  const A = window.ChronoAutocomplete;
+  if (!A) return;
+  sheet.querySelectorAll('.note-input').forEach((input, n) => {
+    const context = contexts[n] || {},
+      pool = noteSuggestionPool(context);
+    if (!pool.length) return;
     const menu = document.createElement('div');
     menu.className = 'note-suggest';
     menu.setAttribute('role', 'listbox');
+    menu.id = `note-suggest-${n}`;
     menu.hidden = true;
     input.after(menu);
-    let dismissed = '';
+    input.setAttribute('aria-controls', menu.id);
+    let dismissed = '',
+      shown = [],
+      chips = null;
     const typedText = () => input.value.trim();
-    const update = () => {
-      const typed = typedText();
-      let items = [];
-      if (
-        typed.length >= 2 &&
-        !input.value.includes('\n') &&
-        input.selectionStart === input.value.length &&
-        typed !== dismissed
-      ) {
-        const low = typed.toLowerCase();
-        items = pool
-          .filter(
-            t =>
-              t.length > typed.length &&
-              t.toLowerCase() !== low &&
-              A.score(typed, [t]) !== null &&
-              A.score(typed, [t]) < 40,
-          )
-          .slice(0, 5);
-      }
-      menu.hidden = !items.length;
-      menu.innerHTML = items.length
-        ? items
-            .map(
-              t =>
-                `<div class="note-suggest-item" role="option" aria-selected="false" data-note-text="${esc(t)}" title="${esc(t)}">${A.mark(t.length > 90 ? t.slice(0, 90) + '…' : t, typed)}</div>`,
-            )
-            .join('') + `<div class="note-suggest-foot"><kbd>Tab</kbd> use · <kbd>esc</kbd> hide</div>`
-        : '';
-      nav.reset();
+    const sync = () => {
+      if (chips) chips.hidden = Boolean(input.value.trim()) || !menu.hidden;
+      place?.();
     };
-    const accept = el => {
-      input.value = el.dataset.noteText;
+    const take = item => {
+      input.value = item.text;
       input.dispatchEvent(new Event('input', { bubbles: true }));
+      if (item.with) offerWith?.(item.with);
       menu.hidden = true;
       dismissed = typedText();
       input.focus();
       input.setSelectionRange(input.value.length, input.value.length);
+      sync();
+    };
+    // One-click chips under an empty box: the notes this activity usually gets.
+    const usual = pool.filter(p => p.same).slice(0, 3);
+    if (usual.length && !input.dataset.mixed) {
+      chips = document.createElement('div');
+      chips.className = 'note-usual';
+      chips.innerHTML = `<span class="note-usual-label">${esc(context.name ? `Often for ${context.name}` : 'Often')}</span>${usual
+        .map(
+          (p, i) =>
+            `<button type="button" class="note-usual-chip" data-usual="${i}" title="${esc(p.text)}">${esc(p.text.length > 34 ? p.text.slice(0, 33) + '…' : p.text)}</button>`,
+        )
+        .join('')}`;
+      menu.after(chips);
+      chips
+        .querySelectorAll('[data-usual]')
+        .forEach(button => (button.onclick = () => take(usual[Number(button.dataset.usual)])));
+    }
+    const update = () => {
+      const typed = typedText(),
+        low = typed.toLowerCase();
+      shown = [];
+      if (typed && !input.value.includes('\n') && input.selectionStart === input.value.length && typed !== dismissed) {
+        shown = pool
+          .filter(p => p.text.length > typed.length && p.text.toLowerCase() !== low)
+          .map(p => ({ p, s: A.score(typed, [p.text]) }))
+          .filter(({ p, s }) => s !== null && s < 40 && (typed.length >= 2 || p.same))
+          .sort((a, b) => b.p.same - a.p.same || Math.floor(a.s / 10) - Math.floor(b.s / 10) || b.p.score - a.p.score)
+          .slice(0, 5)
+          .map(({ p }) => p);
+      }
+      menu.hidden = !shown.length;
+      menu.innerHTML = shown.length
+        ? shown
+            .map((p, i) => {
+              const tag =
+                p.with && withName(p.with) && !p.text.toLowerCase().includes(withName(p.with).toLowerCase())
+                  ? `<span class="nsi-tag">with ${esc(withName(p.with))}</span>`
+                  : !p.same && cat(p.code)
+                    ? `<span class="nsi-tag">${esc(cat(p.code).name)}</span>`
+                    : '';
+              return `<div class="note-suggest-item" role="option" aria-selected="false" data-pick="${i}" title="${esc(p.text)}"><span class="nsi-text">${A.mark(p.text.length > 90 ? p.text.slice(0, 90) + '…' : p.text, typed)}</span>${tag}</div>`;
+            })
+            .join('') +
+          `<div class="note-suggest-foot"><kbd>Tab</kbd> use · <kbd>↑↓</kbd> choose · <kbd>esc</kbd> hide</div>`
+        : '';
+      nav.reset();
+      sync();
     };
     // The list only takes keys while it shows, and plain Enter still saves the
     // note unless the arrows picked a suggestion.
@@ -2728,30 +2968,157 @@ function attachNoteSuggestions(sheet) {
       input,
       list: menu,
       option: '.note-suggest-item',
-      onPick: accept,
+      onPick: el => take(shown[Number(el.dataset.pick)]),
       onEscape: () => {
         dismissed = typedText();
         menu.hidden = true;
+        sync();
       },
       enabled: e => !menu.hidden && (e.key !== 'Enter' || nav.navigated),
       keyHost: sheet,
     });
     input.setAttribute('role', 'textbox');
     input.addEventListener('keydown', e => {
-      if (e.key === 'Tab' && !e.shiftKey && !menu.hidden && nav.active) {
+      if (e.key === 'Tab' && !e.shiftKey && !menu.hidden && shown.length) {
         e.preventDefault();
-        accept(nav.active);
+        take(nav.active ? shown[Number(nav.active.dataset.pick)] : shown[0]);
       }
     });
     input.addEventListener('input', update);
     input.addEventListener('blur', () =>
       setTimeout(() => {
+        if (document.activeElement === input) return;
         menu.hidden = true;
+        sync();
       }, 150),
     );
+    sync();
   });
 }
-function openNoteEditor(preferredScope) {
+// The note editor's "With" field: the activity this time was shared with (Family, Friends…).
+// It is not a second activity: reports list "Meals with Family" as an activity of its own.
+// The activities usually shared come up as chips (Tab takes the first); typing searches every
+// activity by name or code. A note that names one ("Dinner with family", "lunch with mom")
+// fills it in, until you edit the field yourself.
+function withFieldHTML(initial, mixed) {
+  return `<div class="note-with${mixed ? ' is-mixed' : ''}"><label class="note-with-label" for="note-with">${icon('people', 14)}<span>With</span></label><div class="note-with-main"><div class="note-with-box"><span class="note-with-swatch" hidden></span><input id="note-with" type="text" value="${esc(initial ? withName(initial) : '')}" placeholder="${mixed ? 'Different · type to set all' : 'Just you · Family, Friends…'}" maxlength="60" autocomplete="off" spellcheck="false" aria-describedby="note-with-state"><span class="note-with-auto" id="note-with-state" hidden></span><button type="button" class="note-with-clear" aria-label="Just you" title="Just you" hidden>${icon('close', 10)}</button></div><div class="note-with-people" role="group" aria-label="Activities to mark it as done with"></div></div></div>`;
+}
+// exclude: the activities in the target (company is never the activity itself).
+function bindWithField(sheet, { initial, exclude = new Set(), place }) {
+  const input = sheet.querySelector('#note-with');
+  if (!input) return null;
+  const W = window.ChronoWith,
+    A = window.ChronoAutocomplete,
+    { used, social, rest } = withCandidates(exclude),
+    pool = [...used, ...social, ...rest],
+    usual = [...used, ...social].slice(0, 5),
+    list = sheet.querySelector('.note-with-people'),
+    auto = sheet.querySelector('.note-with-auto'),
+    swatch = sheet.querySelector('.note-with-swatch'),
+    clear = sheet.querySelector('.note-with-clear'),
+    start = initial || null;
+  // touched: the field was edited by hand, so notes no longer fill it.
+  // filled: its value came from a note or a suggestion. chosen: the code last picked.
+  let touched = false,
+    filled = false,
+    chosen = start;
+  const named = c => (W ? W.short(c.name) : c.name);
+  // The code the text stands for: the one last picked, an exact name or code, or the best match.
+  const resolve = text => {
+    const t = text.trim().toLowerCase();
+    if (!t) return null;
+    if (chosen && withName(chosen)?.toLowerCase() === t) return chosen;
+    const exact = pool.find(
+      c => c.code.toLowerCase() === t || c.name.toLowerCase() === t || named(c).toLowerCase() === t,
+    );
+    if (exact) return exact.code;
+    return A ? (A.rank(pool, text.trim(), c => [c.code, c.name, c.group])[0]?.code ?? null) : null;
+  };
+  const render = () => {
+    const typed = input.value.trim(),
+      code = resolve(typed),
+      // Once the text is an activity's name, offer the usual others instead of near matches.
+      exact = Boolean(code) && withName(code).toLowerCase() === typed.toLowerCase(),
+      searching = Boolean(typed) && !exact && A,
+      ranked = searching ? A.rank(pool, typed, c => [c.code, c.name, c.group]) : usual,
+      matches = ranked.filter(c => c.code !== (exact ? code : null)).slice(0, searching ? 4 : 5);
+    list.innerHTML = matches
+      .map(
+        c =>
+          `<button type="button" class="note-with-chip" data-with="${esc(c.code)}" title="${esc(c.name)} (${esc(c.code)})"><i style="background:${uiColor(c.color)}"></i>${searching ? A.mark(named(c), typed) : esc(named(c))}</button>`,
+      )
+      .join('');
+    list.hidden = !matches.length;
+    list.querySelectorAll('[data-with]').forEach(
+      button =>
+        (button.onclick = () => {
+          set(button.dataset.with, true);
+          input.focus();
+        }),
+    );
+    clear.hidden = !typed;
+    swatch.hidden = !code;
+    if (code) swatch.style.background = uiColor(cat(code)?.color);
+    // Say what the text will save as when it isn't the name itself, or that it matches nothing.
+    const shown = code && withName(code).toLowerCase() !== typed.toLowerCase() ? `→ ${withName(code)}` : '';
+    auto.textContent = !typed ? '' : !code ? 'no such activity' : filled ? 'from note' : shown;
+    auto.classList.toggle('is-bad', Boolean(typed && !code));
+    auto.hidden = !auto.textContent;
+    place?.();
+  };
+  const set = (code, byHand) => {
+    chosen = code || null;
+    input.value = code ? withName(code) : '';
+    touched ||= byHand;
+    filled = !byHand && Boolean(code);
+    render();
+  };
+  input.addEventListener('input', () => {
+    touched = true;
+    filled = false;
+    render();
+  });
+  input.addEventListener('keydown', e => {
+    const first = list.querySelector('[data-with]');
+    if (e.key === 'Tab' && !e.shiftKey && input.value.trim() && first && !resolveExact(input.value)) {
+      e.preventDefault();
+      set(first.dataset.with, true);
+    }
+  });
+  const resolveExact = text => {
+    const t = text.trim().toLowerCase();
+    return pool.some(c => c.code.toLowerCase() === t || named(c).toLowerCase() === t || c.name.toLowerCase() === t);
+  };
+  clear.onclick = () => {
+    set(null, true);
+    input.focus();
+  };
+  render();
+  const offer = code => {
+    if (touched || !code || exclude.has(code) || !cat(code) || (input.value.trim() && !filled)) return;
+    set(code, false);
+  };
+  return {
+    input,
+    offer,
+    fromNote(text) {
+      if (touched || !W) return;
+      const code = W.fromNote(text, pool);
+      if (code) offer(code);
+      else if (filled) set(start, false);
+    },
+    // undefined: the text names no activity, so leave company as it is.
+    value: () => (input.value.trim() ? (resolve(input.value) ?? undefined) : null),
+    // Changed from what it opened with (an emptied field over different company keeps it).
+    changed(mixed) {
+      const value = this.value();
+      if (value === undefined) return false;
+      if (mixed && value === null) return false;
+      return value !== start;
+    },
+  };
+}
+function openNoteEditor(preferredScope, { focusWith = false } = {}) {
   const initial = selectedCells();
   if (!initial.length) {
     toast('Select time first');
@@ -2802,6 +3169,9 @@ function openNoteEditor(preferredScope) {
   paintSelection();
   updateSelectionUI();
   closeQuickEntry();
+  // Already open (switching what the note covers, say): the new sheet replaces it in place,
+  // without the entrance animation, which faded in over the Activities pane each time.
+  const replacing = Boolean(document.getElementById('note-sheet'));
   closeNoteEditor();
   $('#floating-picker')?.classList.add('hidden');
   const draftKey = `chrono-note-draft:${scope}:${targetKeys.join(',')}`;
@@ -2813,10 +3183,15 @@ function openNoteEditor(preferredScope) {
     together: 'One note for all',
     separate: `Separate per block · ${groups?.length || 0}`,
   };
+  // With the Activities pane showing, the editor opens in it, like an inspector; otherwise
+  // it floats beside the selection.
+  const docked = Boolean(noteDockRect());
   const scopeControl =
-    scopes.length > 1
-      ? `<div class="segmented note-scope" role="radiogroup" aria-label="Note covers">${scopes.map(id => `<button type="button" role="radio" data-note-scope="${id}" aria-checked="${id === scope}" class="${id === scope ? 'active' : ''}">${esc(scopeLabels[id])}</button>`).join('')}</div>`
-      : '';
+    scopes.length < 2
+      ? ''
+      : docked
+        ? `<div class="note-scope note-dock-list" role="radiogroup" aria-label="Note covers">${scopes.map(id => `<button type="button" role="radio" data-note-scope="${id}" aria-checked="${id === scope}" class="note-dock-option${id === scope ? ' active' : ''}"><span>${esc(scopeLabels[id])}</span>${id === scope ? `<span class="note-dock-check">${icon('check', 14)}</span>` : ''}</button>`).join('')}</div>`
+        : `<div class="segmented note-scope" role="radiogroup" aria-label="Note covers">${scopes.map(id => `<button type="button" role="radio" data-note-scope="${id}" aria-checked="${id === scope}" class="${id === scope ? 'active' : ''}">${esc(scopeLabels[id])}</button>`).join('')}</div>`;
   let draftIndex = 0;
   const field = (section, primary) => {
     const values = [...new Set(notesIn(section.keys).map(n => n.note))],
@@ -2858,13 +3233,55 @@ function openNoteEditor(preferredScope) {
   const title = scope === 'separate' ? `${groups.length} blocks` : noteActivity(targetKeys).name,
     act = noteActivity(targetKeys),
     hasNotes = notesIn(targetKeys).some(n => n.note);
+  // Company ("With") for every half-hour in the target that holds an activity.
+  const withCells = targetKeys
+      .map(key => {
+        const [date, i] = key.split('|'),
+          day = dayByDate(date),
+          code = day?.slots[Number(i)];
+        return code && code !== 'X' ? Core.withAt(day, Number(i)) : undefined;
+      })
+      .filter(value => value !== undefined),
+    withValues = [...new Set(withCells)],
+    withMixed = withValues.length > 1,
+    withInitial = withMixed ? '' : withValues[0] || '',
+    targetCodes = new Set(
+      targetKeys.map(key => dayByDate(key.split('|')[0])?.slots[Number(key.split('|')[1])]).filter(Boolean),
+    );
+  const tint = scope !== 'separate' && act.color ? act.color : 'var(--label-3)',
+    spanLabel = esc(scope === 'separate' ? `${targetKeys.length / 2} hr selected` : noteSpanLabel(targetKeys)),
+    withHTML = withCells.length ? withFieldHTML(withInitial, withMixed) : '',
+    fieldsHTML = `<div class="note-fields">${sections.map((section, i) => field(section, i === 0)).join('')}</div>`,
+    removeHTML = hasNotes
+      ? `<button class="button" id="note-remove">${scope === 'separate' ? 'Remove All' : 'Remove'}</button>`
+      : '',
+    saveHTML = `<button class="button primary" id="note-save">${hasNotes ? 'Save' : 'Add Note'}</button>`;
   document.body.insertAdjacentHTML(
     'beforeend',
-    `<section class="note-sheet note-popover" id="note-sheet" role="dialog" aria-labelledby="note-title" style="--note-tint:${scope !== 'separate' && act.color ? act.color : 'var(--label-3)'}"><div class="note-sheet-head"><div class="note-title-wrap"><div><h2 id="note-title">${scope !== 'separate' ? '<span class="note-swatch"></span>' : ''}${esc(title)}</h2><div class="eyebrow">${esc(scope === 'separate' ? `${targetKeys.length / 2} hr selected` : noteSpanLabel(targetKeys))}</div></div></div><button class="note-close" id="note-close" aria-label="Close" title="Close (Esc)">${icon('close', 14)}</button></div>${scopeControl ? `<div class="note-scope-row"><span>Applies to</span>${scopeControl}</div>` : ''}<div class="note-fields">${sections.map((section, i) => field(section, i === 0)).join('')}</div><div class="note-actions"><span class="note-hint"><kbd>${shortcutLabel('Enter')}</kbd> Save <kbd>${shortcutLabel('Mod+Enter')}</kbd> New line</span>${hasNotes ? `<button class="button" id="note-remove">${scope === 'separate' ? 'Remove All' : 'Remove'}</button>` : ''}<button class="button primary" id="note-save">${hasNotes ? 'Save' : 'Add Note'}</button></div></section>`,
+    docked
+      ? `<section class="note-sheet note-docked" id="note-sheet" role="dialog" aria-labelledby="note-title" style="--note-tint:${tint}"><div class="note-dock-nav"><button type="button" class="note-back" id="note-close" title="Back to Activities (Esc)">${icon('chevronLeft', 13)}<span>Activities</span></button></div><div class="note-dock-body"><div class="note-dock-hero"><span class="note-dock-tile" aria-hidden="true">${scope !== 'separate' && act.code ? esc(act.code) : icon('notes', 18)}</span><h2 id="note-title">${esc(title)}</h2><div class="eyebrow">${spanLabel}</div></div><div class="note-dock-cap">Note</div>${fieldsHTML}${withHTML ? `<div class="note-dock-cap">With</div>${withHTML}` : ''}${scopeControl ? `<div class="note-dock-cap">Covers</div>${scopeControl}` : ''}</div><div class="note-actions">${removeHTML}<span class="note-dock-spacer"></span>${saveHTML}</div></section>`
+      : `<section class="note-sheet note-popover" id="note-sheet" role="dialog" aria-labelledby="note-title" style="--note-tint:${scope !== 'separate' && act.color ? act.color : 'var(--label-3)'}"><div class="note-sheet-head"><div class="note-title-wrap"><div><h2 id="note-title">${scope !== 'separate' ? '<span class="note-swatch"></span>' : ''}${esc(title)}</h2><div class="eyebrow">${esc(scope === 'separate' ? `${targetKeys.length / 2} hr selected` : noteSpanLabel(targetKeys))}</div></div></div><button class="note-close" id="note-close" aria-label="Close" title="Close (Esc)">${icon('close', 14)}</button></div>${scopeControl ? `<div class="note-scope-row"><span>Applies to</span>${scopeControl}</div>` : ''}${withCells.length ? withFieldHTML(withInitial, withMixed) : ''}${fieldsHTML}<div class="note-actions"><span class="note-hint"><kbd>${shortcutLabel('Enter')}</kbd> Save <kbd>${shortcutLabel('Mod+Enter')}</kbd> New line</span>${hasNotes ? `<button class="button" id="note-remove">${scope === 'separate' ? 'Remove All' : 'Remove'}</button>` : ''}<button class="button primary" id="note-save">${hasNotes ? 'Save' : 'Add Note'}</button></div></section>`,
   );
   const sheet = $('#note-sheet'),
     anchor = cellByKey(targetKeys.at(-1)) || cellByKey(targetKeys[0]);
+  if (replacing) sheet.classList.add('note-instant');
   const place = () => {
+    if (docked) {
+      // Cover the Activities pane; if it has been hidden since, float beside the selection.
+      const rail = noteDockRect();
+      if (rail) {
+        Object.assign(sheet.style, {
+          left: `${rail.left}px`,
+          top: `${rail.top}px`,
+          width: `${rail.width}px`,
+          height: `${rail.height}px`,
+        });
+        sheet.classList.remove('note-undocked');
+        return;
+      }
+      sheet.classList.add('note-undocked');
+      sheet.style.width = sheet.style.height = '';
+    }
     if (!anchor) return;
     const r = anchor.getBoundingClientRect(),
       w = sheet.offsetWidth,
@@ -2876,7 +3293,22 @@ function openNoteEditor(preferredScope) {
     sheet.style.top = `${Math.max(52, Math.min(innerHeight - h - 10, r.top - 18))}px`;
   };
   place();
-  const inputs = [...sheet.querySelectorAll('.note-input')];
+  if (docked) {
+    // The pane moves when the window is resized, the pane is resized or hidden, or a panel opens.
+    const follow = () => (sheet.isConnected ? place() : stop());
+    const watch = new MutationObserver(follow),
+      stop = () => {
+        watch.disconnect();
+        removeEventListener('resize', follow);
+      };
+    watch.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['data-activity-rail', 'data-rail-peek', 'data-rail-squeezed', 'data-rail-mode', 'style'],
+    });
+    addEventListener('resize', follow);
+  }
+  const inputs = [...sheet.querySelectorAll('.note-input')],
+    withField = bindWithField(sheet, { initial: withInitial, exclude: targetCodes, place });
   const commit = clear => {
     const valueFor = new Map();
     sections.forEach((section, i) => {
@@ -2887,28 +3319,49 @@ function openNoteEditor(preferredScope) {
       const value = clear ? null : inputs[i].value.trim() || null;
       for (const key of section.keys) valueFor.set(key, value);
     });
-    if (!valueFor.size) {
+    // Company changes only when the field was changed to an activity or emptied (an emptied
+    // field over different company keeps it).
+    const withChanged = Boolean(withField) && !clear && withField.changed(withMixed),
+      withCode = withChanged ? withField.value() : null;
+    if (!valueFor.size && !withChanged) {
       inputs.forEach(input => sessionStorage.removeItem(input.dataset.draftKey));
       closeNoteEditor();
       return;
     }
     const scroll = captureScrollPosition(),
       changes = editChanges(
-        [...valueFor.keys()],
+        [...new Set([...valueFor.keys(), ...(withChanged ? targetKeys : [])])],
         items => {
           for (const { day, index } of items) {
-            day.notes[index] = valueFor.get(`${day.date}|${index}`) ?? null;
-            syncCell(day, index);
+            const key = `${day.date}|${index}`;
+            if (valueFor.has(key)) day.notes[index] = valueFor.get(key) ?? null;
+            if (withChanged) Core.setWith(day, index, withCode);
           }
+          // Company splits or joins blocks, so repaint after every cell has its new value.
+          for (const { day, index } of items) syncCell(day, index);
         },
-        'Session note',
+        withChanged && !valueFor.size ? 'Done with' : 'Session note',
       );
     inputs.forEach(input => sessionStorage.removeItem(input.dataset.draftKey));
     closeNoteEditor();
     restoreScrollPosition(scroll);
     if (changes.length) save();
-    const kept = [...valueFor.values()].some(Boolean);
-    toast(clear || !kept ? 'Note removed' : sections.length > 1 ? `Saved ${sections.length} notes` : 'Note saved');
+    const kept = [...valueFor.values()].some(Boolean),
+      noteText =
+        clear || (valueFor.size && !kept)
+          ? 'Note removed'
+          : sections.length > 1
+            ? `Saved ${sections.length} notes`
+            : 'Note saved';
+    toast(
+      !valueFor.size
+        ? withCode
+          ? `Done with ${withName(withCode)}`
+          : 'Back to just you'
+        : withChanged
+          ? `${noteText} · ${withCode ? `with ${withName(withCode)}` : 'just you'}`
+          : noteText,
+    );
   };
   commitActiveNote = () => commit(false);
   $('#note-close').onclick = closeNoteEditor;
@@ -2919,9 +3372,15 @@ function openNoteEditor(preferredScope) {
       (button.onclick = () => {
         if (button.dataset.noteScope === scope) return;
         const typed = inputs[0].value,
-          carry = inputs.length === 1 && typed !== inputs[0].dataset.initialValue ? typed : null;
+          carry = inputs.length === 1 && typed !== inputs[0].dataset.initialValue ? typed : null,
+          carryWith = withField && withField.changed(withMixed) ? withField.input.value : null;
         selection = new Set(selectedKeys);
         openNoteEditor(button.dataset.noteScope);
+        const withBox = $('#note-with');
+        if (carryWith !== null && withBox) {
+          withBox.value = carryWith;
+          withBox.dispatchEvent(new Event('input', { bubbles: true }));
+        }
         const box = $('#note-text');
         if (carry !== null && box) {
           if (!box.dataset.mixed) box.value = carry;
@@ -2946,6 +3405,7 @@ function openNoteEditor(preferredScope) {
     input.oninput = e => {
       sessionStorage.setItem(e.currentTarget.dataset.draftKey, e.currentTarget.value);
       grow();
+      if (input === inputs[0]) withField?.fromNote(input.value);
     };
     requestAnimationFrame(() => {
       grow();
@@ -2971,14 +3431,36 @@ function openNoteEditor(preferredScope) {
       e.key !== 'Enter' ||
       e.defaultPrevented ||
       e.target.closest('textarea') ||
-      e.target.closest('#note-remove, #note-close, [data-note-edit]')
+      e.target.closest(
+        '#note-remove, #note-close, [data-note-edit], button.note-with-chip, button.note-usual-chip, .note-with-clear',
+      )
     )
       return;
     e.preventDefault();
     commit(false);
   });
-  attachNoteSuggestions(sheet);
-  inputs[0].focus();
+  withField?.input.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeNoteEditor();
+    }
+  });
+  attachNoteSuggestions(
+    sheet,
+    sections.map(section => {
+      const [date, i] = section.keys[0].split('|'),
+        day = dayByDate(date),
+        code = day?.slots[Number(i)];
+      return {
+        code: code && code !== 'X' ? code : null,
+        name: code && code !== 'X' ? cat(code)?.name : null,
+        with: withInitial || null,
+        slot: Number(i),
+      };
+    }),
+    { offerWith: code => withField?.offer(code), place },
+  );
+  (focusWith && withField ? withField.input : inputs[0]).focus();
 }
 // Consecutive half-hours that share one note, for listing a block's notes.
 function noteRuns(keys) {
@@ -3467,10 +3949,18 @@ function renderDashboardV3() {
     const lo = Math.min(...v.map(p => p[1])),
       hi = Math.max(...v.map(p => p[1])),
       span = hi - lo || 1,
-      w = 100 / Math.max(1, values.length - 1);
+      w = 100 / Math.max(1, values.length - 1),
+      pts = v.map(([i, x]) => (i * w).toFixed(1) + ',' + (21 - ((x - lo) / span) * 18).toFixed(1)).join(' ');
     return (
-      '<svg class="ov-spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polyline points="' +
-      v.map(([i, x]) => (i * w).toFixed(1) + ',' + (21 - ((x - lo) / span) * 18).toFixed(1)).join(' ') +
+      '<svg class="ov-spark" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><polygon class="ov-spark-area" points="' +
+      (v[0][0] * w).toFixed(1) +
+      ',24 ' +
+      pts +
+      ' ' +
+      (v.at(-1)[0] * w).toFixed(1) +
+      ',24' +
+      '"/><polyline points="' +
+      pts +
       '"/></svg>'
     );
   };
@@ -3638,7 +4128,7 @@ function cellTitle(day, i) {
     description = split
       ? `${c?.name || v} and ${secondaryCategory?.name || secondary} (simultaneous)`
       : c?.name || (v === 'X' ? 'Not tracked' : 'Unlogged');
-  return `${slotLabels[i]} · ${description}${day.planned?.[i] ? ' · Pre-planned' : ''}${day.notes[i] ? ' · Note' : ''}`;
+  return `${slotLabels[i]} · ${description}${Core.withAt(day, i) ? ` · with ${withName(Core.withAt(day, i))}` : ''}${day.planned?.[i] ? ' · Pre-planned' : ''}${day.notes[i] ? ' · Note' : ''}`;
 }
 function cellV3(day, row, i) {
   const v = day.slots[i],
@@ -3783,10 +4273,16 @@ const timelineStart = () => {
   const v = state?.preferences?.timelineStart;
   return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
 };
+// The Timeline runs 40 days past today, so there is always room to plan ahead: on Nov 21 it
+// just reaches Dec 31. Days already planned further out still show.
+const TIMELINE_AHEAD = 40;
 function trackerDays() {
   const start = timelineStart(),
-    days = allTimelineDays();
-  return start ? days.filter(d => d.date >= start) : days;
+    ahead = addDaysKey(localDateKey(), TIMELINE_AHEAD);
+  ensureDaysThrough(ahead);
+  const latest = Core.latestDate(state),
+    last = latest > ahead ? latest : ahead;
+  return state.days.filter(d => d.date <= last && (!start || d.date >= start));
 }
 function renderTrackerV3() {
   const days = trackerDays(),
@@ -3933,7 +4429,14 @@ function insightRow(row) {
       return `<div class="heat-cell heat-value${has ? ' has-value' : ''}${index % 2 === 0 ? ' hour-start' : ''}${cell.strength >= 55 ? ' strong' : ''}" title="${slotLabels[index]} · ${(row.values[index] / 2).toFixed(1)} h${has ? ` · ${cell.label}` : ''}" style="--heat-color:${uiColor(row.category.color)};--heat-strength:${has ? Math.max(14, cell.strength) : 0}%">${has ? `<span>${cell.label}</span>` : ''}</div>`;
     })
     .join('');
-  return `<div class="heat-cell heat-label" title="${esc(row.category.name)} · Primary ${(row.primaryTotal / 2).toFixed(1)} h · Secondary ${(row.secondaryTotal / 2).toFixed(1)} h"><span class="swatch" style="background:${uiColor(row.category.color)}"></span><span class="heat-activity"><span>${esc(row.category.name)}</span><small>${(row.total / 2).toFixed(1)} h${row.secondaryTotal ? `<span class="heat-sec"> · ${(row.secondaryTotal / 2).toFixed(1)} h secondary</span>` : ''}</small></span></div>${cells}`;
+  // Second-activity time is not part of a row (it counts under the main activity), so it
+  // is only mentioned in the tooltip.
+  const c = row.category,
+    base = c.with ? cat(c.code)?.name || c.code : c.name,
+    also = row.secondaryTotal
+      ? ` · also ${(row.secondaryTotal / 2).toFixed(1)} h as a second activity, counted under the main one`
+      : '';
+  return `<div class="heat-cell heat-label${c.with ? ' is-with' : ''}" title="${esc(c.name)} · ${(row.total / 2).toFixed(1)} h${esc(also)}"><span class="swatch" style="background:${uiColor(c.color)}"></span><span class="heat-activity"><span>${esc(base)}${c.with ? `<em class="heat-with"> with ${esc(c.withName || withName(c.with))}</em>` : ''}</span><small>${(row.total / 2).toFixed(1)} h</small></span></div>${cells}`;
 }
 // Insights › The year: one square per day for the last 53 weeks, shaded by tracked
 // hours (or by one activity). Click a day to open it on the Timeline.
@@ -4069,11 +4572,11 @@ function renderAnalysisV3() {
       .map(pair => {
         const a = cat(pair.first),
           b = cat(pair.second);
-        return `<div class="combination-row"><span class="dual-swatch" style="--first:${uiColor(a?.color) || '#888'};--second:${uiColor(b?.color) || '#888'}"></span><span>${esc(a?.name || pair.first)} <em>with</em> ${esc(b?.name || pair.second)}</span><strong>${pair.hours.toFixed(1)}<small>h</small></strong></div>`;
+        return `<div class="combination-row"><span class="dual-swatch" style="--first:${uiColor(a?.color) || '#888'};--second:${uiColor(b?.color) || '#888'}"></span><span>${esc(a?.name || pair.first)} <em>+</em> ${esc(b?.name || pair.second)}</span><strong>${pair.hours.toFixed(1)}<small>h</small></strong></div>`;
       })
       .join('') || `<div class="panel-empty">No simultaneous activities in this period.</div>`;
   const summary = (value, label) => `<div class="summary-item"><strong>${value}</strong><span>${label}</span></div>`;
-  return `<div class="page page-wide"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-indigo)">${icon('chart', 18)}</span>Insights</h1><div class="page-sub">${esc(range)}</div></div><div class="toolbar">${periodSelect()}${modeButtons}</div></header><div class="insights-summary">${summary(days.length, `logged day${days.length === 1 ? '' : 's'}`)}${summary(hours.toFixed(1) + '<small>h</small>', 'tracked')}${concurrentHours > 0 ? summary(concurrentHours.toFixed(1) + '<small>h</small>', 'overlapping') : ''}</div>${rows.length ? `<section class="panel insights-surface"><div class="panel-head"><h2>When activities happen</h2><span class="panel-meta">${analysisMode === 'PERCENT' ? 'Share of each activity’s time falling in each half-hour' : 'Hours at each half-hour across the period'} · color is relative within each row</span></div>${heatmap}</section>` : ''}${rows.length ? '' : '<p class="insights-empty-note">Nothing logged in this period — here is your year instead.</p>'}${combinations.length ? `<section class="panel combinations-panel"><div class="panel-head"><h2>Activity combinations</h2><span class="panel-meta">overlapping time is counted once</span></div>${pairRows}</section>` : ''}${yearHeatmapHTML()}</div>`;
+  return `<div class="page page-wide"><header class="page-head"><div><h1><span class="page-icon" style="--tint:var(--t-indigo)">${icon('chart', 18)}</span>Insights</h1><div class="page-sub">${esc(range)}</div></div><div class="toolbar">${periodSelect()}${modeButtons}</div></header><div class="insights-summary">${summary(days.length, `logged day${days.length === 1 ? '' : 's'}`)}${summary(hours.toFixed(1) + '<small>h</small>', 'tracked')}${concurrentHours > 0 ? summary(concurrentHours.toFixed(1) + '<small>h</small>', 'overlapping') : ''}</div>${rows.length ? `<section class="panel insights-surface"><div class="panel-head"><h2>When activities happen</h2><span class="panel-meta">${analysisMode === 'PERCENT' ? 'Share of each activity’s time falling in each half-hour' : 'Hours at each half-hour across the period'} · color is relative within each row</span></div>${heatmap}</section>` : ''}${rows.length ? '' : '<p class="insights-empty-note">Nothing logged in this period — here is your year instead.</p>'}${combinations.length ? `<section class="panel combinations-panel"><div class="panel-head"><h2>Activity combinations</h2><span class="panel-meta">second activities · their time counts under the main one</span></div>${pairRows}</section>` : ''}${yearHeatmapHTML()}</div>`;
 }
 // Settings pages live in settings-view.js.
 let trackerCache = null;
@@ -4443,7 +4946,26 @@ function bindV3() {
     railSearch.addEventListener('blur', () => nav.setActive(null));
   }
   bindMoodButtons();
-  $('#tracker-scroll')?.addEventListener('scroll', closeMoodEditor, { passive: true });
+  // Scrolling closes the mood popover, but only scrolls the person makes (wheel, touch,
+  // the scrollbar, keys); the Timeline's own scroll to today just after launch closed a
+  // popover opened in that moment (audit 2026-11-24, A-11).
+  const trackerScroll = $('#tracker-scroll');
+  if (trackerScroll) {
+    let userScrollAt = 0;
+    const byUser = () => (userScrollAt = Date.now());
+    for (const type of ['wheel', 'touchmove', 'keydown'])
+      trackerScroll.addEventListener(type, byUser, { passive: true });
+    trackerScroll.addEventListener('pointerdown', event => event.target === trackerScroll && byUser(), {
+      passive: true,
+    });
+    trackerScroll.addEventListener(
+      'scroll',
+      () => {
+        if (Date.now() - userScrollAt < 1000) closeMoodEditor();
+      },
+      { passive: true },
+    );
+  }
   $('#jump-latest')?.addEventListener('click', () => {
     $('#tracker-scroll').scrollTop = $('#tracker-scroll').scrollHeight;
   });
@@ -5127,6 +5649,7 @@ async function saveSettingsV3() {
       d.secondarySlots = Array.from({ length: Core.SLOT_COUNT }, (_, index) =>
         renameCode(d.secondarySlots?.[index] ?? null),
       );
+      if (Array.isArray(d.withSlots)) d.withSlots = d.withSlots.map(renameCode);
     });
     state.preferences.recentCombinations = (state.preferences.recentCombinations || []).map(pair => ({
       primary: renameCode(pair.primary),
@@ -5178,14 +5701,14 @@ async function removeCategory(i) {
   if (c.code === 'X') return;
   if (!(await requireFullHistory('removing an activity'))) return;
   const primaryUsed = state.days.some(d => d.slots.includes(c.code)),
-    secondaryUsed = state.days.some(d => d.secondarySlots?.includes(c.code));
+    secondaryUsed = state.days.some(d => d.secondarySlots?.includes(c.code) || d.withSlots?.includes(c.code));
   if (
     !(await confirmDialog(
       `Remove “${c.name}”?`,
       primaryUsed
         ? 'It is logged as a primary activity. Those cells and their notes will be cleared. You can undo this from a recovery point.'
         : secondaryUsed
-          ? 'Its secondary assignments will be removed.'
+          ? 'Its secondary and “with” assignments will be removed.'
           : 'It isn’t used anywhere yet.',
       'Remove',
       true,
@@ -5196,6 +5719,7 @@ async function removeCategory(i) {
     d.slots = d.slots.map((v, index) => {
       if (v !== c.code) return v;
       Core.ensureSecondarySlots(d)[index] = null;
+      Core.setWith(d, index, null);
       d.notes[index] = null;
       d.planned[index] = false;
       return null;
@@ -5203,6 +5727,7 @@ async function removeCategory(i) {
     d.secondarySlots = Array.from({ length: Core.SLOT_COUNT }, (_, index) =>
       d.secondarySlots?.[index] === c.code ? null : (d.secondarySlots?.[index] ?? null),
     );
+    if (Array.isArray(d.withSlots)) d.withSlots = d.withSlots.map(v => (v === c.code ? null : v));
   });
   state.preferences.recentCombinations = (state.preferences.recentCombinations || []).filter(
     pair => pair.primary !== c.code && pair.secondary !== c.code,
@@ -5604,6 +6129,7 @@ const SHORTCUTS = [
       ['Delete', 'Clear the selection'],
       ['Opt+R', 'Repeat last assignment'],
       ['Opt+S', 'Add a secondary activity'],
+      ['Opt+W', 'Done with… (Family, Friends)'],
       ['Opt+N · double-click', 'Add a note'],
       ['Opt+M', 'Mood and energy for the day'],
     ],
@@ -5977,7 +6503,7 @@ function handleKeyboardEvent(event) {
       copySelection();
       break;
     case 'PASTE':
-      pasteSelection();
+      pasteFromSystem();
       break;
     case 'FILL_DOWN':
       fillSelection('down');
@@ -5994,6 +6520,11 @@ function handleKeyboardEvent(event) {
     case 'OPEN_NOTE':
       openNoteEditor();
       break;
+    case 'OPEN_WITH': {
+      const cell = cellByKey([...selection][0]);
+      if (cell) openPicker(cell, 'with');
+      break;
+    }
     case 'OPEN_MOOD': {
       const key = [...selection][0],
         date = key?.split('|')[0] || localDateKey(),
@@ -6027,20 +6558,19 @@ document.addEventListener('focusin', e => {
   paintSelection();
   updateSelectionUI();
 });
+// Where a click landed is judged by the path it took, not by e.target's ancestors now:
+// a control that redraws itself when clicked (the note's "with" chips) is already out of
+// the page by the time this runs, so closest() found nothing and the note closed.
+const clickWithin = (e, selector) => e.composedPath().some(n => n instanceof Element && n.matches(selector));
 document.addEventListener('click', e => {
-  if (e.target.closest('.dialog-scrim')) return;
-  if (!e.target.closest('.cell-context-menu')) closeCellContextMenu();
-  if (!e.target.closest('.floating-picker') && !e.target.closest('.slot') && !e.target.closest('#tray-more'))
+  const within = selector => clickWithin(e, selector);
+  if (within('.dialog-scrim')) return;
+  if (!within('.cell-context-menu')) closeCellContextMenu();
+  if (!within('.floating-picker') && !within('.slot') && !within('#tray-more'))
     $('#floating-picker')?.classList.add('hidden');
-  if (!e.target.closest('.mood-popover') && !e.target.closest('[data-mood-date]')) closeMoodEditor();
-  if (!e.target.closest('.quick-entry') && !e.target.closest('.slot')) closeQuickEntry();
-  if (
-    $('#note-sheet') &&
-    !e.target.closest('#note-sheet') &&
-    !e.target.closest('.slot') &&
-    !e.target.closest('#tray-note')
-  )
-    closeNoteEditor();
+  if (!within('.mood-popover') && !within('[data-mood-date]')) closeMoodEditor();
+  if (!within('.quick-entry') && !within('.slot')) closeQuickEntry();
+  if ($('#note-sheet') && !within('#note-sheet') && !within('.slot') && !within('#tray-note')) closeNoteEditor();
 });
 // From the moment a close begins, the page takes no more input, so nothing can
 // change between the final save and the window closing. If the close is
@@ -6128,8 +6658,12 @@ function driveWhen(iso) {
     ? `at ${then.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
     : `on ${then.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
 }
+// Google stopped accepting the saved sign-in (expired or removed): sync is off until it is
+// connected again. Said everywhere the sync state shows, not only in Settings (audit A-01).
+const DRIVE_RECONNECT_TEXT = 'Sync is off: Google Drive needs to be connected again';
 function driveStatusLine(s = driveStatus) {
-  if (!s?.connected) return { tone: 'off', text: 'Not connected' };
+  if (!s?.connected)
+    return s?.needsReconnect ? { tone: 'error', text: DRIVE_RECONNECT_TEXT } : { tone: 'off', text: 'Not connected' };
   if (s.busy) return { tone: 'busy', text: 'Syncing…' };
   if (s.conflict) return { tone: 'error', text: 'Paused — this computer and Google Drive both changed' };
   if (s.lastError) return { tone: 'error', text: s.lastError };
@@ -6158,7 +6692,9 @@ function driveSectionMarkup() {
     rows =
       settingsRow(
         `<span class="drive-account">${DRIVE_LOGO}<strong>Google Drive</strong></span>`,
-        'Keep this tracker in sync on every computer you use, through your Google account.',
+        s.needsReconnect
+          ? `<span class="drive-status" data-tone="error">${esc(DRIVE_RECONNECT_TEXT)}</span>`
+          : 'Keep this tracker in sync on every computer you use, through your Google account.',
         `<div class="inline">${s.bundledCredentials ? '' : '<button class="button" data-drive="setup">Change Client…</button>'}<button class="button primary" data-drive="connect" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Waiting for Google…' : 'Connect…'}</button></div>`,
       ) +
       (s.lastError
@@ -6173,7 +6709,7 @@ function driveSectionMarkup() {
   } else {
     rows = settingsRow(
       'Google OAuth client',
-      `<div class="drive-help">Chronus signs in with your own Google Cloud client, so no one else is involved.<ol><li>In <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Cloud</a>, enable the Google Drive API.</li><li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients</a>, create a <b>Desktop app</b> client.</li><li>Paste its client ID and secret here. Use the same client on each computer.</li></ol></div>`,
+      `<div class="drive-help">Chronus signs in with your own Google Cloud client, so no one else is involved.<ol><li>In <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">Google Cloud</a>, enable the Google Drive API.</li><li>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">Clients</a>, create a <b>Desktop app</b> client.</li><li>Paste its client ID and secret here. Use the same client on each computer.</li><li>Under <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer">Audience</a>, choose <b>Publish app</b>. While it says “Testing”, Google signs you out after 7 days and sync stops.</li></ol></div>`,
       `<div class="drive-fields"><input type="text" id="drive-client-id" placeholder="Client ID (….apps.googleusercontent.com)" value="${esc(s.clientId || '')}" spellcheck="false" autocomplete="off"><input type="password" id="drive-client-secret" placeholder="Client secret" spellcheck="false" autocomplete="off"><div class="inline"><button class="button" data-drive="cancel-setup">Cancel</button><button class="button primary" data-drive="save-client">Save</button></div></div>`,
     );
   }
@@ -6184,10 +6720,12 @@ function refreshDriveIndicator() {
   if (indicator) {
     const line = driveStatusLine();
     if (driveStatus?.connected) indicator.dataset.sync = line.tone === 'off' ? 'ok' : line.tone;
+    else if (driveStatus?.needsReconnect) indicator.dataset.sync = 'error';
     else delete indicator.dataset.sync;
-    indicator.title = driveStatus?.connected
-      ? `${indicator.textContent} · Google Drive: ${line.text}`
-      : indicator.textContent;
+    indicator.title =
+      driveStatus?.connected || driveStatus?.needsReconnect
+        ? `${indicator.textContent} · Google Drive: ${line.text}`
+        : indicator.textContent;
   }
 }
 function refreshDriveUI() {
@@ -6201,10 +6739,37 @@ function refreshDriveUI() {
 }
 function setDriveStatus(next) {
   if (!next) return;
-  const wasConnected = driveStatus?.connected;
+  const wasConnected = driveStatus?.connected,
+    first = driveStatus === null || driveStatus === undefined;
   driveStatus = next;
   refreshDriveUI();
   if (next.connected && !wasConnected) scheduleDriveSync(1500);
+  // Lost while running, or found lost at launch: say so once, with the way back.
+  if (next.needsReconnect && (wasConnected || first)) notifyDriveReconnect();
+}
+// Once per launch. Waits for any other dialog: showing one closes the dialog before it.
+let driveReconnectNotified = false;
+function notifyDriveReconnect() {
+  if (driveReconnectNotified) return;
+  if (document.querySelector('#chrono-dialog, #note-sheet') || !document.body.classList.contains('ready')) {
+    setTimeout(notifyDriveReconnect, 5000);
+    return;
+  }
+  driveReconnectNotified = true;
+  const since = driveStatus?.lastSyncAt
+    ? ` since ${new Date(driveStatus.lastSyncAt).toLocaleDateString([], { month: 'long', day: 'numeric' })}`
+    : '';
+  showDialog({
+    title: 'Google Drive sync is off',
+    message: `Google stopped accepting Chronus’s sign-in (it expired or was removed), so this tracker hasn’t synced${since}. Your data on this computer is safe. Connect Google Drive again to sync.`,
+    tone: 'warning',
+    actions: [
+      { label: 'Later', value: false, role: 'cancel' },
+      { label: 'Open Sync Settings', value: true, role: 'default' },
+    ],
+  }).then(open => {
+    if (open && driveStatus?.needsReconnect) openSettings('sync');
+  });
 }
 function driveIdle() {
   return (

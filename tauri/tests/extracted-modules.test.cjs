@@ -144,6 +144,7 @@ test('cell extras are only created when a value is set, and undefined leaves the
     planned: false,
     plan: 'w',
     project: null,
+    with: null,
   });
 });
 

@@ -7,6 +7,69 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TimeTrackerAnalysis = api;
 })(typeof window === 'undefined' ? globalThis : window, function () {
+  // Report key for a half-hour: its activity, or its activity plus the activity it was shared
+  // with ("8b", or "8b\u00013" for Meals with Family; see companions.js). A second activity
+  // never makes a key of its own.
+  const SEP = '\u0001';
+  function activityKey(day, index) {
+    const code = day.slots?.[index];
+    if (!code || code === 'X') return null;
+    const company = day.withSlots?.[index];
+    return company && company !== code && company !== 'X' ? `${code}${SEP}${company}` : String(code);
+  }
+  function splitKey(key) {
+    const at = String(key).indexOf(SEP);
+    return at < 0 ? { code: String(key), with: null } : { code: key.slice(0, at), with: key.slice(at + 1) };
+  }
+  // Half-hours per report key: { key: slots }.
+  function activityCounts(days) {
+    const out = Object.create(null);
+    for (const day of days)
+      for (let index = 0; index < (day.slots?.length || 0); index++) {
+        const key = activityKey(day, index);
+        if (key) out[key] = (out[key] || 0) + 1;
+      }
+    return out;
+  }
+  // A lighter tone of an activity's colour for its "with" variant (same rule as companions.js).
+  function withTone(color, company) {
+    const match = /^#?([0-9a-f]{6})$/i.exec(String(color || ''));
+    if (!company || !match) return color;
+    let hash = 0;
+    for (const ch of String(company).toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    const amount = 0.28 + (hash % 4) * 0.08,
+      n = parseInt(match[1], 16),
+      mix = shift => Math.round(((n >> shift) & 255) + (255 - ((n >> shift) & 255)) * amount);
+    return `#${[16, 8, 0].map(s => mix(s).toString(16).padStart(2, '0')).join('')}`;
+  }
+  // "Friends / Socialization" → "Friends", "Friends (Gaming)" → "Friends" (as companions.js).
+  const shortName = name =>
+    String(name || '')
+      .split(/\s+\/\s+|\s*\(/)[0]
+      .trim() || String(name || '');
+  // The activity a report key stands for: the category itself, or a "with" variant of it
+  // ("Meals with Family"; withName is the short name of the activity it was shared with).
+  function keyCategory(key, categories, fallbackColor) {
+    const { code, with: company } = splitKey(key),
+      category = categories.find(c => String(c.code) === code),
+      partner = company ? categories.find(c => String(c.code) === company) : null,
+      withName = company ? shortName(partner?.name || company) : null;
+    const name = category?.name || code,
+      color = category?.color || fallbackColor;
+    return company
+      ? {
+          ...category,
+          code,
+          key,
+          with: company,
+          withName,
+          name: `${name} with ${withName}`,
+          color: withTone(color, company),
+          baseColor: color,
+        }
+      : { ...category, code, key, with: null, name, color };
+  }
+
   function periodDays(core, state, period) {
     return period === 'Custom Range'
       ? core.rangeDays(state, state.preferences.customRangeStart, state.preferences.customRangeEnd)
@@ -96,12 +159,20 @@
     const sleepHours = hoursForCodes(
       categories.filter(category => category.group === 'Sleep').map(category => category.code),
     );
-    const activities = Object.entries(counts)
-      .map(([code, blocks]) => ({
-        label: categories.find(category => String(category.code) === code)?.name || code,
-        value: blocks / 2,
-        color: categories.find(category => String(category.code) === code)?.color || accent,
-      }))
+    // Activities as reports show them: time with someone is its own activity ("Meals with
+    // Family"); a second activity is not, its time stays with the main one.
+    const activities = Object.entries(activityCounts(days))
+      .map(([key, blocks]) => {
+        const category = keyCategory(key, categories, accent);
+        return {
+          key,
+          code: category.code,
+          with: category.with,
+          label: category.name,
+          value: blocks / 2,
+          color: category.color,
+        };
+      })
       .sort((a, b) => b.value - a.value)
       .slice(0, 10);
     const groups = [...new Set(categories.map(category => category.group))]
@@ -165,16 +236,26 @@
       .realizedDays(inputDays, now)
       .filter(day => day.date <= core.localDateKey(now) && core.completion(day).slots > 0);
     const participationSummary = participation(core, days, categories, now, true);
-    const rows = categories
-      .filter(category => category.code !== 'X') // inactive activities stay in history; rows with no time drop below
-      .map(category => {
-        const values = participationSummary.byTime[category.code] || Array(core.SLOT_COUNT).fill(0);
+    // One row per activity as it was mainly done, with time spent with someone as rows of
+    // their own. Second-activity time is not a row: it stays with the main activity.
+    const byKey = Object.create(null);
+    for (const day of days)
+      for (let index = 0; index < core.SLOT_COUNT; index++) {
+        const key = activityKey(day, index);
+        if (key) (byKey[key] ||= Array(core.SLOT_COUNT).fill(0))[index]++;
+      }
+    const order = new Map(categories.map((category, i) => [String(category.code), i]));
+    const rows = Object.entries(byKey)
+      .filter(([key]) => order.has(splitKey(key).code)) // inactive activities stay in history
+      .map(([key, values]) => {
+        const category = keyCategory(key, categories);
         return {
+          key,
           category,
           values,
           total: values.reduce((total, value) => total + value, 0),
-          primaryTotal: participationSummary.primary[category.code] || 0,
-          secondaryTotal: participationSummary.secondary[category.code] || 0,
+          primaryTotal: values.reduce((total, value) => total + value, 0),
+          secondaryTotal: category.with ? 0 : participationSummary.secondary[category.code] || 0,
         };
       })
       .filter(row => row.total > 0)
@@ -203,5 +284,17 @@
     });
   }
 
-  return { periodDays, groupGoalProgress, participation, dashboard, insights, insightCells };
+  return {
+    periodDays,
+    groupGoalProgress,
+    participation,
+    dashboard,
+    insights,
+    insightCells,
+    activityKey,
+    splitKey,
+    activityCounts,
+    keyCategory,
+    withTone,
+  };
 });

@@ -1,4 +1,6 @@
 src-tauri/target*/
 src-tauri/gen/
+# Written by build.rs and tauri-build from the command list in src/lib.rs.
+src-tauri/permissions/
 tests/results/
 node_modules/
