@@ -133,6 +133,19 @@ pub(crate) fn activity_moves(before: &Value, after: &Value) -> String {
     }
 }
 
+/// A bulk edit earns a protected recovery point only when it is as large as the
+/// confirmation's own thresholds (more than 48 changes across more than 2 days), and at
+/// most once an hour. Protecting every save that touched two cells kept 359 copies of a
+/// 2 MB tracker out of retention's reach (audit 2026-11-24, A-03). Smaller bulk edits are
+/// kept like any other save, and retention thins them.
+pub(crate) fn protect_bulk_edit(c: &integrity::Comparison, last_protected_ms: i64, now_ms: i64) -> bool {
+    const HOUR_MS: i64 = 60 * 60 * 1000;
+    c.changed_values > 48 && c.affected_dates > 2 && now_ms - last_protected_ms >= HOUR_MS
+}
+
+/// When `save_payload` last protected a bulk edit (epoch ms).
+static LAST_PROTECTED_BULK_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
 pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Value) -> Res<Value> {
     {
         // An import is a whole tracker and replaces the history too.
@@ -200,11 +213,13 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
                 );
             }
         }
+        let now = repository::now_ms();
+        let bulk_protected =
+            comparison.is_some_and(|c| protect_bulk_edit(c, LAST_PROTECTED_BULK_MS.load(Ordering::SeqCst), now));
         let protect = source == "import"
             || schema_upgrade
-            || comparison.is_some_and(|c| {
-                c.requires_confirmation || c.category_changes || c.changed_values > 1 || c.affected_dates > 1
-            });
+            || comparison.is_some_and(|c| c.requires_confirmation || c.category_changes)
+            || bulk_protected;
         let reason = if source == "import" {
             "import"
         } else if schema_upgrade {
@@ -213,7 +228,7 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
             "confirmed-large-edit"
         } else if comparison.is_some_and(|c| c.category_changes) {
             "activity-definition-change"
-        } else if protect {
+        } else if bulk_protected {
             "bulk-edit"
         } else {
             "save"
@@ -231,6 +246,9 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
         }
         let started = std::time::Instant::now();
         let result = repo.save(&tracker, SaveOptions { reason, protected_snapshot: protect });
+        if bulk_protected && result.is_ok() {
+            LAST_PROTECTED_BULK_MS.store(now, Ordering::SeqCst);
+        }
         if std::env::var("CHRONO_TRACE_MAIN_THREAD").as_deref() == Ok("1") {
             app.log(&format!("save {reason} took {} ms", started.elapsed().as_millis()));
         }
@@ -252,6 +270,39 @@ mod tests {
         );
         let page = HistoryPage { days: vec![json!({ "date": "2026-09-30" })], generation: 3 };
         assert_eq!(serde_json::to_string(&page).unwrap(), r#"{"days":[{"date":"2026-09-30"}],"generation":3}"#);
+    }
+
+    #[test]
+    fn only_large_bulk_edits_are_protected_and_at_most_hourly() {
+        let day = |date: &str, slots: Vec<Value>| json!({ "date": date, "slots": slots });
+        let tracker = |days: Vec<Value>| json!({ "schemaVersion": 7, "categories": [], "days": days });
+        let empty = |date: &str| day(date, vec![Value::Null; 48]);
+        let full = |date: &str| day(date, vec![json!("S"); 48]);
+        let before = tracker(vec![empty("2026-11-01"), empty("2026-11-02"), empty("2026-11-03")]);
+        // A drag across two half-hours on one day: the kind of save that filled the folder.
+        let mut two = vec![Value::Null; 48];
+        two[10] = json!("S");
+        two[11] = json!("S");
+        let small =
+            compare_payloads(&before, &tracker(vec![day("2026-11-01", two), empty("2026-11-02"), empty("2026-11-03")]));
+        let large =
+            compare_payloads(&before, &tracker(vec![full("2026-11-01"), full("2026-11-02"), full("2026-11-03")]));
+        let hour = 60 * 60 * 1000;
+        let now = 10 * hour;
+        assert!(!protect_bulk_edit(&small, 0, now), "two cells are not worth a protected copy");
+        assert!(protect_bulk_edit(&large, 0, now));
+        assert!(!protect_bulk_edit(&large, now - hour / 2, now), "one protected bulk edit an hour");
+        assert!(protect_bulk_edit(&large, now - hour, now));
+        // 200 two-cell saves in a day protect nothing; large ones every 5 minutes protect 24.
+        let protected = (0..288).fold((0, 0i64), |(count, last), i| {
+            let at = now + i * 5 * 60 * 1000;
+            if protect_bulk_edit(&large, last, at) {
+                (count + 1, at)
+            } else {
+                (count, last)
+            }
+        });
+        assert_eq!(protected.0, 24);
     }
 
     #[test]
