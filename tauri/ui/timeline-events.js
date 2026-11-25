@@ -5,11 +5,6 @@
 // selects that time and opens the activity picker, so an event can be logged in
 // one step. Settings › Timeline › Cells › Show calendar events turns it off.
 (function () {
-  const esc = v =>
-    String(v ?? '').replace(
-      /[&<>"']/g,
-      ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
-    );
   const appState = () => (typeof state !== 'undefined' && state?.days ? state : null);
   const GRID_VIEWS = ['tracker', 'monthly', 'range'];
   const time = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -71,7 +66,8 @@
         el.dataset.from = from;
         el.dataset.to = to;
         el.title = `${e.title}\n${time(s)} – ${time(en)}${e.location ? `\n${e.location}` : ''}\nClick to log this time`;
-        el.setAttribute('aria-label', `${esc(e.title)}, ${time(s)} to ${time(en)}. Log this time.`);
+        // Plain text: setAttribute doesn't parse HTML (escaping it was read out as "&amp;").
+        el.setAttribute('aria-label', `${e.title}, ${time(s)} to ${time(en)}. Log this time.`);
         row.appendChild(el);
       }
     }
