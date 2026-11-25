@@ -31,17 +31,24 @@
   let cellClipboard = null;
   let clipboardQueue = Promise.resolve();
   const queueClipboard = run => (clipboardQueue = clipboardQueue.then(run, run));
-  let pendingRead = null;
-  const refreshClipboard = () =>
-    (pendingRead ||= queueClipboard(() =>
-      invoke('clipboard_read')
+  // Pastes close together share one read. A copy starts a new count: a read that began
+  // before it must not put the older clipboard text back over what was just copied.
+  let pendingRead = null,
+    writes = 0;
+  const refreshClipboard = () => {
+    if (pendingRead) return pendingRead;
+    const read = queueClipboard(() => {
+      const seen = writes;
+      return invoke('clipboard_read')
         .then(text => {
-          clipboardText = text || '';
+          if (seen === writes) clipboardText = text || '';
         })
-        .catch(() => {}),
-    ).finally(() => {
-      pendingRead = null;
-    }));
+        .catch(() => {});
+    }).finally(() => {
+      if (pendingRead === read) pendingRead = null;
+    });
+    return (pendingRead = read);
+  };
 
   window.desktop = {
     load: () => call('store_load'),
@@ -67,6 +74,8 @@
     clipboardRefresh: () => refreshClipboard(),
     clipboardWriteText: value => {
       const text = (clipboardText = String(value ?? ''));
+      writes += 1;
+      pendingRead = null;
       queueClipboard(() => invoke('clipboard_write', { text }).catch(() => {}));
       return true;
     },

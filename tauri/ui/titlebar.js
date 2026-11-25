@@ -65,7 +65,8 @@
         },
         SEP,
         { label: 'Copy Cells', shortcut: 'Mod+C', run: () => call('copySelection') },
-        { label: 'Paste Cells', shortcut: 'Mod+V', run: () => call('pasteSelection') },
+        // Reads the system clipboard first, like Ctrl+V (nothing reads it in the background).
+        { label: 'Paste Cells', shortcut: 'Mod+V', run: () => call('pasteFromSystem') },
         SEP,
         {
           label: 'Go to Today',
