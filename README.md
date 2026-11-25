@@ -68,14 +68,14 @@ flowchart LR
   Cmd -. optional .-> Things["things.rs<br/>crates/things-*"]
 ```
 
-- **Shell:** Tauri 2 and Rust on WebView2. A strict content security policy, three Tauri
-  permissions, navigation locked to the bundled page, and external links limited to
-  `https://`.
+- **Shell:** Tauri 2 and Rust on WebView2. A strict content security policy, a capability
+  that allows only Chronus's own commands (listed by name) and three Tauri permissions,
+  navigation locked to the bundled page, and external links limited to `https://`.
 - **Page:** plain JavaScript and CSS, with no build step and no npm dependencies at run
   time. It opens on recent days and loads older history in the background, so start-up
   stays near 1.5 s with five years of data.
 - **Tests:**
-  - 108 JavaScript unit tests and 130 Rust tests, plus ESLint, Prettier, rustfmt and clippy
+  - 123 JavaScript unit tests and 146 Rust tests, plus ESLint, Prettier, rustfmt and clippy
   - a headless smoke test that visits every page and Settings tab in both themes and checks
     accessible names and Windows High Contrast
   - end-to-end checks that drive the real app with mouse and keyboard and simulate a
@@ -113,10 +113,11 @@ checks and how releases are made, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Status
 
-**1.1.0** (November 2026) is the current release, used daily by its author. It is not yet
+**1.1.2** (November 2026) is the current release, used daily by its author. It is not yet
 ready for public distribution: the installer is unsigned, and Google sync needs your own
-Google OAuth client. See the [release checklist](docs/audits/V1-RELEASE-CHECKLIST.md) and
-the [latest audit](docs/audits/chronus-polish-audit-2026-11-14.md).
+Google OAuth client, published (in "Testing", Google ends its sign-ins after 7 days). See
+the [release checklist](docs/audits/V1-RELEASE-CHECKLIST.md) and the
+[latest audit](docs/audits/chronus-full-audit-2026-11-24.md).
 
 ## Licence
 

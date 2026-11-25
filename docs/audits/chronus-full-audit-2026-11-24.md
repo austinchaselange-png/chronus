@@ -10,6 +10,27 @@ files say about the last three days of real use.
 **This is an audit, not a fix pass.** No code was changed. The real data folder was only read
 (see [§5](#5-changes-made-while-testing)).
 
+### Status: every item fixed in 1.1.2
+
+| ID | Fix | Test |
+|---|---|---|
+| A-01 | Drive keeps a `needsReconnect` state (an older state counts too). The status line, the sidebar's sync icon and its tooltip show it, and a dialog says so once per launch. | Rust `lost_google_access_is_reported_until_connected_again`, smoke check |
+| A-02 | Calendar's status has `needsReconnect`, so the panel explains itself after a restart. Both setup guides say to publish the OAuth app. **Still for the owner:** publish the Google Cloud client and connect Drive and Calendar again. | — |
+| A-03 | A bulk edit is protected only above the confirmation's thresholds, and at most once an hour. | Rust `only_large_bulk_edits_are_protected_and_at_most_hourly` |
+| A-04 | Released as 1.1.2: merged into `main`, tagged, built with `-RequireClean`. | CI |
+| A-05 | `LockExt::lock_ok` and `lock_repo` recover from a poisoned lock; `lock_repo` also drops the cached tracker. | Rust `a_panic_holding_the_tracker_lock_does_not_stop_later_saves` |
+| A-06 | `cargo update`: clipboard-win 5.4.3, async-executor 1.14.1, tauri 2.12.7, wry 0.57.3, tao 0.37.3. | full suite, `e2e.js crash` |
+| A-07 | Edit › Paste Cells calls `pasteFromSystem`. | `v112.test.cjs` |
+| A-08 | A read keeps its text only if no copy happened since it began. | `v112.test.cjs` (fails on 1.1.1) |
+| A-09 | A repeat of the same power event within 1 s isn't logged. | Rust `a_repeated_power_event_is_logged_once` |
+| A-10 | Plain title in `aria-label`. | `v112.test.cjs` |
+| A-11 | Only wheel, touch, the scrollbar and keys close the mood popover. | — |
+| A-12 | Clearing 48+ secondary half-hours, or changing more than 96, asks first. | three Rust tests |
+| A-13 | The tray menu is swapped only once Windows has closed it (`GetGUIThreadInfo`). | `e2e.js` |
+| A-14 | App manifest: `build.rs` reads the command list from `generate_handler!`; the capability allows exactly those. | `e2e.js` on the release build |
+| A-15 | README updated; 1.1.2 recorded in the release checklist. | — |
+| A-16 | The Things crates' `Cargo.lock` files are committed. | — |
+
 ## 1. Summary
 
 | Severity | Count |
