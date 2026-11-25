@@ -1,3 +1,20 @@
+# Chronus release checklist
+
+## 1.1.2 (2026-11-24)
+
+Release: **Chronus 1.1.2**, tag `v1.1.2` on `c48bd02` (`main`, PR #5, which includes the
+untagged 1.1.1). Built with `build-installer.ps1 -RequireClean`:
+`tauri/dist/Chronus_1.1.2_x64-setup.exe`, SHA-256 `4c793f1b7635cab3e9ad2380cc52bc08c166531d14cdf8637dcbbdb259b9f687`,
+unsigned. Fixes: [2026-11-24 audit](chronus-full-audit-2026-11-24.md).
+
+| Check | Result |
+|---|---|
+| CI on PR #5 (format, lint, JS 123, Rust 85 + 36 + 25, clippy, smoke 82, cargo audit) | PASS |
+| `e2e.js` firstrun, mouse, sessionend, snap, crash (20 s per workload) on the release build | PASS. All app commands work through the new allow-list. |
+| Installed and seven days of use | NOT TESTED yet. The owner installs with `tauri\install.ps1`. |
+
+The 1.1.0 checklist follows.
+
 # Chronus 1.1.0 — release checklist
 
 Date: 2026-11-11. Release: **Chronus 1.1.0** (`tauri/dist/Chronus_1.1.0_x64-setup.exe`).
