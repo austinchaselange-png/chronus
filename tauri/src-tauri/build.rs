@@ -13,7 +13,44 @@ fn main() {
     println!("cargo:rerun-if-changed=src");
     println!("cargo:rerun-if-changed=../../.git/HEAD");
     println!("cargo:rerun-if-changed=../../.git/index");
-    tauri_build::build()
+    // Every command the page may call, read from `generate_handler!` in src/lib.rs so there is
+    // one list. Tauri then refuses any other app command, not just plugin and core ones
+    // (audit 2026-11-24, A-14); capabilities/main.json grants them through "default".
+    let commands = app_commands();
+    let permissions: Vec<String> = commands.iter().map(|c| format!("\"allow-{}\"", c.replace('_', "-"))).collect();
+    std::fs::create_dir_all("permissions").expect("permissions folder");
+    let default = format!(
+        "# Written by build.rs from generate_handler! in src/lib.rs. Do not edit.
+[default]
+description = \"Every command Chronus's page calls.\"
+permissions = [{}]
+",
+        permissions.join(", ")
+    );
+    if std::fs::read_to_string("permissions/default.toml").ok().as_deref() != Some(default.as_str()) {
+        std::fs::write("permissions/default.toml", default).expect("permissions/default.toml");
+    }
+    let commands: &'static [&'static str] =
+        Box::leak(commands.into_iter().map(|c| &*Box::leak(c.into_boxed_str())).collect::<Vec<_>>().into_boxed_slice());
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(commands)),
+    )
+    .expect("tauri build")
+}
+
+/// The command names inside `tauri::generate_handler![...]` in src/lib.rs.
+fn app_commands() -> Vec<String> {
+    let source = std::fs::read_to_string("src/lib.rs").expect("src/lib.rs");
+    let start =
+        source.find("generate_handler![").expect("generate_handler! in src/lib.rs") + "generate_handler![".len();
+    let end = start + source[start..].find(']').expect("end of generate_handler!");
+    let commands: Vec<String> = source[start..end]
+        .split(',')
+        .map(|item| item.trim().rsplit("::").next().unwrap_or_default().to_string())
+        .filter(|name| !name.is_empty())
+        .collect();
+    assert!(commands.len() > 10, "found only {} commands in generate_handler!", commands.len());
+    commands
 }
 
 fn commit() -> String {
