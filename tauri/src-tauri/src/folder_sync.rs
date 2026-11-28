@@ -108,7 +108,7 @@ impl FolderSync {
     }
 
     fn remember_base(&self, payload: &Value) {
-        let _ = integrity::write_file_atomic(&self.base_path, &integrity::pretty_bytes(payload));
+        let _ = integrity::write_file_atomic(&self.base_path, &integrity::compact_bytes(payload));
     }
 
     fn load_base(&self, expected: &str) -> Option<Value> {
@@ -119,7 +119,7 @@ impl FolderSync {
     fn keep_copy(&self, payload: &Value, label: &str) -> Result<PathBuf, String> {
         std::fs::create_dir_all(&self.conflicts_path).map_err(|e| e.to_string())?;
         let file = self.conflicts_path.join(format!("{label}-{}.json", integrity::now_iso().replace([':', '.'], "-")));
-        integrity::atomic_write_verified(&file, payload)?;
+        integrity::atomic_write_verified_pretty(&file, payload)?;
         Ok(file)
     }
 
@@ -129,7 +129,7 @@ impl FolderSync {
         if now.as_deref() != read {
             return Err("moved".into());
         }
-        integrity::write_file_atomic(file, &integrity::pretty_bytes(payload))
+        integrity::write_file_atomic(file, &integrity::compact_bytes(payload))
             .map_err(|e| format!("Couldn't write to the sync folder ({e}). Chronus will try again."))
     }
 

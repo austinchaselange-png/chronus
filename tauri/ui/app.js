@@ -6819,7 +6819,10 @@ async function runDriveSync({ interactive = false } = {}) {
     return null;
   }
 }
+// `limitMs` is the whole budget for the pushes before closing: sync-extras.js adds the
+// sync folder's push after this one, with whatever time is left (audit 2026-11-27, B-01).
 async function flushDriveBeforeClose(limitMs = 8000) {
+  if (limitMs <= 0) return;
   if (!Drive || !driveStatus?.connected || driveStatus.autoSync === false || driveStatus.conflict) return;
   setSaveState('Syncing to Google Drive…');
   await Promise.race([
@@ -6831,6 +6834,10 @@ async function flushDriveBeforeClose(limitMs = 8000) {
 // pending edits are drained, Drive gets a short push, and the page stays usable in case
 // Windows cancels the sign-out.
 async function saveBeforeSessionEnd() {
+  // Windows waits 4.5 s for the answer (SESSION_END_WAIT in session_end.rs). The pushes get
+  // what is left of 3.5 s from the moment the page was asked; the save itself is never cut
+  // short, since ending the wait early would only end Chronus sooner (audit 2026-11-27, B-01).
+  const deadline = Date.now() + 3500;
   let saved = false;
   try {
     if (
@@ -6840,7 +6847,7 @@ async function saveBeforeSessionEnd() {
     )
       commitActiveNote?.();
     saved = await saveNow('Saving before Windows signs out…');
-    if (saved) await flushDriveBeforeClose(2500);
+    if (saved) await flushDriveBeforeClose(deadline - Date.now());
   } catch {
     saved = false;
   }

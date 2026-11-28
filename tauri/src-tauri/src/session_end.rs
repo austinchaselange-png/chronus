@@ -17,7 +17,27 @@ use crate::App;
 /// shutdown" screen after about five seconds, so this stays under that.
 pub const SESSION_END_WAIT: Duration = Duration::from_millis(4500);
 
+/// Logged instead of [`crate::CLEAN_EXIT`] when Windows ended the session before the page
+/// reported back, so its last save or push may not have finished. The next launch reports
+/// it (audit 2026-11-27, B-04). It must not contain `CLEAN_EXIT`.
+pub(crate) const SESSION_END_UNANSWERED: &str = "exit: windows ended the session before the page finished saving";
+
 static HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+/// The last line logged as Windows ends the session: clean only if the page answered, or
+/// was never asked.
+pub(crate) fn session_end_line(asked: bool, answered: bool) -> String {
+    if asked && !answered {
+        SESSION_END_UNANSWERED.to_string()
+    } else {
+        format!("{} (windows session ending)", crate::CLEAN_EXIT)
+    }
+}
+
+/// The page was asked to save for a session end and hasn't answered.
+pub(crate) fn unanswered(app: &App) -> bool {
+    app.session_ending.load(Ordering::SeqCst) && !app.session_done.load(Ordering::SeqCst)
+}
 
 /// Asks the page to save everything now, the way Quit does, but with no questions
 /// (nobody is there to answer them). Returns false when there is nothing to ask.
@@ -128,7 +148,9 @@ unsafe extern "system" fn subclass_proc(
             1 // never refuse a sign-out or shutdown
         }
         (WM_ENDSESSION, Some((_, app))) => {
-            if wparam != 0 && app.session_ending.load(Ordering::SeqCst) {
+            let asked = wparam != 0 && app.session_ending.load(Ordering::SeqCst);
+            let mut answered = true;
+            if asked {
                 let started = Instant::now();
                 let saved = wait(&app, SESSION_END_WAIT, || {
                     let mut message: MSG = std::mem::zeroed();
@@ -142,10 +164,11 @@ unsafe extern "system" fn subclass_proc(
                     if saved { "answered" } else { "did not answer" },
                     started.elapsed().as_millis()
                 ));
+                answered = saved;
             }
             if wparam != 0 {
-                // Windows ends the process after this returns, without RunEvent::Exit.
-                app.log(&format!("{} (windows session ending)", crate::CLEAN_EXIT));
+                // Windows ends the process after this returns (RunEvent::Exit may follow).
+                app.log(&session_end_line(asked, answered));
             } else {
                 // Sign-out was cancelled: Chronus carries on as before.
                 app.session_ending.store(false, Ordering::SeqCst);

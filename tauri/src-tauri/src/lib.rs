@@ -280,11 +280,21 @@ pub(crate) const CLEAN_EXIT: &str = "exit: clean";
 /// How much of the earlier runs' log `startup.prev.log` keeps.
 const PREV_LOG_LIMIT: usize = 256 * 1024;
 
+/// How the last run that really started ended, as its log tells it.
+#[derive(Debug, PartialEq, Eq)]
+enum PreviousEnd {
+    Clean,
+    /// Windows ended the session before the page answered (audit 2026-11-27, B-04).
+    SessionEndUnanswered,
+    /// No exit line: a crash, a forced end or a power loss.
+    Unclean,
+}
+
 /// Keeps startup.log to this launch and moves what came before it (earlier runs) to
 /// startup.prev.log, so the log of a run that crashed survives the next start (audit
-/// 2026-11-21, H-01). Returns whether the last run that really started (logged
-/// "instance lock acquired") ended cleanly, or None if there is no such run.
-fn trim_log_to_launch(path: &std::path::Path, pid: u32) -> Option<bool> {
+/// 2026-11-21, H-01). Returns how the last run that really started (logged
+/// "instance lock acquired") ended, or None if there is no such run.
+fn trim_log_to_launch(path: &std::path::Path, pid: u32) -> Option<PreviousEnd> {
     let text = fs::read_to_string(path).ok()?;
     let at = text.rfind(&format!(" launch pid={pid} "))?;
     let start = text[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
@@ -304,8 +314,15 @@ fn trim_log_to_launch(path: &std::path::Path, pid: u32) -> Option<bool> {
     let _ = fs::write(path.with_file_name("startup.prev.log"), previous);
     let _ = fs::write(path, &text[start..]);
     // A second copy turned away by the one-copy rule logs only its launch line.
-    let ran = previous.rfind(" instance lock acquired")?;
-    Some(previous[ran..].contains(CLEAN_EXIT))
+    let ran = &previous[previous.rfind(" instance lock acquired")?..];
+    // Checked first: an "exit: clean" from RunEvent::Exit can follow it.
+    Some(if ran.contains(session_end::SESSION_END_UNANSWERED) {
+        PreviousEnd::SessionEndUnanswered
+    } else if ran.contains(CLEAN_EXIT) {
+        PreviousEnd::Clean
+    } else {
+        PreviousEnd::Unclean
+    })
 }
 
 fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWindow> {
@@ -462,12 +479,15 @@ pub fn run() {
             if std::env::args().any(|arg| arg == "--quit") {
                 std::process::exit(0);
             }
-            let previous_clean = trim_log_to_launch(&app.log_path, std::process::id());
+            let previous_end = trim_log_to_launch(&app.log_path, std::process::id());
             app.log("instance lock acquired");
-            if previous_clean == Some(false) {
-                app.log(
+            match previous_end {
+                Some(PreviousEnd::Unclean) => app.log(
                     "the previous run did not exit cleanly (crash, forced end or power loss); see startup.prev.log",
-                );
+                ),
+                Some(PreviousEnd::SessionEndUnanswered) => app
+                    .log("the previous run was ended by Windows before the page finished saving; see startup.prev.log"),
+                _ => {}
             }
             match tray::create(tauri_app.handle()) {
                 Ok(()) => app.tray_ok.store(true, Ordering::SeqCst),
@@ -527,6 +547,27 @@ pub fn run() {
             std::thread::spawn(move || {
                 let index = Repository::scan_index(&indexer.backups_path());
                 lock_repo(&indexer.repo).install_index(index);
+                // Then compress the recovery points older builds stored uncompressed, one per
+                // lock, so saves carry on in between (audit 2026-11-27, B-02).
+                let (mut skip, mut done) = (std::collections::HashSet::new(), 0);
+                loop {
+                    let step = lock_repo(&indexer.repo).compact_plain_revision(&mut skip);
+                    match step {
+                        Ok(Some(_)) => done += 1,
+                        Ok(None) => break,
+                        Err(error) => {
+                            indexer.log(&format!("recovery points: compression stopped: {error}"));
+                            break;
+                        }
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                if done > 0 || !skip.is_empty() {
+                    indexer.log(&format!(
+                        "recovery points: compressed {done}; left {} that don't match their records",
+                        skip.len()
+                    ));
+                }
             });
             // Diagnostics: CHRONO_TRACE_MAIN_THREAD=1 logs every main-thread stall over 40 ms.
             if std::env::var("CHRONO_TRACE_MAIN_THREAD").as_deref() == Ok("1") {
@@ -701,7 +742,8 @@ pub fn run() {
     };
     let exit_app = app.clone();
     tauri_app.run(move |handle, event| {
-        if let tauri::RunEvent::Exit = event {
+        // After a session end the page didn't answer, that line was logged instead (B-04).
+        if matches!(event, tauri::RunEvent::Exit) && !session_end::unanswered(&exit_app) {
             exit_app.log(CLEAN_EXIT);
         }
         // Chronus is being ended some way other than Quit (F-02): run the same
@@ -721,9 +763,9 @@ pub fn run() {
 
 #[cfg(test)]
 mod log_tests {
-    use super::{trim_log_to_launch, CLEAN_EXIT};
+    use super::{trim_log_to_launch, PreviousEnd, CLEAN_EXIT};
 
-    fn run(text: &str) -> (Option<bool>, String, String) {
+    fn run(text: &str) -> (Option<PreviousEnd>, String, String) {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("startup.log");
         std::fs::write(&log, text).unwrap();
@@ -738,7 +780,7 @@ mod log_tests {
         let (clean, now, prev) = run(
             "t launch pid=10 chrono=1.1.1 argv=[]\nt instance lock acquired\nt power: resumed\nt launch pid=30 chrono=1.1.1 argv=[]\n",
         );
-        assert_eq!(clean, Some(false));
+        assert_eq!(clean, Some(PreviousEnd::Unclean));
         assert_eq!(now, "t launch pid=30 chrono=1.1.1 argv=[]\n");
         assert!(prev.contains("power: resumed") && prev.contains("pid=10"));
     }
@@ -749,8 +791,34 @@ mod log_tests {
         let (clean, _, prev) = run(&format!(
             "t launch pid=10 chrono=1.1.1 argv=[]\nt instance lock acquired\nt launch pid=20 chrono=1.1.1 argv=[]\nt {CLEAN_EXIT}\nt launch pid=30 chrono=1.1.1 argv=[]\n"
         ));
-        assert_eq!(clean, Some(true));
+        assert_eq!(clean, Some(PreviousEnd::Clean));
         assert!(prev.contains("pid=20"));
+    }
+
+    #[test]
+    fn a_session_end_the_page_did_not_answer_is_not_clean() {
+        // As logged at the 2026-11-27 shutdown: RunEvent::Exit's clean line can follow (B-04).
+        let unanswered = crate::session_end::SESSION_END_UNANSWERED;
+        let (end, _, _) = run(&format!(
+            "t launch pid=10 x
+t instance lock acquired
+t windows session ending: page did not answer after 4509 ms
+t {unanswered}
+t {CLEAN_EXIT}
+t launch pid=30 x
+"
+        ));
+        assert_eq!(end, Some(PreviousEnd::SessionEndUnanswered));
+        assert!(!unanswered.contains(CLEAN_EXIT));
+        let answered = crate::session_end::session_end_line(true, true);
+        let (end, _, _) = run(&format!(
+            "t launch pid=10 x
+t instance lock acquired
+t {answered}
+t launch pid=30 x
+"
+        ));
+        assert_eq!(end, Some(PreviousEnd::Clean));
     }
 
     #[test]

@@ -816,7 +816,7 @@ impl DriveSync {
     /// Keeps the version both sides now agree on, for the next merge. Best effort:
     /// without it a later conflict is simply asked about, as before.
     fn remember_base(&self, payload: &Value) {
-        let _ = integrity::write_file_atomic(&self.base_path, &integrity::pretty_bytes(payload));
+        let _ = integrity::write_file_atomic(&self.base_path, &integrity::compact_bytes(payload));
     }
 
     /// The agreed version, only if it really is the one `lastSyncedHash` names.
@@ -896,7 +896,7 @@ impl DriveSync {
         std::fs::create_dir_all(&self.conflicts_path).map_err(|e| e.to_string())?;
         let file =
             self.conflicts_path.join(format!("drive-copy-{}.json", integrity::now_iso().replace([':', '.'], "-")));
-        integrity::atomic_write_verified(&file, payload)?;
+        integrity::atomic_write_verified_pretty(&file, payload)?;
         Ok(file)
     }
 

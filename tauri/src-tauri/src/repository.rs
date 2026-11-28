@@ -95,6 +95,69 @@ fn manifest_path(revision_path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+// Recovery points are stored gzip-compressed as `revision-….json.gz`. The tracker is mostly
+// empty half-hours, so a 2 MB copy becomes about 25 KB (audit 2026-11-27, B-02). The manifest's
+// `checksum` and `fileSize` still describe the tracker bytes, so verifying and restoring are
+// unchanged. Points older builds wrote as plain `.json` still read, and are compressed in the
+// background (`compact_plain_revision`). Older builds ignore `.json.gz` files, so after a
+// downgrade they neither list nor delete them.
+const GZIP_SUFFIX: &str = ".json.gz";
+/// No tracker is near this; a damaged file can't make a read take all memory.
+const MAX_REVISION_BYTES: u64 = 1 << 30;
+
+fn is_revision_name(name: &str) -> bool {
+    (name.ends_with(".json") || name.ends_with(GZIP_SUFFIX)) && !name.ends_with(".manifest.json")
+}
+
+fn is_plain(path: &Path) -> bool {
+    path.to_string_lossy().ends_with(".json")
+}
+
+/// `revision-….json` → `revision-….json.gz`.
+fn gzip_path(plain: &Path) -> PathBuf {
+    let mut name = plain.as_os_str().to_owned();
+    name.push(".gz");
+    PathBuf::from(name)
+}
+
+/// A plain point whose compressed copy is complete (its manifest is written last), so the
+/// plain one is about to go: list and index only the compressed one.
+fn superseded(path: &Path) -> bool {
+    is_plain(path) && manifest_path(&gzip_path(path)).exists()
+}
+
+fn gzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(bytes).map_err(|e| e.to_string())?;
+    encoder.finish().map_err(|e| e.to_string())
+}
+
+fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(bytes)
+        .take(MAX_REVISION_BYTES)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("This recovery point could not be decompressed: {e}"))?;
+    Ok(out)
+}
+
+/// The tracker bytes a recovery point holds (decompressed for `.json.gz`).
+pub(crate) fn read_revision(path: &Path) -> Result<Vec<u8>, String> {
+    let bytes = fs::read(path).map_err(|e| format!("Could not read {}: {e}", file_name(path)))?;
+    if is_plain(path) {
+        Ok(bytes)
+    } else {
+        gunzip(&bytes)
+    }
+}
+
+/// Reads, parses and validates a recovery point, like `parse_file` does the tracker.
+pub(crate) fn parse_revision(path: &Path) -> Result<integrity::Parsed, String> {
+    integrity::parse_bytes(read_revision(path)?, &file_name(path))
+}
+
 fn with_revision_metadata(
     payload: &Value,
     parent_revision_id: Option<String>,
@@ -207,11 +270,12 @@ impl Repository {
         let validation = parsed.validation;
         fs::create_dir_all(&self.backups_path).map_err(|e| e.to_string())?;
         let revision_id = uuid::Uuid::new_v4().to_string();
-        let filename = format!("revision-{}-{}.json", safe_timestamp(), revision_id);
+        let filename = format!("revision-{}-{}{GZIP_SUFFIX}", safe_timestamp(), revision_id);
         let revision_path = self.backups_path.join(&filename);
-        write_durable(&revision_path, bytes)?;
-        // The bytes were validated above; matching the hash on disk proves the copy.
-        let checksum = jsjson::sha256_hex(&fs::read(&revision_path).map_err(|e| e.to_string())?);
+        let stored = gzip(bytes)?;
+        write_durable(&revision_path, &stored)?;
+        // The bytes were validated above; decompressing what's on disk to the same hash proves the copy.
+        let checksum = jsjson::sha256_hex(&read_revision(&revision_path)?);
         if checksum != jsjson::sha256_hex(bytes) {
             return Err("Recovery snapshot did not match the tracker it copied.".into());
         }
@@ -231,6 +295,8 @@ impl Repository {
             "schemaVersion": schema,
             "checksum": checksum,
             "fileSize": bytes.len(),
+            "encoding": "gzip",
+            "storedSize": stored.len(),
             "summary": validation.summary.to_value(),
             "reason": reason,
             "protected": is_protected,
@@ -329,7 +395,7 @@ impl Repository {
             Err(error) => {
                 self.current = None;
                 let recovery = match &previous_snapshot {
-                    Some(path) => parse_file(path).ok().map(|p| p.payload),
+                    Some(path) => parse_revision(path).ok().map(|p| p.payload),
                     None => previous_bytes.as_ref().and_then(|b| serde_json::from_slice::<Value>(b).ok()),
                 };
                 if let Some(recovery) = recovery {
@@ -358,10 +424,10 @@ impl Repository {
         if let Ok(read) = fs::read_dir(backups_path) {
             for item in read.flatten() {
                 let name = item.file_name().to_string_lossy().into_owned();
-                if !name.ends_with(".json") || name.ends_with(".manifest.json") {
+                let revision_path = item.path();
+                if !is_revision_name(&name) || superseded(&revision_path) {
                     continue;
                 }
-                let revision_path = item.path();
                 let Ok(meta) = fs::metadata(&revision_path) else { continue };
                 let fallback = meta.modified().map(iso_from_system_time).unwrap_or_default();
                 let mut entry = IndexEntry {
@@ -463,9 +529,7 @@ impl Repository {
                 let Ok(meta) = entry.metadata() else { continue };
                 if meta.is_file() {
                     bytes += meta.len();
-                    if entry.file_name().to_string_lossy().ends_with(".json")
-                        && !entry.file_name().to_string_lossy().ends_with(".manifest.json")
-                    {
+                    if is_revision_name(&entry.file_name().to_string_lossy()) && !superseded(&entry.path()) {
                         count += 1;
                     }
                 }
@@ -500,7 +564,8 @@ impl Repository {
         let keep = integrity::retained_revision_ids(&times, now);
         // A revision only stands in for the ones it replaces if its own bytes check out.
         let verified = |e: &IndexEntry| {
-            e.checksum.is_some() && parse_file(&e.path).is_ok_and(|p| Some(jsjson::sha256_hex(&p.bytes)) == e.checksum)
+            e.checksum.is_some()
+                && parse_revision(&e.path).is_ok_and(|p| Some(jsjson::sha256_hex(&p.bytes)) == e.checksum)
         };
         let mut removed = Vec::new();
         for (index, revision) in entries.iter().enumerate() {
@@ -530,7 +595,7 @@ impl Repository {
             {
                 continue;
             }
-            let Ok(verify) = parse_file(&revision.path) else { continue };
+            let Ok(verify) = parse_revision(&revision.path) else { continue };
             if Some(jsjson::sha256_hex(&verify.bytes)) != revision.checksum {
                 continue;
             }
@@ -563,7 +628,7 @@ impl Repository {
             return hit.clone();
         }
         let result = match manifest {
-            Some(manifest) => match fs::read(revision_path) {
+            Some(manifest) => match read_revision(revision_path) {
                 Ok(bytes) => {
                     let checksum = jsjson::sha256_hex(&bytes);
                     if Some(checksum.as_str()) == manifest.get("checksum").and_then(Value::as_str) {
@@ -572,11 +637,10 @@ impl Repository {
                         Err("This recovery point no longer matches its recorded checksum.".to_string())
                     }
                 }
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(e),
             },
-            None => {
-                parse_file(revision_path).map(|p| (jsjson::sha256_hex(&p.bytes), Some(p.validation.summary.to_value())))
-            }
+            None => parse_revision(revision_path)
+                .map(|p| (jsjson::sha256_hex(&p.bytes), Some(p.validation.summary.to_value()))),
         };
         if self.verification_cache.len() > 500 {
             self.verification_cache.clear();
@@ -592,10 +656,10 @@ impl Repository {
         let mut entries: Vec<Listed> = Vec::new();
         for item in read.flatten() {
             let name = item.file_name().to_string_lossy().into_owned();
-            if !name.ends_with(".json") || name.ends_with(".manifest.json") {
+            let revision_path = item.path();
+            if !is_revision_name(&name) || superseded(&revision_path) {
                 continue;
             }
-            let revision_path = item.path();
             let Ok(meta) = fs::metadata(&revision_path) else { continue };
             let modified = meta.modified().ok();
             let fallback = modified.map(iso_from_system_time).unwrap_or_default();
@@ -674,7 +738,7 @@ impl Repository {
             .filter(|r| r["valid"] == json!(true))
             .ok_or("That recovery revision is missing or invalid.")?;
         // Always a full check here: parse, validate, and match the recorded checksum.
-        let parsed = parse_file(Path::new(revision["path"].as_str().unwrap_or("")))?;
+        let parsed = parse_revision(Path::new(revision["path"].as_str().unwrap_or("")))?;
         let checksum = jsjson::sha256_hex(&parsed.bytes);
         if let Some(recorded) = revision["checksum"].as_str() {
             if recorded != checksum {
@@ -715,7 +779,7 @@ impl Repository {
             Err(error) => {
                 self.current = None;
                 if let Some(path) = previous_snapshot {
-                    if let Ok(previous) = parse_file(&path) {
+                    if let Ok(previous) = parse_revision(&path) {
                         let _ = atomic_write_verified(&self.file_path, &previous.payload);
                     }
                 }
@@ -735,9 +799,105 @@ impl Repository {
         Ok(out)
     }
 
+    /// Compresses one recovery point an older build wrote as plain `.json` (B-02), and returns
+    /// its file name, or None when none is left. A point is only replaced by a copy that
+    /// decompresses to its recorded checksum, and the manifest is written last: a crash at any
+    /// step leaves the plain point, or both (the next call finishes it). Points without a
+    /// manifest, or whose bytes no longer match it, are left alone and added to `skip`.
+    /// The caller holds the repository lock for one point at a time, so saves carry on.
+    pub fn compact_plain_revision(
+        &mut self,
+        skip: &mut std::collections::HashSet<PathBuf>,
+    ) -> Result<Option<String>, String> {
+        let Ok(read) = fs::read_dir(&self.backups_path) else { return Ok(None) };
+        let mut plain: Vec<PathBuf> = read
+            .flatten()
+            .map(|item| item.path())
+            .filter(|path| {
+                let name = file_name(path);
+                name.starts_with("revision-") && is_revision_name(&name) && is_plain(path) && !skip.contains(path)
+            })
+            .collect();
+        plain.sort();
+        for path in plain {
+            let manifest_file = manifest_path(&path);
+            let checksum_of = |manifest: &Option<Value>| {
+                manifest.as_ref().and_then(|m| m.get("checksum")).and_then(Value::as_str).map(str::to_string)
+            };
+            let manifest = read_json(&manifest_file);
+            let bytes = fs::read(&path).ok();
+            let intact = match (checksum_of(&manifest), &bytes) {
+                (Some(checksum), Some(bytes)) => jsjson::sha256_hex(bytes) == checksum,
+                _ => false,
+            };
+            let compressed = gzip_path(&path);
+            let compressed_manifest = manifest_path(&compressed);
+            if compressed_manifest.exists() {
+                // A crash after the compressed copy was finished: it replaces this one if it checks out.
+                let kept = read_json(&compressed_manifest);
+                let good = checksum_of(&kept)
+                    .is_some_and(|c| read_revision(&compressed).is_ok_and(|b| jsjson::sha256_hex(&b) == c));
+                if good {
+                    let _ = fs::remove_file(&manifest_file);
+                    fs::remove_file(&path).map_err(|e| e.to_string())?;
+                    self.repoint_index(&path, &compressed);
+                    return Ok(Some(file_name(&compressed)));
+                }
+                if !intact {
+                    skip.insert(path);
+                    continue;
+                }
+                // Our own unfinished copy, and the plain point is good: start again from it.
+                let _ = fs::remove_file(&compressed_manifest);
+            }
+            let (Some(mut manifest), Some(bytes), true) = (manifest, bytes, intact) else {
+                skip.insert(path);
+                continue;
+            };
+            let _ = fs::remove_file(&compressed);
+            let stored = gzip(&bytes)?;
+            write_durable(&compressed, &stored)?;
+            let checksum = checksum_of(&Some(manifest.clone())).unwrap_or_default();
+            if read_revision(&compressed).map(|b| jsjson::sha256_hex(&b)).as_deref() != Ok(checksum.as_str()) {
+                let _ = fs::remove_file(&compressed);
+                return Err(format!("The compressed copy of {} did not match it.", file_name(&path)));
+            }
+            manifest["encoding"] = json!("gzip");
+            manifest["storedSize"] = json!(stored.len());
+            manifest["compressedAt"] = json!(now_iso());
+            let temp = temp_path(&compressed_manifest);
+            write_durable(&temp, &pretty_bytes(&manifest))?;
+            fs::rename(&temp, &compressed_manifest).map_err(|e| e.to_string())?;
+            let written = read_json(&compressed_manifest);
+            if checksum_of(&written).as_deref() != Some(checksum.as_str())
+                || written.as_ref().and_then(|m| m.get("revisionId")) != manifest.get("revisionId")
+            {
+                let _ = fs::remove_file(&compressed_manifest);
+                let _ = fs::remove_file(&compressed);
+                return Err(format!("The compressed copy's record of {} did not match it.", file_name(&path)));
+            }
+            // The manifest goes first: a plain point left without one is still listed and kept.
+            let _ = fs::remove_file(&manifest_file);
+            fs::remove_file(&path).map_err(|e| e.to_string())?;
+            self.repoint_index(&path, &compressed);
+            return Ok(Some(file_name(&compressed)));
+        }
+        Ok(None)
+    }
+
+    /// After `compact_plain_revision`: the index entry for `from` now lives at `to`.
+    fn repoint_index(&mut self, from: &Path, to: &Path) {
+        if let Some(index) = self.index.as_mut() {
+            for entry in index.entries.iter_mut().filter(|e| e.path == from) {
+                entry.path = to.to_path_buf();
+            }
+            index.folder_modified = stat(&self.backups_path).and_then(|(_, m)| m);
+        }
+    }
+
     pub fn export_revision(&mut self, revision_id: &str, destination: &Path) -> Result<String, String> {
         let (_, parsed) = self.resolve_revision(revision_id)?;
-        atomic_write_verified(destination, &parsed.payload)?;
+        integrity::atomic_write_verified_pretty(destination, &parsed.payload)?;
         Ok(destination.to_string_lossy().into_owned())
     }
 
@@ -931,7 +1091,7 @@ mod tests {
 
         let checkpoint = r.create_snapshot("manual", true).unwrap().unwrap();
         let checkpoint_path = Path::new(checkpoint["path"].as_str().unwrap());
-        assert_eq!(fs::read(checkpoint_path).unwrap(), original_bytes);
+        assert_eq!(read_revision(checkpoint_path).unwrap(), original_bytes);
 
         let mut edited = original.clone();
         edited["days"][0]["slots"][4] = json!("S");
@@ -956,7 +1116,7 @@ mod tests {
         let revisions = r.list_revisions(25);
         assert_eq!(revisions.len(), 1);
         assert_eq!(revisions[0]["valid"], json!(true));
-        assert_eq!(fs::read(Path::new(revisions[0]["path"].as_str().unwrap())).unwrap(), original_bytes);
+        assert_eq!(read_revision(Path::new(revisions[0]["path"].as_str().unwrap())).unwrap(), original_bytes);
     }
 
     #[test]
@@ -1020,7 +1180,7 @@ mod tests {
         let kept = r.snapshot_payload(&edit, "unsaved-edit-during-sync").unwrap();
         assert_eq!(kept["protected"], json!(true));
         assert_eq!(fs::read(&r.file_path).unwrap(), before);
-        let restored = parse_file(&PathBuf::from(kept["path"].as_str().unwrap())).unwrap();
+        let restored = parse_revision(&PathBuf::from(kept["path"].as_str().unwrap())).unwrap();
         assert_eq!(content_hash(&restored.payload), content_hash(&edit));
     }
 
@@ -1034,5 +1194,124 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         fs::write(&r.file_path, pretty_bytes(&other)).unwrap();
         assert_eq!(content_hash(&r.load().unwrap().unwrap()), content_hash(&other));
+    }
+
+    /// A recovery point as builds before the B-02 fix wrote it: plain `.json` and a manifest.
+    fn plain_point(r: &Repository, bytes: &[u8], reason: &str, stamp: &str) -> (PathBuf, String) {
+        fs::create_dir_all(&r.backups_path).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let path = r.backups_path.join(format!("revision-{stamp}-{id}.json"));
+        fs::write(&path, bytes).unwrap();
+        let manifest = json!({ "revisionId": id, "timestamp": "2026-11-01T10:00:00.000Z", "checksum": jsjson::sha256_hex(bytes), "fileSize": bytes.len(), "reason": reason, "protected": true, "summary": { "dateCount": 1 } });
+        fs::write(manifest_path(&path), pretty_bytes(&manifest)).unwrap();
+        (path, id)
+    }
+
+    fn compact_all(r: &mut Repository) -> (usize, std::collections::HashSet<PathBuf>) {
+        let (mut skip, mut done) = (std::collections::HashSet::new(), 0);
+        while r.compact_plain_revision(&mut skip).unwrap().is_some() {
+            done += 1;
+        }
+        (done, skip)
+    }
+
+    #[test]
+    fn new_recovery_points_are_stored_compressed_and_restore_as_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = repo(dir.path());
+        // A tracker that is mostly empty half-hours, like the real one.
+        let mut big = tracker();
+        big["days"] = json!((1..=28).map(|d| json!({ "date": format!("2026-02-{d:02}"), "slots": vec![Value::Null; 48], "secondarySlots": vec![Value::Null; 48], "notes": vec![Value::Null; 48], "planned": vec![false; 48] })).collect::<Vec<_>>());
+        big["days"][3]["slots"][10] = json!("R");
+        r.save(&checked(big.clone()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        let stored = fs::read(&r.file_path).unwrap();
+        let point = r.create_snapshot("manual", true).unwrap().unwrap();
+        let path = PathBuf::from(point["path"].as_str().unwrap());
+        assert!(path.to_string_lossy().ends_with(".json.gz"), "{path:?}");
+        assert_eq!(point["encoding"], json!("gzip"));
+        assert_eq!(point["fileSize"], json!(stored.len()), "fileSize is still the tracker's size");
+        let on_disk = fs::metadata(&path).unwrap().len() as usize;
+        assert!(on_disk * 20 < stored.len(), "{on_disk} bytes on disk for a {} byte tracker", stored.len());
+        assert_eq!(read_revision(&path).unwrap(), stored, "an exact copy once decompressed");
+        assert_eq!(point["checksum"], json!(jsjson::sha256_hex(&stored)));
+        let listed = r.list_revisions(25);
+        assert_eq!((listed.len(), &listed[0]["verified"], &listed[0]["valid"]), (1, &json!(true), &json!(true)));
+        let mut edited = big.clone();
+        edited["days"][3]["slots"][11] = json!("S");
+        r.save(&checked(edited), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        r.restore(point["revisionId"].as_str().unwrap()).unwrap();
+        assert_eq!(content_hash(&r.load().unwrap().unwrap()), content_hash(&big));
+    }
+
+    #[test]
+    fn plain_points_from_older_builds_are_compressed_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = repo(dir.path());
+        r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        let bytes = fs::read(&r.file_path).unwrap();
+        let (plain, id) = plain_point(&r, &bytes, "bulk-edit", "2026-11-01T10-00-00-000Z");
+        // Damaged since it was written, and a legacy copy with no manifest: both left as they are.
+        let (damaged, _) = plain_point(&r, &bytes, "save", "2026-11-02T10-00-00-000Z");
+        fs::write(&damaged, b"{\"changed\":true}").unwrap();
+        let legacy = r.backups_path.join("revision-2026-11-03T10-00-00-000Z-legacy.json");
+        fs::write(&legacy, &bytes).unwrap();
+        r.build_index().unwrap();
+        let original = read_json(&manifest_path(&plain)).unwrap();
+
+        let (done, skip) = compact_all(&mut r);
+        assert_eq!(done, 1);
+        assert!(skip.contains(&damaged) && skip.contains(&legacy));
+        assert!(!plain.exists() && !manifest_path(&plain).exists(), "the plain copy and its record are gone");
+        let compressed = gzip_path(&plain);
+        assert_eq!(read_revision(&compressed).unwrap(), bytes);
+        let manifest = read_json(&manifest_path(&compressed)).unwrap();
+        for key in ["revisionId", "timestamp", "checksum", "fileSize", "reason", "protected", "summary"] {
+            assert_eq!(manifest[key], original[key], "{key} is kept");
+        }
+        assert_eq!((&manifest["revisionId"], &manifest["protected"]), (&json!(id), &json!(true)));
+        assert_eq!(manifest["encoding"], json!("gzip"));
+        assert!(damaged.exists() && legacy.exists());
+        // Listed once, verified, and it restores; the index points at the new file.
+        let listed: Vec<Value> = r.list_revisions(25).into_iter().filter(|v| v["revisionId"] == json!(id)).collect();
+        assert_eq!((listed.len(), &listed[0]["valid"]), (1, &json!(true)));
+        assert!(r.index.as_ref().unwrap().entries.iter().any(|e| e.path == compressed));
+        r.restore(&id).unwrap();
+        assert_eq!(content_hash(&r.load().unwrap().unwrap()), content_hash(&tracker()));
+        // Nothing left to do on the next start.
+        assert_eq!(compact_all(&mut r).0, 0);
+    }
+
+    #[test]
+    fn a_compression_cut_short_is_finished_or_started_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = repo(dir.path());
+        r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        let bytes = fs::read(&r.file_path).unwrap();
+
+        // 1. Cut short after the compressed copy was finished: listed once, and the plain one goes.
+        let (finished, id) = plain_point(&r, &bytes, "manual", "2026-11-01T10-00-00-000Z");
+        let mut manifest = read_json(&manifest_path(&finished)).unwrap();
+        fs::write(gzip_path(&finished), gzip(&bytes).unwrap()).unwrap();
+        manifest["encoding"] = json!("gzip");
+        fs::write(manifest_path(&gzip_path(&finished)), pretty_bytes(&manifest)).unwrap();
+        assert_eq!(r.list_revisions(25).iter().filter(|v| v["revisionId"] == json!(id)).count(), 1);
+        assert_eq!(r.backup_stats().0, 1);
+
+        // 2. Cut short while writing the compressed copy: no record yet, half a file.
+        let (half, _) = plain_point(&r, &bytes, "manual", "2026-11-02T10-00-00-000Z");
+        fs::write(gzip_path(&half), &gzip(&bytes).unwrap()[..20]).unwrap();
+
+        // 3. A compressed copy with a record that doesn't check out, next to a good plain point.
+        let (bad, _) = plain_point(&r, &bytes, "manual", "2026-11-03T10-00-00-000Z");
+        fs::write(gzip_path(&bad), b"not gzip").unwrap();
+        fs::write(manifest_path(&gzip_path(&bad)), pretty_bytes(&manifest)).unwrap();
+
+        let (done, skip) = compact_all(&mut r);
+        assert_eq!((done, skip.len()), (3, 0));
+        for plain in [&finished, &half, &bad] {
+            assert!(!plain.exists(), "{plain:?}");
+            assert_eq!(read_revision(&gzip_path(plain)).unwrap(), bytes, "{plain:?}");
+        }
+        assert_eq!(r.list_revisions(25).iter().filter(|v| v["valid"] == json!(true)).count(), 3);
     }
 }

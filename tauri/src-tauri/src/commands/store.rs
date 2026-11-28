@@ -158,6 +158,8 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
             if let (false, Some(stored)) = (import, current) {
                 fill_missing_days(stored, &mut payload);
             }
+            // Empty days ahead of today are the page's working space, not data (B-03).
+            integrity::drop_empty_days_after(&mut payload, &today_local());
             current.map(|current| {
                 let schema_of = |p: &Value| match p.get("schemaVersion") {
                     Some(v) if jsjson::truthy(Some(v)) => jsjson::to_number(Some(v)),
