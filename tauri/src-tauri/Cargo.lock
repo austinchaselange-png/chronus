@@ -543,6 +543,7 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "chrono",
+ "flate2",
  "gethostname",
  "keyring",
  "rand 0.8.8",

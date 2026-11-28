@@ -57,6 +57,34 @@ pub fn fill_missing_days(stored: &Value, payload: &mut Value) {
     days.sort_by(|a, b| day_date(a).cmp(day_date(b)));
 }
 
+/// Nothing in it: null, false, "", or a list or object of only those. A number (a mood of 0,
+/// say) is something.
+fn is_blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bool(b) => !b,
+        Value::String(s) => s.is_empty(),
+        Value::Array(items) => items.iter().all(is_blank),
+        Value::Object(map) => map.values().all(is_blank),
+        Value::Number(_) => false,
+    }
+}
+
+/// Removes the days after `today` that hold nothing (every field but the date is blank) and
+/// returns how many went. The page adds empty days ahead of today as it needs them (the
+/// Timeline 40 days, Range up to a year), and saving them made the tracker mostly padding
+/// (audit 2026-11-27, B-03). A missing day reads as an empty one everywhere, so nothing changes.
+pub fn drop_empty_days_after(payload: &mut Value, today: &str) -> usize {
+    let Some(Value::Array(days)) = payload.get_mut("days") else { return 0 };
+    let before = days.len();
+    days.retain(|day| {
+        let Value::Object(map) = day else { return true };
+        let future = matches!(map.get("date"), Some(Value::String(date)) if date.as_str() > today);
+        !(future && map.iter().all(|(key, value)| key == "date" || is_blank(value)))
+    });
+    before - days.len()
+}
+
 fn valid_color(value: &Value) -> bool {
     let s = js_string(value);
     s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
@@ -947,12 +975,29 @@ pub fn now_iso() -> String {
     chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
 }
 
+/// The tracker as Chronus writes it: compact, as `JSON.stringify` writes it (audit
+/// 2026-11-27, B-03). Pretty-printing put each of a day's 192 values on its own line and
+/// made the file 2.6 times bigger. Exports and conflict copies stay pretty, for people to read.
+pub fn compact_bytes(value: &Value) -> Vec<u8> {
+    let mut text = jsjson::stringify(value);
+    text.push('\n');
+    text.into_bytes()
+}
+
 /// Validates, writes to a temporary file, verifies the bytes on disk, renames
-/// over the target and verifies again.
+/// over the target and verifies again. The tracker itself is written compact.
 pub fn atomic_write_verified(path: &Path, payload: &Value) -> Result<WriteResult, String> {
+    write_verified(path, compact_bytes(payload))
+}
+
+/// [`atomic_write_verified`], pretty-printed: for exports and kept copies people may open.
+pub fn atomic_write_verified_pretty(path: &Path, payload: &Value) -> Result<WriteResult, String> {
+    write_verified(path, pretty_bytes(payload))
+}
+
+fn write_verified(path: &Path, bytes: Vec<u8>) -> Result<WriteResult, String> {
     // Validated once, on the bytes that will be written (a JSON round trip of a valid
     // tracker is the same tracker, so checking the payload first as well only cost time).
-    let bytes = pretty_bytes(payload);
     let reparsed: Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("Serialized tracker data failed validation: {e}"))?;
     let serialized_validation = validate_payload(&reparsed);
@@ -1154,5 +1199,73 @@ mod secondary_change_tests {
         let c = compare_payloads(&days(Some("R"), 4), &days(None, 4));
         assert_eq!(c.secondary_removed, 8);
         assert!(!c.requires_confirmation);
+    }
+}
+
+#[cfg(test)]
+mod empty_day_tests {
+    use super::*;
+
+    fn day(date: &str) -> Value {
+        json!({ "date": date, "slots": vec![Value::Null; 48], "secondarySlots": vec![Value::Null; 48], "notes": vec![Value::Null; 48], "planned": vec![false; 48], "mood": null, "energy": null, "legacyMood": null })
+    }
+
+    fn dates(payload: &Value) -> Vec<&str> {
+        payload["days"].as_array().unwrap().iter().map(|d| d["date"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn only_empty_days_after_today_are_dropped() {
+        let mut planned = day("2026-12-03");
+        planned["planned"][20] = json!(true);
+        planned["slots"][20] = json!("S");
+        let mut neutral = day("2026-12-04");
+        neutral["mood"] = json!(0);
+        let mut unknown = day("2026-12-05");
+        unknown["futureField"] = json!("kept");
+        let mut blank_note = day("2026-12-06");
+        blank_note["notes"][3] = json!("");
+        blank_note["withSlots"] = json!(vec![Value::Null; 48]);
+        let mut payload = json!({ "days": [day("2026-11-20"), day("2026-11-28"), day("2026-11-29"), day("2026-12-01"), planned, neutral, unknown, blank_note, day("2027-10-24")] });
+        assert_eq!(drop_empty_days_after(&mut payload, "2026-11-28"), 4);
+        assert_eq!(
+            dates(&payload),
+            ["2026-11-20", "2026-11-28", "2026-12-03", "2026-12-04", "2026-12-05"],
+            "past and today's empty days stay; a plan, a mood of 0 or an unknown field keeps a day"
+        );
+    }
+
+    #[test]
+    fn dropping_the_padding_is_not_a_change() {
+        // The first save after updating removes the padding: it must not ask for confirmation
+        // or count as a bulk edit (which would protect a recovery point).
+        let categories = json!([{ "code": "S", "name": "Sleep", "group": "Sleep", "color": "#1155cc" }]);
+        let mut logged = day("2026-11-27");
+        logged["slots"][4] = json!("S");
+        let padded: Vec<Value> = std::iter::once(logged)
+            .chain((1..=300).map(|i| day(&format!("2027-{:02}-{:02}", 1 + i / 28 % 12, 1 + i % 28))))
+            .collect();
+        let before = json!({ "schemaVersion": 7, "categories": categories, "days": padded });
+        let mut after = before.clone();
+        assert!(drop_empty_days_after(&mut after, "2026-11-28") > 250);
+        let c = compare_payloads(&before, &after);
+        assert_eq!((c.changed_values, c.affected_dates, c.requires_confirmation), (0, 0, false));
+        assert!(validate_payload(&after).valid);
+    }
+
+    #[test]
+    fn the_tracker_is_written_compact_and_exports_stay_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = json!({ "schemaVersion": 7, "categories": [], "days": [day("2026-11-27")] });
+        let tracker = dir.path().join("time-tracker.json");
+        let export = dir.path().join("export.json");
+        atomic_write_verified(&tracker, &payload).unwrap();
+        atomic_write_verified_pretty(&export, &payload).unwrap();
+        let (compact, pretty) = (fs::read(&tracker).unwrap(), fs::read(&export).unwrap());
+        assert_eq!(compact, compact_bytes(&payload));
+        assert_eq!(compact.iter().filter(|b| **b == b'\n').count(), 1, "one line");
+        assert!(compact.len() * 2 < pretty.len());
+        let parsed: Value = serde_json::from_slice(&compact).unwrap();
+        assert_eq!(parsed, payload);
     }
 }

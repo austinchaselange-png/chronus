@@ -10,7 +10,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ui = path.join(__dirname, '../ui');
-const { functionSource, callSource } = require('./source.cjs');
+const { read, functionSource, callSource, blockSource } = require('./source.cjs');
 
 function loadBridge() {
   const listeners = {},
@@ -103,4 +103,82 @@ test('Rust handles session end and other exits through the same handshake', () =
   assert.match(session, /WM_QUERYENDSESSION/);
   assert.match(session, /WM_ENDSESSION/);
   assert.match(session, /"app:prepare-close"/);
+});
+
+// The close pushes as the page really runs them: app.js's saveBeforeSessionEnd and
+// flushDriveBeforeClose, with sync-extras.js's folder-sync wrapper on top, on a fake clock.
+// `drive` and `folder` say how long each push takes in ms (null: that sync is off;
+// Infinity: the push never finishes).
+async function sessionEnd({ saveMs = 0, drive = null, folder = null, quit = false }) {
+  let now = 0;
+  const timers = [];
+  const after = ms => new Promise(resolve => (Number.isFinite(ms) ? timers.push({ at: now + ms, resolve }) : null));
+  let answeredAt = null;
+  const context = {
+    Date: { now: () => now },
+    setTimeout: (fn, ms) => timers.push({ at: now + ms, resolve: fn }),
+    Promise,
+    document: { querySelectorAll: () => [] },
+    commitActiveNote() {},
+    setSaveState() {},
+    saveNow: () => after(saveMs).then(() => true),
+    Drive: { sync: () => after(drive) },
+    driveStatus: drive === null ? { connected: false } : { connected: true, autoSync: true },
+    beta: () => folder !== null,
+    status: { folder: 'G:/My Drive/Chronus', conflict: false },
+    run: () => after(folder),
+    Storage: {
+      completeClose: async () => {
+        answeredAt = now;
+      },
+    },
+  };
+  vm.createContext(context);
+  const app = read('app.js');
+  vm.runInContext(
+    [
+      functionSource(app, 'flushDriveBeforeClose'),
+      functionSource(app, 'saveBeforeSessionEnd'),
+      blockSource(read('sync-extras.js'), "if (typeof flushDriveBeforeClose === 'function') {"),
+    ].join('\n'),
+    context,
+  );
+  let done = false;
+  const started = quit
+    ? vm.runInContext('flushDriveBeforeClose()', context).then(() => (answeredAt = now))
+    : vm.runInContext('saveBeforeSessionEnd()', context);
+  started.then(() => (done = true));
+  for (let guard = 0; guard < 100; guard++) {
+    await new Promise(resolve => setImmediate(resolve));
+    if (done) break;
+    timers.sort((a, b) => a.at - b.at);
+    const next = timers.shift();
+    if (!next) break;
+    now = next.at;
+    next.resolve();
+  }
+  return answeredAt;
+}
+
+// Windows waits 4.5 s (SESSION_END_WAIT in session_end.rs), counted from a moment slightly
+// after the page was asked.
+const WINDOWS_WAIT_MS = 4500;
+
+test('with folder sync on, the page answers a session end before Windows stops waiting (B-01)', async () => {
+  assert.ok((await sessionEnd({ folder: Infinity })) < WINDOWS_WAIT_MS, 'a folder push that hangs');
+  assert.ok((await sessionEnd({ drive: Infinity, folder: Infinity })) < WINDOWS_WAIT_MS, 'Drive and folder both hang');
+  assert.ok((await sessionEnd({ saveMs: 1500, folder: Infinity })) < WINDOWS_WAIT_MS, 'a slow save leaves less time');
+});
+
+test('a quick folder push still runs at session end, and the save is never cut short', async () => {
+  assert.equal(await sessionEnd({ folder: 300 }), 300);
+  assert.equal(await sessionEnd({ drive: 500, folder: 300 }), 800);
+  // A save slower than the whole budget is waited for; only the pushes are skipped.
+  assert.equal(await sessionEnd({ saveMs: 4000, folder: 300 }), 4000);
+});
+
+test('Quit gives both pushes one 8 s budget, not 8 s each', async () => {
+  assert.equal(await sessionEnd({ quit: true, drive: Infinity, folder: Infinity }), 8000);
+  assert.equal(await sessionEnd({ quit: true, drive: 2000, folder: Infinity }), 8000);
+  assert.equal(await sessionEnd({ quit: true, drive: 2000, folder: 1000 }), 3000);
 });

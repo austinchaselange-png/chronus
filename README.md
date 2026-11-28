@@ -40,7 +40,8 @@ Chronus is built so that the one file holding your history is never lost or half
 - **No stale overwrites.** Each save carries the generation it was based on. A save made
   before a sync brought in newer data is refused instead of undoing it.
 - **Recovery points.** A checksummed copy is taken before imports, restores and activity
-  changes. Clean-up never deletes the last good copy.
+  changes. Each is stored compressed (`.json.gz`, about a hundredth of the tracker's size).
+  Clean-up never deletes the last good copy.
 - **Failed saves retry.** If Windows signs out or shuts down, pending edits are saved
   before the app exits.
 
@@ -75,7 +76,7 @@ flowchart LR
   time. It opens on recent days and loads older history in the background, so start-up
   stays near 1.5 s with five years of data.
 - **Tests:**
-  - 123 JavaScript unit tests and 146 Rust tests, plus ESLint, Prettier, rustfmt and clippy
+  - 126 JavaScript unit tests and 153 Rust tests, plus ESLint, Prettier, rustfmt and clippy
   - a headless smoke test that visits every page and Settings tab in both themes and checks
     accessible names and Windows High Contrast
   - end-to-end checks that drive the real app with mouse and keyboard and simulate a

@@ -113,14 +113,18 @@
     if (beta('folderSync')) schedule(4000);
   });
 
-  // Before quitting, after Drive's push: copy this computer's edits to the folder (8 s cap).
+  // Before quitting, after Drive's push: copy this computer's edits to the folder. Both
+  // share the caller's budget. At sign-out Windows waits only seconds, and this used to
+  // take a fresh 8 s for each push, so the page never answered (audit 2026-11-27, B-01).
   if (typeof flushDriveBeforeClose === 'function') {
     const drivePush = flushDriveBeforeClose;
-    flushDriveBeforeClose = async function () {
-      await drivePush();
-      if (beta('folderSync') && status?.folder && !status.conflict) {
+    flushDriveBeforeClose = async function (limitMs = 8000) {
+      const deadline = Date.now() + limitMs;
+      await drivePush(limitMs);
+      const left = deadline - Date.now();
+      if (left > 0 && beta('folderSync') && status?.folder && !status.conflict) {
         setSaveState('Syncing to the sync folder…');
-        await Promise.race([run({ pushOnly: true }), new Promise(resolve => setTimeout(resolve, 8000))]);
+        await Promise.race([run({ pushOnly: true }), new Promise(resolve => setTimeout(resolve, left))]);
       }
     };
   }
