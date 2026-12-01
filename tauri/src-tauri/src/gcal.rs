@@ -10,6 +10,7 @@
 //! The last events seen are kept in `calendar-cache.json` so the panel opens
 //! instantly and works offline; disconnecting deletes it.
 
+use crate::time::{self, Timestamp};
 use crate::LockExt;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
@@ -406,7 +407,7 @@ fn write_atomic(path: &Path, body: &[u8]) -> std::io::Result<()> {
 }
 
 fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    crate::time::now_ms()
 }
 
 fn str_of(v: &Value) -> Option<String> {
@@ -454,20 +455,19 @@ fn parse_event(calendar: &CalendarInfo, item: &Value) -> Option<CalEvent> {
     })
 }
 
-fn bounds(e: &CalEvent) -> Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
-    let parse = |s: &str| -> Option<chrono::DateTime<chrono::Utc>> {
+fn bounds(e: &CalEvent) -> Option<(Timestamp, Timestamp)> {
+    let parse = |s: &str| -> Option<Timestamp> {
         if e.all_day {
-            let d = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()?;
-            Some(d.and_hms_opt(0, 0, 0)?.and_utc())
+            time::utc_midnight(time::parse_ymd(s)?)
         } else {
-            chrono::DateTime::parse_from_rfc3339(s).ok().map(|d| d.with_timezone(&chrono::Utc))
+            time::parse_rfc3339(s)
         }
     };
     Some((parse(&e.start)?, parse(&e.end)?))
 }
 
-fn overlaps(e: &CalEvent, min: chrono::DateTime<chrono::Utc>, max: chrono::DateTime<chrono::Utc>) -> bool {
-    let slack = if e.all_day { chrono::Duration::days(1) } else { chrono::Duration::zero() };
+fn overlaps(e: &CalEvent, min: Timestamp, max: Timestamp) -> bool {
+    let slack = if e.all_day { time::days(1) } else { time::SignedDuration::ZERO };
     bounds(e).is_some_and(|(s, en)| s - slack < max && en + slack > min)
 }
 
@@ -899,13 +899,9 @@ impl GCal {
     // ---------- events ----------
 
     pub fn events(&self, time_min: String, time_max: String) -> Res<EventsResult> {
-        let min = chrono::DateTime::parse_from_rfc3339(&time_min)
-            .map_err(|_| err("invalid", "Bad start time."))?
-            .with_timezone(&chrono::Utc);
-        let max = chrono::DateTime::parse_from_rfc3339(&time_max)
-            .map_err(|_| err("invalid", "Bad end time."))?
-            .with_timezone(&chrono::Utc);
-        if max <= min || max - min > chrono::Duration::days(400) {
+        let min = time::parse_rfc3339(&time_min).ok_or_else(|| err("invalid", "Bad start time."))?;
+        let max = time::parse_rfc3339(&time_max).ok_or_else(|| err("invalid", "Bad end time."))?;
+        if max <= min || max.duration_since(min) > time::days(400) {
             return Err(err("invalid", "That date range is too long."));
         }
         let fresh = self.fetch_events(min, max);
@@ -933,12 +929,7 @@ impl GCal {
         }
     }
 
-    fn cached_events(
-        &self,
-        calendars: &HashSet<String>,
-        min: chrono::DateTime<chrono::Utc>,
-        max: chrono::DateTime<chrono::Utc>,
-    ) -> Vec<CalEvent> {
+    fn cached_events(&self, calendars: &HashSet<String>, min: Timestamp, max: Timestamp) -> Vec<CalEvent> {
         self.with_cache(|c| {
             c.events
                 .values()
@@ -950,11 +941,7 @@ impl GCal {
 
     /// Fresh events, plus the first error if some (not all) calendars failed.
     /// Failed calendars keep their cached events, so nothing vanishes because of one bad request.
-    fn fetch_events(
-        &self,
-        min: chrono::DateTime<chrono::Utc>,
-        max: chrono::DateTime<chrono::Utc>,
-    ) -> Res<(Vec<CalEvent>, Option<Value>)> {
+    fn fetch_events(&self, min: Timestamp, max: Timestamp) -> Res<(Vec<CalEvent>, Option<Value>)> {
         match self.fetch_events_once(min, max) {
             // A 401 means the cached access token no longer works, not that the account is gone:
             // refresh it and try once more before asking to connect again.
@@ -966,11 +953,7 @@ impl GCal {
         }
     }
 
-    fn fetch_events_once(
-        &self,
-        min: chrono::DateTime<chrono::Utc>,
-        max: chrono::DateTime<chrono::Utc>,
-    ) -> Res<(Vec<CalEvent>, Option<Value>)> {
+    fn fetch_events_once(&self, min: Timestamp, max: Timestamp) -> Res<(Vec<CalEvent>, Option<Value>)> {
         let gen = self.account_gen.load(Ordering::Acquire);
         let token = self.token()?;
         let calendars = {
@@ -982,8 +965,8 @@ impl GCal {
             }
         };
         let visible: Vec<&CalendarInfo> = calendars.iter().filter(|c| c.visible).collect();
-        let tmin = min.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let tmax = max.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let tmin = time::rfc3339_secs(min);
+        let tmax = time::rfc3339_secs(max);
         // A few workers share the calendars; the gate caps requests across all months.
         let next = AtomicUsize::new(0);
         let results: Mutex<Vec<(usize, Res<Vec<CalEvent>>)>> = Mutex::new(Vec::with_capacity(visible.len()));
@@ -1031,13 +1014,13 @@ impl GCal {
     fn store_events(
         &self,
         gen: u64,
-        min: chrono::DateTime<chrono::Utc>,
-        max: chrono::DateTime<chrono::Utc>,
+        min: Timestamp,
+        max: Timestamp,
         events: &[CalEvent],
         calendars: &[String],
     ) -> Res<()> {
-        let now = chrono::Utc::now();
-        let horizon = chrono::Duration::days(CACHE_DAYS);
+        let now = Timestamp::now();
+        let horizon = time::days(CACHE_DAYS);
         self.with_cache_if(gen, |c| {
             c.events.retain(|_, e| {
                 !(calendars.contains(&e.calendar_id) && overlaps(e, min, max))
@@ -1238,8 +1221,8 @@ mod tests {
             id: "e".into(),
             calendar_id: "work".into(),
             title: "Old account".into(),
-            start: chrono::Utc::now().to_rfc3339(),
-            end: (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339(),
+            start: Timestamp::now().to_string(),
+            end: (Timestamp::now() + time::SignedDuration::from_hours(1)).to_string(),
             all_day: false,
             location: None,
             description: None,
@@ -1252,7 +1235,7 @@ mod tests {
             organizer: None,
             attendees: 0,
         };
-        let (lo, hi) = (chrono::Utc::now() - chrono::Duration::days(1), chrono::Utc::now() + chrono::Duration::days(1));
+        let (lo, hi) = (Timestamp::now() - time::days(1), Timestamp::now() + time::days(1));
         // Signed out while that fetch was running.
         g.new_account_gen();
         assert!(g.store_events(old, lo, hi, &[ev], &["work".into()]).is_err());
@@ -1270,7 +1253,7 @@ mod tests {
     fn a_failed_calendar_keeps_its_cached_events() {
         let dir = std::env::temp_dir().join(format!("chrono-gcal-test-{}", new_id()));
         let g = GCal::new(dir.clone());
-        let start = chrono::Utc::now().format("%Y-%m-%dT09:00:00Z").to_string();
+        let start = Timestamp::now().strftime("%Y-%m-%dT09:00:00Z").to_string();
         let ev = |cal: &str, id: &str| CalEvent {
             id: id.into(),
             calendar_id: cal.into(),
@@ -1290,7 +1273,7 @@ mod tests {
             attendees: 0,
         };
         let (keep, gone) = (ev("work", "standup"), ev("home", "old"));
-        let (lo, hi) = (chrono::Utc::now() - chrono::Duration::days(1), chrono::Utc::now() + chrono::Duration::days(1));
+        let (lo, hi) = (Timestamp::now() - time::days(1), Timestamp::now() + time::days(1));
         let gen = g.account_gen.load(Ordering::Acquire);
         g.store_events(gen, lo, hi, &[keep.clone(), gone], &["work".into(), "home".into()]).unwrap();
         g.store_events(gen, lo, hi, &[], &["home".into()]).unwrap();

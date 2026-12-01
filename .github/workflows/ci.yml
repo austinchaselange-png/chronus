@@ -4,19 +4,23 @@ on:
   push:
   pull_request:
 
+# Third-party actions are pinned to a commit, and cargo-audit to a version, so a bad
+# release of any of them can't run here with the repository's token (audit 2026-11-27, B-13).
+# To update one, take the commit its new release tag points at.
+
 jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             tauri/src-tauri
@@ -52,8 +56,21 @@ jobs:
         run: cargo clippy --manifest-path tauri/src-tauri/Cargo.toml --all-targets --features parity-tool -- -D warnings
       - name: UI smoke test (headless Edge, sample data)
         run: npm run smoke
+      # Unmaintained and unsound crates fail the build too (B-12). The ignored advisories are
+      # for crates only built on Linux (cargo tree --target x86_64-pc-windows-msvc has none).
+      # chrono (RUSTSEC-2026-0543) is gone from Chronus's code (src/time.rs, things-cloud's
+      # dates.rs use jiff). It stays in the app's Cargo.lock only as an optional dependency of
+      # serde_with (through tauri-utils) with that feature off, so it is never compiled; the
+      # first step fails if anything compiles it again.
       - name: Dependency advisories
         shell: bash
         run: |
-          cargo install cargo-audit --locked
-          cd tauri/src-tauri && cargo audit
+          if cargo tree --manifest-path tauri/src-tauri/Cargo.toml -i chrono --target all -e all 2>/dev/null | grep -q chrono; then
+            echo "chrono is compiled again: see audit 2026-11-27, B-12"; exit 1
+          fi
+          cargo install cargo-audit --version 0.23.0 --locked
+          linux_only="--ignore RUSTSEC-2024-0370 --ignore RUSTSEC-2026-0370 --ignore RUSTSEC-2026-0371 --ignore RUSTSEC-2026-0372 --ignore RUSTSEC-2024-0429"
+          (cd tauri/src-tauri && cargo audit --deny warnings $linux_only --ignore RUSTSEC-2026-0543)
+          for crate in tauri/crates/things-cloud tauri/crates/things-sync; do
+            (cd "$crate" && cargo audit --deny warnings $linux_only)
+          done

@@ -14,9 +14,12 @@ pub const SLOT_COUNT: usize = 48;
 /// The page starts with recent days only, so it opens fast; the older days follow
 /// a moment later (`store_load_history`). Recent means from the first day of the
 /// previous month, which always covers the current week and month.
-pub fn load_from(today: chrono::NaiveDate) -> String {
-    use chrono::Datelike;
-    let (year, month) = if today.month() == 1 { (today.year() - 1, 12) } else { (today.year(), today.month() - 1) };
+pub fn load_from(today: crate::time::Date) -> String {
+    let (year, month) = if today.month() == 1 {
+        (i32::from(today.year()) - 1, 12)
+    } else {
+        (i32::from(today.year()), i32::from(today.month()) - 1)
+    };
     format!("{year:04}-{month:02}-01")
 }
 
@@ -102,7 +105,7 @@ pub fn valid_date(value: Option<&Value>) -> bool {
     }
     let (y, m, d) =
         (s[0..4].parse::<i32>().unwrap(), s[5..7].parse::<u32>().unwrap(), s[8..10].parse::<u32>().unwrap());
-    chrono::NaiveDate::from_ymd_opt(y, m, d).is_some()
+    crate::time::ymd_valid(y, m, d)
 }
 
 fn valid_time(value: &Value) -> bool {
@@ -280,6 +283,21 @@ pub fn validate_payload(payload: &Value) -> Validation {
         }
     }
 
+    // Day tag definitions (1.2): each needs an id; a tag's name and colour are only text.
+    match root.get("dayTags") {
+        None => {}
+        Some(Value::Array(tags)) => {
+            for (i, tag) in tags.iter().enumerate() {
+                if !tag.get("id").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s.len() <= 64) {
+                    errors.push(format!("Day tag {} has no valid id.", i + 1));
+                }
+                if matches!(tag.get("color"), Some(v) if !valid_color(v)) {
+                    errors.push(format!("Day tag {} has an invalid color.", i + 1));
+                }
+            }
+        }
+        Some(_) => errors.push("The day tag list is invalid.".into()),
+    }
     let mut dates: HashSet<String> = HashSet::new();
     for (day_index, day) in days.into_iter().flatten().enumerate() {
         let date = day.get("date");
@@ -308,6 +326,14 @@ pub fn validate_payload(payload: &Value) -> Validation {
                 Some(Value::Array(_)) => {}
                 Some(_) => errors.push(format!("{label} has an invalid {key} list.")),
             }
+        }
+        // Day tags (1.2): a short list of tag ids, such as ["sick"].
+        match day_map.get("tags") {
+            None => {}
+            Some(Value::Array(tags))
+                if tags.len() <= 20
+                    && tags.iter().all(|t| t.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 64)) => {}
+            Some(_) => errors.push(format!("{label} has an invalid tag list.")),
         }
         let list = |key: &str| match day_map.get(key) {
             Some(Value::Array(items)) => items.as_slice(),
@@ -825,7 +851,7 @@ pub struct RevisionTime<'a> {
 }
 
 pub fn parse_timestamp_ms(value: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(value).ok().map(|d| d.timestamp_millis())
+    crate::time::parse_rfc3339(value).map(|t| t.as_millisecond())
 }
 
 /// `retainedRevisionIds`: everything from the last hour, then the newest point
@@ -912,11 +938,61 @@ pub fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Renames `from` over `to` and returns only once the rename itself is on disk. A plain
+/// `fs::rename` isn't flushed on Windows, so a power cut seconds after a save could bring
+/// back the previous file (audit 2026-11-27, B-05). MOVEFILE_WRITE_THROUGH waits for it.
+#[cfg(windows)]
+pub fn rename_durable(from: &Path, to: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (from_w, to_w) = (wide(from), wide(to));
+    // SAFETY: two NUL-terminated wide strings that live for the call.
+    let ok = unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+
+/// [`rename_durable`] elsewhere: rename, then flush the folder that holds the name.
+#[cfg(not(windows))]
+pub fn rename_durable(from: &Path, to: &Path) -> Result<(), String> {
+    fs::rename(from, to).map_err(|e| e.to_string())?;
+    if let Some(dir) = to.parent() {
+        fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Removes `<name>.tmp-*` files in `dir` older than `max_age`: temp files a write cut short
+/// left behind. Folder sync writes its temp file inside the synced folder, where Drive for
+/// desktop could upload it and nothing else would remove it (audit 2026-11-27, B-08).
+pub fn remove_stale_temps(dir: &Path, name: &str, max_age: std::time::Duration) -> usize {
+    let prefix = format!("{name}.tmp-");
+    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    let now = std::time::SystemTime::now();
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(|f| f.starts_with(&prefix)))
+        .filter(|entry| {
+            entry
+                .metadata()
+                .ok()
+                .filter(|m| m.is_file())
+                .and_then(|m| m.modified().ok())
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age >= max_age)
+        })
+        .filter(|entry| fs::remove_file(entry.path()).is_ok())
+        .count()
+}
+
 /// Writes a file so a crash or power cut leaves either the old file or the new
 /// one, never a half-written file: a unique temp file, flushed to disk, then renamed.
 pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let temporary = temp_path(path);
-    let result = write_durable(&temporary, bytes).and_then(|_| fs::rename(&temporary, path).map_err(|e| e.to_string()));
+    let result = write_durable(&temporary, bytes).and_then(|_| rename_durable(&temporary, path));
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
@@ -972,7 +1048,7 @@ pub struct WriteResult {
 }
 
 pub fn now_iso() -> String {
-    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+    crate::time::now_iso()
 }
 
 /// The tracker as Chronus writes it: compact, as `JSON.stringify` writes it (audit
@@ -1014,7 +1090,7 @@ fn write_verified(path: &Path, bytes: Vec<u8>) -> Result<WriteResult, String> {
         if jsjson::sha256_hex(&fs::read(&temporary).map_err(|e| e.to_string())?) != expected {
             return Err("Temporary tracker verification failed.".into());
         }
-        fs::rename(&temporary, path).map_err(|e| e.to_string())?;
+        rename_durable(&temporary, path)?;
         if jsjson::sha256_hex(&fs::read(path).map_err(|e| e.to_string())?) != expected {
             return Err("Saved tracker did not match the verified temporary file.".into());
         }
@@ -1069,8 +1145,8 @@ mod load_window_tests {
         json!({ "days": dates.iter().map(|d| json!({ "date": d, "slots": [code] })).collect::<Vec<_>>() })
     }
 
-    fn date(s: &str) -> chrono::NaiveDate {
-        chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    fn date(s: &str) -> crate::time::Date {
+        crate::time::parse_ymd(s).unwrap()
     }
 
     #[test]
@@ -1267,5 +1343,41 @@ mod empty_day_tests {
         assert!(compact.len() * 2 < pretty.len());
         let parsed: Value = serde_json::from_slice(&compact).unwrap();
         assert_eq!(parsed, payload);
+    }
+}
+
+#[cfg(test)]
+mod durable_file_tests {
+    use super::*;
+
+    #[test]
+    fn a_durable_rename_replaces_the_file() {
+        // B-05: the rename itself is flushed (MoveFileExW with MOVEFILE_WRITE_THROUGH).
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("new.json"), dir.path().join("tracker.json"));
+        fs::write(&to, b"old").unwrap();
+        fs::write(&from, b"new").unwrap();
+        rename_durable(&from, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"new");
+        assert!(!from.exists());
+        assert!(rename_durable(&from, &to).is_err(), "a missing source is an error, not a panic");
+    }
+
+    #[test]
+    fn stale_temp_files_go_and_everything_else_stays() {
+        // B-08: a push cut short leaves chronus-tracker.json.tmp-* in the synced folder.
+        let dir = tempfile::tempdir().unwrap();
+        let name = "chronus-tracker.json";
+        for file in
+            [name, "chronus-tracker.json.tmp-1-a", "chronus-tracker.json.tmp-2-b", "notes.txt", "other.json.tmp-3-c"]
+        {
+            fs::write(dir.path().join(file), b"x").unwrap();
+        }
+        assert_eq!(remove_stale_temps(dir.path(), name, std::time::Duration::from_secs(3600)), 0, "too new");
+        assert_eq!(remove_stale_temps(dir.path(), name, std::time::Duration::ZERO), 2);
+        let mut left: Vec<String> =
+            fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["chronus-tracker.json", "notes.txt", "other.json.tmp-3-c"]);
     }
 }

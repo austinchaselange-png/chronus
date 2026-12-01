@@ -76,16 +76,27 @@
       : core.periodDays(state, period);
   }
 
+  // A goal's hours per day: per week, month or year (1.2), weekly in older trackers.
+  const GOAL_PERIOD_DAYS = { day: 1, week: 7, month: 365.25 / 12, year: 365.25 };
+  const goalHours = goal => Number(goal?.hours ?? goal?.weeklyHours) || 0;
+  const goalRate = goal => goalHours(goal) / (GOAL_PERIOD_DAYS[goal?.period] || 7);
+
+  // Targets for `dayCount` days: each goal's rate per day times the days counted (days a
+  // tag leaves out aren't counted, so a sick day doesn't count against a goal).
   function groupGoalProgress(categories, goals, counts, dayCount) {
-    const scale = dayCount / 7;
     return (goals?.groupTargets || [])
-      .filter(goal => goal.weeklyHours > 0)
+      .filter(goal => goalHours(goal) > 0)
       .map(goal => {
         const codes = categories
           .filter(category => category.group === goal.group && category.code !== 'X')
           .map(category => category.code);
         const actualHours = codes.reduce((total, code) => total + (counts[code] || 0) / 2, 0);
-        return { group: goal.group, actualHours, targetHours: goal.weeklyHours * scale };
+        return {
+          group: goal.group,
+          actualHours,
+          targetHours: goalRate(goal) * dayCount,
+          period: goal.period || 'week',
+        };
       });
   }
 
@@ -140,8 +151,11 @@
     };
   }
 
-  function dashboard(core, inputDays, categories, goals, accent, now = new Date()) {
-    const days = core.realizedDays(inputDays, now).filter(day => day.date <= core.localDateKey(now));
+  // `excluded`: dates a day tag leaves out of averages, goals and streaks (Core.excludedDates).
+  function dashboard(core, inputDays, categories, goals, accent, now = new Date(), excluded = new Set()) {
+    const today = core.localDateKey(now);
+    const days = core.realizedDays(inputDays, now).filter(day => day.date <= today && !excluded.has(day.date));
+    const left = inputDays.filter(day => day.date <= today && excluded.has(day.date));
     const counts = core.counts(days);
     const hours = core.hours(days);
     const loggedDays = days.filter(day => core.completion(day).slots > 0);
@@ -216,7 +230,8 @@
       focus,
       sleepHours,
       sleepHoursPerLoggedDay: sleepHours / (loggedDays.length || 1),
-      longestCompleteStreak: core.longestCompleteStreak(days),
+      longestCompleteStreak: core.longestCompleteStreak(days, excluded),
+      excludedDays: left.map(day => ({ date: day.date, tags: day.tags || [] })),
       averageMood,
       averageEnergy,
       moodEntries: moods.length,
@@ -287,6 +302,7 @@
   return {
     periodDays,
     groupGoalProgress,
+    goalRate,
     participation,
     dashboard,
     insights,

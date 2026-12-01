@@ -170,6 +170,8 @@
   const report = message => {
     invoke('renderer_log', { message: String(message) }).catch(() => {});
   };
+  // A step the page reached, for startup.log (the session-end save, C-01).
+  window.desktop.trace = message => invoke('renderer_log', { message: String(message), kind: 'trace' }).catch(() => {});
   window.addEventListener('error', event => report(event.message || event.error));
   window.addEventListener('unhandledrejection', event =>
     report((event.reason && (event.reason.stack || event.reason.message)) || event.reason),

@@ -1,8 +1,10 @@
 'use strict';
 
 // Quick Find (Ctrl+K): one search across pages, activities, notes, Upcoming
-// events, Things to-dos and Google Calendar events. Arrow keys move, Enter
-// opens, Esc closes. It only reads; choosing a result navigates.
+// events, Things to-dos and Google Calendar events, and (1.2) actions: log an activity now,
+// go to a date ("dec 3", "yesterday"), start the focus timer, export, sync, switch theme.
+// Arrow keys move, Enter runs, Esc closes. Searching only reads; an action runs only when
+// you choose it, through the same paths as its button.
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const esc = v =>
@@ -36,13 +38,117 @@
   let pop = null,
     results = [],
     active = 0;
+  const S = () => (typeof state !== 'undefined' && state?.days ? state : null);
+  const click = id => () => document.getElementById(id)?.click();
+  const nowSlot = () => {
+    const now = new Date();
+    return now.getHours() * 2 + (now.getMinutes() >= 30 ? 1 : 0);
+  };
+  const todayKey = () => (typeof localDateKey === 'function' ? localDateKey() : new Date().toISOString().slice(0, 10));
+  const shiftDay = (key, n) => {
+    const d = new Date(`${key}T12:00:00`);
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  /** The date a query names: today, yesterday, tomorrow, "dec 3", "12/3", "2026-12-03". */
+  function dateIn(query) {
+    const text = ` ${query.toLowerCase()} `,
+      today = todayKey();
+    if (/\btoday\b/.test(text)) return today;
+    if (/\byesterday\b/.test(text)) return shiftDay(today, -1);
+    if (/\btomorrow\b/.test(text)) return shiftDay(today, 1);
+    return window.ChronoNL?.explicitDate?.(text, today)?.date || null;
+  }
+  // Actions: `featured` ones show before you type. `when` hides one that doesn't apply.
+  function actions() {
+    const s = S(),
+      focus = window.ChronoQuickLog?.focus?.(),
+      appearance = s?.preferences?.appearance || 'system';
+    return [
+      {
+        title: 'Quick log…',
+        sub: 'Ctrl+Alt+L',
+        keywords: 'log time now',
+        featured: true,
+        run: () => window.ChronoQuickLog?.open?.(),
+      },
+      {
+        title: focus ? 'Stop focus timer' : 'Start focus timer…',
+        keywords: 'focus pomodoro timer',
+        featured: true,
+        when: () => document.getElementById('toggle-focus'),
+        run: click('toggle-focus'),
+      },
+      {
+        title: 'Go to today',
+        keywords: 'jump timeline now',
+        featured: true,
+        run: () => window.selectSlots?.(todayKey(), nowSlot(), nowSlot()),
+      },
+      { title: 'Export backup…', keywords: 'save copy json file', run: () => window.exportBackup?.() },
+      { title: 'Export CSV…', keywords: 'spreadsheet excel sheets', run: () => window.ChronoExtras?.exportCSV?.() },
+      {
+        title: 'Sync now',
+        keywords: 'google drive folder upload push pull',
+        run: () => {
+          window.runDriveSync?.({ interactive: true });
+          window.ChronoFolderSync?.run?.();
+        },
+      },
+      {
+        title: 'Create recovery point',
+        keywords: 'backup snapshot restore',
+        run: async () => {
+          await window.TimeTrackerStorage?.createRecoveryPoint?.();
+          window.toast?.('Protected recovery point created');
+        },
+      },
+      ...[
+        ['light', 'Light'],
+        ['dark', 'Dark'],
+        ['system', 'Automatic'],
+      ]
+        .filter(([value]) => value !== appearance)
+        .map(([value, label]) => ({
+          title: `Appearance: ${label}`,
+          keywords: 'theme mode dark light',
+          run: () => window.setPreference?.('appearance', value, { rerender: true }),
+        })),
+      { title: 'Toggle sidebar', sub: 'Ctrl+\\', keywords: 'hide show', run: click('sidebar-toggle') },
+      {
+        title: 'Toggle calendar panel',
+        keywords: 'google',
+        when: () => document.getElementById('toggle-calendar'),
+        run: click('toggle-calendar'),
+      },
+      {
+        title: 'Toggle Things panel',
+        keywords: 'todo to-do',
+        when: () => document.getElementById('toggle-things'),
+        run: click('toggle-things'),
+      },
+      {
+        title: 'Check for updates',
+        keywords: 'update version new',
+        run: () => window.ChronoUpdates?.check?.({ interactive: true }),
+      },
+      {
+        title: 'Open data folder',
+        keywords: 'files tracker appdata',
+        run: () => window.__TAURI__?.core.invoke('app_open_data_folder'),
+      },
+    ].filter(a => !a.when || a.when());
+  }
 
   const dayLabel = key =>
     new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
   const slotTime = i => {
     const h = Math.floor(i / 2),
       m = i % 2 ? '30' : '00';
-    return `${h % 12 || 12}:${m} ${h < 12 ? 'AM' : 'PM'}`;
+    return (
+      window.TimeTrackerCore?.clockText ||
+      (n => `${Math.floor(n / 60) % 12 || 12}:${String(n % 60).padStart(2, '0')} ${n % 1440 < 720 ? 'AM' : 'PM'}`)
+    )(h * 60 + Number(m));
   };
 
   function search(q) {
@@ -56,13 +162,38 @@
         .includes(query);
     for (const [view, name] of PAGES)
       if (hit(name)) out.push({ kind: 'Page', title: name, run: () => window.switchView?.(view) });
+    for (const a of actions())
+      if (query ? hit(`${a.title} ${a.keywords || ''}`) : a.featured)
+        out.push({ kind: 'Action', title: a.title, sub: a.sub, run: a.run });
+    const date = query ? dateIn(query) : null;
+    if (date)
+      out.unshift({
+        kind: 'Action',
+        title: `Go to ${dayLabel(date)}`,
+        sub: 'On the Timeline',
+        run: () =>
+          window.selectSlots?.(date, date === todayKey() ? nowSlot() : 16, date === todayKey() ? nowSlot() : 16),
+      });
     for (const [tab, name] of SETTINGS)
       if (query && hit(`settings ${name}`))
         out.push({ kind: 'Settings', title: `Settings › ${name}`, run: () => window.openSettings?.(tab) });
-    if (!query) return out.slice(0, 9);
+    if (!query) return out.slice(0, 12);
     if (s) {
       for (const c of s.categories.filter(c => c.active && c.code !== 'X'))
-        if (hit(c.name) || c.code.toLowerCase() === query)
+        if (hit(c.name) || c.code.toLowerCase() === query) {
+          // Log it for this half-hour, like the tray's "Log This Half-Hour As" (1.2).
+          out.push({
+            kind: 'Action',
+            title: `Log ${c.name} now`,
+            sub: 'This half-hour',
+            color: c.color,
+            run: async () => {
+              if (await window.selectSlots?.(todayKey(), nowSlot(), nowSlot())) {
+                window.assignSelection?.(c.code);
+                window.toast?.(`Logged ${c.name}`);
+              }
+            },
+          });
           out.push({
             kind: 'Activity',
             title: c.name,
@@ -70,6 +201,7 @@
             color: c.color,
             run: () => window.switchView?.('analysis'),
           });
+        }
       // Notes, newest first
       let notes = 0;
       for (let d = s.days.length - 1; d >= 0 && notes < 12; d--) {
@@ -121,6 +253,7 @@
                   day: 'numeric',
                   hour: 'numeric',
                   minute: '2-digit',
+                  ...(window.TimeTrackerCore?.hourCycle?.() || {}),
                 })) + (e.location ? ` · ${e.location}` : ''),
           color: e.color,
           run: () => window.ChronoCalendar?.show?.(e),
@@ -162,7 +295,7 @@
     }
     pop = document.createElement('div');
     pop.className = 'qf-backdrop';
-    pop.innerHTML = `<div class="qf" role="dialog" aria-label="Quick Find"><div class="qf-field"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.4 10.4 3.4 3.4"/></svg><input id="qf-input" placeholder="Find pages, activities, notes, to-dos and events" autocomplete="off" spellcheck="false" aria-label="Quick Find"><kbd>Esc</kbd></div><div class="qf-list" role="listbox"></div></div>`;
+    pop.innerHTML = `<div class="qf" role="dialog" aria-label="Quick Find"><div class="qf-field"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.4 10.4 3.4 3.4"/></svg><input id="qf-input" placeholder="Find or do anything: pages, activities, notes, dates, actions" autocomplete="off" spellcheck="false" aria-label="Quick Find"><kbd>Esc</kbd></div><div class="qf-list" role="listbox"></div></div>`;
     document.body.appendChild(pop);
     const input = $('#qf-input', pop);
     input.addEventListener('input', update);

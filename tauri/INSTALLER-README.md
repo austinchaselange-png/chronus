@@ -168,19 +168,25 @@ Before public distribution:
 
 ## Updates
 
-Chronus has no update mechanism; nothing in the app checks for new versions. Today an
-update is: download the new installer and run it over the old copy.
+Chronus 1.2 updates itself (Settings › About › Updates, and Ctrl+K › Check for updates).
+It checks once a day if that's switched on, says when a newer version is ready, and installs
+only when you choose: it saves, runs this same NSIS installer in update mode (`/P /R
+/UPDATE`, which keeps shortcuts and never deletes data) and opens again.
 
-Recommended later, once signing exists:
-- Add `tauri-plugin-updater`. It downloads this same NSIS installer and runs it with
-  `/P /R /UPDATE`, which the template already handles (it keeps shortcuts and never
-  deletes data in update mode).
-- Updates must be signed with the updater's own key pair (separate from code signing), and
-  the public key goes into `tauri.conf.json`.
-- Host a small `latest.json` and the installers somewhere static, such as GitHub Releases
-  on a public repository.
-- Check at most once a day and ask before installing; never update silently while the
-  person is typing.
+- **Signed updates.** The updater installs only an installer signed with Chronus's update
+  key (separate from code signing), bound to its version (`requireSignedVersion`), so an
+  older release can't be passed off as a newer one. The public key is in
+  `tauri.conf.json` (`plugins.updater.pubkey`); the private key is in
+  `%USERPROFILE%\.tauri\chronus-updater.key`, never in the repository. Back it up: without
+  it, no further update can reach installed copies. It has no password; to add one, make a
+  new key with `cargo tauri signer generate -w <path> -p <password>`, put its public half
+  in `tauri.conf.json`, and set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when building.
+- **Releasing an update.** `build-installer.ps1` signs the installer with that key and
+  writes `latest.json` beside it in `tauri\dist\`. Upload the installer and `latest.json`
+  to a release. Chronus looks at `…/releases/latest/download/latest.json` of this repository
+  by default, which works only while the repository is public. Otherwise put both files on
+  any public https address and set it in Settings › About › Updates › Update address (or
+  pass `-UpdateBaseUrl` so `latest.json` points at the installer's real address).
 
 Data is safe across updates for the same reason as reinstalls: it is outside the program
 folder, and a newer data format is only ever written by the newer program (an older

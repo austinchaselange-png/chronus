@@ -16,6 +16,13 @@
 #   -BundleVersion V   (with -TestFlavor) give the installer another version number, to test
 #                      upgrading; the program inside is unchanged
 #   -SkipBuild         reuse the Chrono.exe already built (with -BundleVersion)
+#   -UpdateKey K       the private key that signs in-app updates (default:
+#                      %USERPROFILE%\.tauri\chronus-updater.key). With it, the installer's update
+#                      signature (.sig) and latest.json are written to tauri\dist\ too: upload
+#                      both and the installer to the release that -UpdateBaseUrl points at.
+#   -UpdateBaseUrl U   where the installer will be downloadable from (default: this repository's
+#                      GitHub release v<version>). latest.json names <U>/<installer file>.
+#   -UpdateNotes N     the release notes Settings > About > Updates shows
 #
 # Needs: Rust (stable, MSVC), and the Tauri CLI:  cargo install tauri-cli --version 2.12.3 --locked
 param(
@@ -24,7 +31,10 @@ param(
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
     [switch]$TestFlavor,
     [string]$BundleVersion = '',
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [string]$UpdateKey = (Join-Path $env:USERPROFILE '.tauri\chronus-updater.key'),
+    [string]$UpdateBaseUrl = '',
+    [string]$UpdateNotes = ''
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -119,6 +129,35 @@ $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
 Set-Content -Path "$out.sha256" -Value "$hash  $(Split-Path $out -Leaf)" -Encoding ascii
 $signature = Get-AuthenticodeSignature $out
 
+# ---- 4. in-app update: signature and latest.json (1.2) ----
+# The updater installs only what this key signed, bound to its version (requireSignedVersion
+# in tauri.conf.json), so an older release can't be passed off as a newer one.
+$updateManifest = $null
+if (-not $TestFlavor -and (Test-Path $UpdateKey)) {
+    Step 'Signing the installer for in-app updates...'
+    $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw $UpdateKey
+    if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = '' }
+    try { Run 'cargo' @('tauri', 'signer', 'sign', '--app-version', $version, $out) }
+    finally { Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue }
+    if (-not (Test-Path "$out.sig")) { Fail "Signing finished but $out.sig is missing." }
+    if (-not $UpdateBaseUrl) { $UpdateBaseUrl = "https://github.com/austinchaselange-png/chronus/releases/download/v$version" }
+    $updateManifest = Join-Path $dist 'latest.json'
+    $manifest = [ordered]@{
+        version   = $version
+        notes     = $(if ($UpdateNotes) { $UpdateNotes } else { "Chronus $version" })
+        pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        platforms = [ordered]@{
+            'windows-x86_64' = [ordered]@{
+                signature = (Get-Content -Raw "$out.sig").Trim()
+                url       = "$($UpdateBaseUrl.TrimEnd('/'))/$([Uri]::EscapeDataString((Split-Path $out -Leaf)))"
+            }
+        }
+    }
+    [IO.File]::WriteAllText($updateManifest, ($manifest | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+} elseif (-not $TestFlavor) {
+    Write-Host "No update key at $UpdateKey, so no latest.json: this build can't be offered as an in-app update." -ForegroundColor Yellow
+}
+
 Write-Host ''
 Write-Host "Installer : $out"
 Write-Host "Version   : $version$(if ($commit) { "  (commit $commit$(if ($dirty.Count -gt 0) { ' + uncommitted changes' }))" })"
@@ -129,5 +168,10 @@ if ($signature.Status -eq 'Valid') {
     Write-Host "Signed by : $($signature.SignerCertificate.Subject)"
 } else {
     Write-Host 'Signed    : NO. Windows SmartScreen will warn people who download it. See INSTALLER-README.md, "Signing".' -ForegroundColor Yellow
+}
+if ($updateManifest) {
+    Write-Host "Update    : $updateManifest (+ $(Split-Path "$out.sig" -Leaf))"
+    Write-Host '            Upload the installer and latest.json to a public release; Chronus checks'
+    Write-Host '            .../releases/latest/download/latest.json, or the address in Settings > About.'
 }
 if ($TestFlavor) { Write-Host 'This is the installer TEST build. Do not give it to anyone.' -ForegroundColor Yellow }

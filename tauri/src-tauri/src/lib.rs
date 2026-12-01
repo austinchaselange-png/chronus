@@ -23,7 +23,9 @@ pub mod platform;
 pub mod repository;
 pub mod session_end;
 pub mod snap_layouts;
+pub mod sync_crypto;
 pub mod things;
+pub mod time;
 pub mod tray;
 pub mod window_state;
 
@@ -53,6 +55,58 @@ const INITIAL_DATA: &str = include_str!("../../ui/data/initial-data.json");
 /// is whole between statements, so the data is still good; before this, one panic while
 /// the tracker's lock was held made every later save fail until Chronus restarted (audit
 /// 2026-11-24, A-05; release audit M-02). The poison is cleared, so it's handled once.
+/// What replaced the stored tracker from outside the page, so a refused save names it
+/// instead of always blaming Google Drive (audit 2026-11-27, B-07).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub(crate) enum ReplacedBy {
+    Unknown = 0,
+    GoogleDrive = 1,
+    SyncFolder = 2,
+    Restore = 3,
+}
+
+impl ReplacedBy {
+    fn from_u8(value: u8) -> Self {
+        match value {
+            1 => ReplacedBy::GoogleDrive,
+            2 => ReplacedBy::SyncFolder,
+            3 => ReplacedBy::Restore,
+            _ => ReplacedBy::Unknown,
+        }
+    }
+    /// "Chronus loaded newer data from …".
+    pub(crate) fn source(self) -> &'static str {
+        match self {
+            ReplacedBy::GoogleDrive => "Google Drive",
+            ReplacedBy::SyncFolder => "the sync folder",
+            ReplacedBy::Restore => "a recovery point you restored",
+            ReplacedBy::Unknown => "another copy",
+        }
+    }
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            ReplacedBy::GoogleDrive => "drive",
+            ReplacedBy::SyncFolder => "folder",
+            ReplacedBy::Restore => "restore",
+            ReplacedBy::Unknown => "other",
+        }
+    }
+}
+
+impl App {
+    /// The stored tracker was replaced from outside the page: returns the new generation.
+    pub(crate) fn replaced(&self, by: ReplacedBy) -> u64 {
+        self.replaced_by.store(by as u8, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+    /// The refusal for a save based on a tracker that was replaced since.
+    pub(crate) fn stale_save(&self) -> Value {
+        let by = ReplacedBy::from_u8(self.replaced_by.load(Ordering::SeqCst));
+        json!({ "cancelled": true, "stale": true, "source": by.key(), "message": format!("Chronus loaded newer data from {}, so that edit was not applied.", by.source()) })
+    }
+}
+
 pub(crate) trait LockExt<T> {
     fn lock_ok(&self) -> std::sync::MutexGuard<'_, T>;
 }
@@ -88,6 +142,9 @@ pub struct App {
     // Bumped whenever the stored tracker is replaced from outside the page (a
     // Drive pull). A save based on an older generation is refused.
     generation: AtomicU64,
+    /// What last replaced the stored tracker from outside the page (B-07), for the message
+    /// when a save based on the older one is refused: see [`ReplacedBy`].
+    replaced_by: std::sync::atomic::AtomicU8,
     drive: OnceLock<Arc<drive::DriveSync>>,
     close_approved: AtomicBool,
     close_pending: AtomicBool,
@@ -120,6 +177,7 @@ impl App {
                 "test".into(),
             ))),
             generation: AtomicU64::new(0),
+            replaced_by: std::sync::atomic::AtomicU8::new(0),
             drive: OnceLock::new(),
             close_approved: AtomicBool::new(false),
             close_pending: AtomicBool::new(false),
@@ -228,10 +286,9 @@ fn migrate_legacy_store(app: &App) -> Res<()> {
 
 fn prompt_for_recovery(app: &App, load_error: &str) -> Res<bool> {
     let mut repo = lock_repo(&app.repo);
-    let available: Vec<Value> =
-        repo.list_revisions(usize::MAX).into_iter().filter(|r| r["valid"] == json!(true)).collect();
+    let newest = repo.newest_valid_revision();
     let backups = app.backups_path();
-    let Some(latest) = available.first() else {
+    let Some(latest) = newest.as_ref() else {
         let choice = platform::message_box(
             0,
             Kind::Error,
@@ -388,6 +445,7 @@ pub fn run() {
         isolated,
         repo: Arc::new(Mutex::new(repo)),
         generation: AtomicU64::new(0),
+        replaced_by: std::sync::atomic::AtomicU8::new(0),
         drive: OnceLock::new(),
         close_approved: AtomicBool::new(false),
         close_pending: AtomicBool::new(false),
@@ -451,6 +509,9 @@ pub fn run() {
     }
     let result = builder
         .plugin(tauri_plugin_notification::init())
+        // In-app updates (1.2): only through app_update_check / app_update_install, so the page
+        // has no updater permission of its own (Settings › About › Updates).
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // Ctrl+Alt+L from anywhere: bring Chrono up with the quick-log box.
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -500,18 +561,19 @@ pub fn run() {
             });
             let bundled =
                 std::env::current_exe().ok().and_then(|exe| exe.parent().map(|p| p.join("google-oauth.json")));
-            let _ = app.drive.set(Arc::new(drive::DriveSync::new(
-                app.data_dir.clone(),
-                bundled,
-                env!("CARGO_PKG_VERSION").to_string(),
-                host,
-            )));
+            // One sync passphrase for both copies off this PC (Settings › Sync).
+            let crypto = Arc::new(sync_crypto::SyncCrypto::load(&app.data_dir));
+            tauri_app.manage(crypto.clone());
+            let _ = app.drive.set(Arc::new(
+                drive::DriveSync::new(app.data_dir.clone(), bundled, env!("CARGO_PKG_VERSION").to_string(), host)
+                    .with_crypto(crypto.clone()),
+            ));
             let folder_host = Arc::new(DriveHost {
                 handle: tauri_app.handle().clone(),
                 app: app.clone(),
                 remote: SyncRemote::Folder,
             });
-            tauri_app.manage(Arc::new(folder_sync::FolderSync::new(&app.data_dir, folder_host)));
+            tauri_app.manage(Arc::new(folder_sync::FolderSync::new(&app.data_dir, folder_host).with_crypto(crypto)));
             tauri_app.manage(activity_sense::Sense::start(app.data_dir.clone(), app.isolated));
             let loaded =
                 migrate_legacy_store(&app).and_then(|_| lock_repo(&app.repo).load().map(|_| ()).map_err(Into::into));
@@ -652,6 +714,9 @@ pub fn run() {
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
+            commands::sync::sync_health,
+            commands::sync::sync_encryption_status,
+            commands::sync::sync_encryption_set,
             commands::store::store_load,
             commands::store::store_load_state,
             commands::store::store_load_history,
@@ -730,6 +795,9 @@ pub fn run() {
             macrotrack::macro_usda_key,
             macrotrack::macro_open_app,
             commands::app::tray_set_recent,
+            commands::app::notify_actions,
+            commands::app::app_update_check,
+            commands::app::app_update_install,
             commands::files::save_png,
         ])
         .build(tauri::generate_context!());
@@ -835,5 +903,27 @@ t launch pid=30 x
         let (_, _, prev) = run(&format!("t launch pid=10 x\nt instance lock acquired\n{long}t launch pid=30 x\n"));
         assert!(prev.len() <= super::PREV_LOG_LIMIT);
         assert!(prev.starts_with("t ünïcode"));
+    }
+}
+
+#[cfg(test)]
+mod replaced_tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_save_names_what_replaced_the_tracker() {
+        // B-07: it always said Google Drive, even for folder sync and restores.
+        let app = App::for_tests();
+        for (by, said) in [
+            (ReplacedBy::SyncFolder, "the sync folder"),
+            (ReplacedBy::Restore, "a recovery point you restored"),
+            (ReplacedBy::GoogleDrive, "Google Drive"),
+        ] {
+            let before = app.generation.load(Ordering::SeqCst);
+            assert_eq!(app.replaced(by), before + 1);
+            let refusal = app.stale_save();
+            assert!(refusal["message"].as_str().unwrap().contains(said), "{refusal}");
+            assert_eq!(refusal["stale"], json!(true));
+        }
     }
 }

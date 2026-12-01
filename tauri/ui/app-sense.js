@@ -25,7 +25,11 @@
   const slotTime = i => {
     const h = Math.floor(i / 2),
       m = i % 2 ? '30' : '00';
-    return new Date(2000, 0, 1, h, Number(m)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return new Date(2000, 0, 1, h, Number(m)).toLocaleTimeString([], {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+    });
   };
   const cache = new Map(); // date -> { at, slots }
 

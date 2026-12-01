@@ -98,7 +98,52 @@
     'plan',
     'projects',
     'withSlots',
+    'tags',
   ]);
+  // 12- or 24-hour times everywhere (1.2): Settings › General › Time format. 'system' follows
+  // the clock in Windows' regional format.
+  let clock24 = null;
+  function uses24h() {
+    if (clock24 !== null) return clock24;
+    try {
+      const cycle = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle;
+      return cycle === 'h23' || cycle === 'h24';
+    } catch {
+      return false;
+    }
+  }
+  function setTimeFormat(format) {
+    clock24 = format === '24' ? true : format === '12' ? false : null;
+  }
+  /**
+   * Minutes after midnight as a clock time: "2:30 PM" or "14:30". `short`: "2:30p" or "14:30",
+   * for tight spaces. 1440 (the end of the day) reads as midnight.
+   */
+  function clockText(minutes, { short = false } = {}) {
+    const m = ((Math.round(minutes) % 1440) + 1440) % 1440,
+      h = Math.floor(m / 60),
+      mm = String(m % 60).padStart(2, '0');
+    if (uses24h()) return `${String(h).padStart(2, '0')}:${mm}`;
+    return short ? `${h % 12 || 12}:${mm}${h < 12 ? 'a' : 'p'}` : `${h % 12 || 12}:${mm} ${h < 12 ? 'AM' : 'PM'}`;
+  }
+  /** Options for toLocaleTimeString and friends, so a Date follows the same choice. */
+  const hourCycle = () => ({ hour12: !uses24h() });
+  /** A Date's time of day, in the chosen format. */
+  const timeText = date => date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', ...hourCycle() });
+  // Day tags (1.2): sick, travel and vacation days can be left out of averages, goals and
+  // streaks. A tracker without any gets these three; each can be renamed, recoloured or removed.
+  const DEFAULT_DAY_TAGS = [
+    { id: 'sick', name: 'Sick', color: '#ff6482', exclude: true },
+    { id: 'travel', name: 'Travel', color: '#64d2ff', exclude: true },
+    { id: 'vacation', name: 'Vacation', color: '#30d158', exclude: true },
+  ];
+  // Goals (1.2) can be per day, week, month or year; a goal's target for any span of days is
+  // its rate per day times the days counted.
+  const GOAL_PERIOD_DAYS = { day: 1, week: 7, month: 365.25 / 12, year: 365.25 };
+  const GOAL_MAX_HOURS = { day: 24, week: 168, month: 744, year: 8784 };
+  /** Hours a goal asks for per day. */
+  const goalRate = goal =>
+    (Number(goal?.hours ?? goal?.weeklyHours) || 0) / (GOAL_PERIOD_DAYS[goal?.period] || GOAL_PERIOD_DAYS.week);
   const arr = v => (Array.isArray(v) ? v : []),
     obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   // Local calendar date (YYYY-MM-DD); reports and the grid must agree on 'today'.
@@ -194,6 +239,9 @@
           ...(withSlots => (withSlots.some(Boolean) ? { withSlots } : {}))(
             Array.from({ length: SLOT_COUNT }, (_, i) => cleanWith(slots[i], arr(d.withSlots)[i], validCodes)),
           ),
+          ...(tags => (tags.length ? { tags } : {}))(
+            [...new Set(arr(d.tags).filter(t => typeof t === 'string' && t && t.length <= 64))].slice(0, 20),
+          ),
         };
       });
     s.days.sort((a, b) => a.date.localeCompare(b.date));
@@ -208,18 +256,29 @@
       s.goals.activityTargets = Array.isArray(s.goals.activityTargets)
         ? s.goals.activityTargets
             .filter(g => g && typeof g === 'object' && codes.has(String(g.code)))
-            .map(g => ({
-              code: String(g.code),
-              hours: Math.max(0, Math.min(168, Number(g.hours) || 0)),
-              period: g.period === 'day' ? 'day' : 'week',
-            }))
+            .map(g => {
+              const period = ['day', 'week', 'month', 'year'].includes(g.period) ? g.period : 'week';
+              return {
+                code: String(g.code),
+                hours: Math.max(0, Math.min(GOAL_MAX_HOURS[period], Number(g.hours) || 0)),
+                period,
+              };
+            })
         : [];
     }
     s.goals.groupTargets = Array.isArray(s.goals.groupTargets)
       ? s.goals.groupTargets
           .filter(g => g && typeof g === 'object' && availableGroups.includes(g.group))
-          .map(g => ({ group: g.group, weeklyHours: Math.max(0, Number(g.weeklyHours) || 0) }))
-      : legacyTargets;
+          .map(g => {
+            // `hours` per `period` (1.2). `weeklyHours` stays for older versions: a month's or
+            // year's goal as its weekly share, so they show something sensible.
+            const period = ['week', 'month', 'year'].includes(g.period) ? g.period : 'week';
+            const hours = Math.max(0, Math.min(GOAL_MAX_HOURS[period], Number(g.hours ?? g.weeklyHours) || 0));
+            const weeklyHours =
+              period === 'week' ? hours : Math.round(((hours * 7) / GOAL_PERIOD_DAYS[period]) * 10) / 10;
+            return { group: g.group, period, hours, weeklyHours };
+          })
+      : legacyTargets.map(g => ({ ...g, period: 'week', hours: g.weeklyHours }));
     s.preferences = { ...defaultPreferences, ...obj(s.preferences) };
     if (
       !HEX_COLOR.test(String(s.preferences.accent)) ||
@@ -291,7 +350,30 @@
     s.calendarRules = Array.isArray(s.calendarRules)
       ? s.calendarRules.filter(r => r && typeof r === 'object' && typeof r.match === 'string')
       : [];
+    s.dayTags = (Array.isArray(s.dayTags) ? s.dayTags : DEFAULT_DAY_TAGS)
+      .filter(t => t && typeof t === 'object' && typeof t.id === 'string' && t.id && t.id.length <= 64)
+      .map(t => ({
+        id: t.id,
+        name: String(t.name || t.id).slice(0, 40),
+        color: HEX_COLOR.test(String(t.color)) ? t.color : '#8e8e93',
+        exclude: t.exclude !== false,
+      }))
+      .filter((t, i, all) => all.findIndex(o => o.id === t.id) === i)
+      .slice(0, 30);
+    {
+      // A tag no longer defined comes off the days that had it.
+      const known = new Set(s.dayTags.map(t => t.id));
+      for (const d of s.days)
+        if (d.tags) {
+          d.tags = d.tags.filter(id => known.has(id));
+          if (!d.tags.length) delete d.tags;
+        }
+    }
     s.preferences.totalsStrip = s.preferences.totalsStrip !== false;
+    s.preferences.timeFormat = ['system', '12', '24'].includes(s.preferences.timeFormat)
+      ? s.preferences.timeFormat
+      : 'system';
+    setTimeFormat(s.preferences.timeFormat);
     s.preferences.calendarOnTimeline = s.preferences.calendarOnTimeline !== false;
     s.preferences.reminderHours = [0, 1, 2, 3].includes(Number(s.preferences.reminderHours))
       ? Number(s.preferences.reminderHours)
@@ -716,7 +798,21 @@
     return Array.from({ length: right - left + 1 }, (_, i) => `${date}|${left + i}`);
   }
   const sessionKeySet = sessionKeys;
-  function longestCompleteStreak(days) {
+  /** Dates whose tags say to leave them out of averages, goals and streaks (1.2). */
+  function excludedDates(state) {
+    const excluding = new Set((state?.dayTags || []).filter(t => t.exclude).map(t => t.id));
+    const out = new Set();
+    if (!excluding.size) return out;
+    for (const day of state.days || []) if (day.tags?.some(id => excluding.has(id))) out.add(day.date);
+    return out;
+  }
+  /** `days` without the ones a day tag leaves out. */
+  function withoutExcluded(state, days) {
+    const skip = excludedDates(state);
+    return skip.size ? days.filter(day => !skip.has(day.date)) : days;
+  }
+  // A day left out by a tag (excluded) neither breaks a streak nor counts toward it.
+  function longestCompleteStreak(days, excluded = new Set()) {
     let best = 0,
       run = 0,
       prev = null;
@@ -725,9 +821,16 @@
       d.setDate(d.getDate() + 1);
       return localDateKey(d);
     };
+    // The next date that counts: tagged days are stepped over.
+    const following = key => {
+      let k = next(key);
+      while (excluded.has(k)) k = next(k);
+      return k;
+    };
     for (const day of [...days].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
+      if (excluded.has(day.date)) continue;
       if (completion(day).ratio === 1) {
-        run = prev && next(prev) === day.date ? run + 1 : 1;
+        run = prev && following(prev) === day.date ? run + 1 : 1;
         prev = day.date;
         best = Math.max(best, run);
       } else {
@@ -780,6 +883,16 @@
     sessionKeys,
     sessionKeySet,
     longestCompleteStreak,
+    DEFAULT_DAY_TAGS,
+    GOAL_PERIOD_DAYS,
+    uses24h,
+    setTimeFormat,
+    clockText,
+    hourCycle,
+    timeText,
+    goalRate,
+    excludedDates,
+    withoutExcluded,
   };
   root.TimeTrackerCore = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

@@ -10,7 +10,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ui = path.join(__dirname, '../ui');
-const { read, functionSource, callSource, blockSource } = require('./source.cjs');
+const { read, functionSource, callSource } = require('./source.cjs');
 
 function loadBridge() {
   const listeners = {},
@@ -105,8 +105,8 @@ test('Rust handles session end and other exits through the same handshake', () =
   assert.match(session, /"app:prepare-close"/);
 });
 
-// The close pushes as the page really runs them: app.js's saveBeforeSessionEnd and
-// flushDriveBeforeClose, with sync-extras.js's folder-sync wrapper on top, on a fake clock.
+// The close as the page really runs it: app.js's saveBeforeSessionEnd and pushBeforeQuit,
+// with sync-extras.js's folder push registered on it, on a fake clock.
 // `drive` and `folder` say how long each push takes in ms (null: that sync is off;
 // Infinity: the push never finishes).
 async function sessionEnd({ saveMs = 0, drive = null, folder = null, quit = false }) {
@@ -114,6 +114,8 @@ async function sessionEnd({ saveMs = 0, drive = null, folder = null, quit = fals
   const timers = [];
   const after = ms => new Promise(resolve => (Number.isFinite(ms) ? timers.push({ at: now + ms, resolve }) : null));
   let answeredAt = null;
+  const saveMetadata = [],
+    traces = [];
   const context = {
     Date: { now: () => now },
     setTimeout: (fn, ms) => timers.push({ at: now + ms, resolve: fn }),
@@ -121,7 +123,10 @@ async function sessionEnd({ saveMs = 0, drive = null, folder = null, quit = fals
     document: { querySelectorAll: () => [] },
     commitActiveNote() {},
     setSaveState() {},
-    saveNow: () => after(saveMs).then(() => true),
+    saveNow: (_, metadata) => {
+      saveMetadata.push(metadata);
+      return after(saveMs).then(() => true);
+    },
     Drive: { sync: () => after(drive) },
     driveStatus: drive === null ? { connected: false } : { connected: true, autoSync: true },
     beta: () => folder !== null,
@@ -131,21 +136,24 @@ async function sessionEnd({ saveMs = 0, drive = null, folder = null, quit = fals
       completeClose: async () => {
         answeredAt = now;
       },
+      trace: message => traces.push(message),
     },
   };
   vm.createContext(context);
   const app = read('app.js');
   vm.runInContext(
     [
-      functionSource(app, 'flushDriveBeforeClose'),
+      'const beforeQuitPushes = [];',
+      functionSource(app, 'addBeforeQuitPush'),
+      functionSource(app, 'pushBeforeQuit'),
       functionSource(app, 'saveBeforeSessionEnd'),
-      blockSource(read('sync-extras.js'), "if (typeof flushDriveBeforeClose === 'function') {"),
+      callSource(read('sync-extras.js'), 'addBeforeQuitPush('),
     ].join('\n'),
     context,
   );
   let done = false;
   const started = quit
-    ? vm.runInContext('flushDriveBeforeClose()', context).then(() => (answeredAt = now))
+    ? vm.runInContext('pushBeforeQuit()', context).then(() => (answeredAt = now))
     : vm.runInContext('saveBeforeSessionEnd()', context);
   started.then(() => (done = true));
   for (let guard = 0; guard < 100; guard++) {
@@ -157,24 +165,33 @@ async function sessionEnd({ saveMs = 0, drive = null, folder = null, quit = fals
     now = next.at;
     next.resolve();
   }
-  return answeredAt;
+  return quit ? answeredAt : { answeredAt, saveMetadata, traces };
 }
 
 // Windows waits 4.5 s (SESSION_END_WAIT in session_end.rs), counted from a moment slightly
 // after the page was asked.
 const WINDOWS_WAIT_MS = 4500;
 
-test('with folder sync on, the page answers a session end before Windows stops waiting (B-01)', async () => {
-  assert.ok((await sessionEnd({ folder: Infinity })) < WINDOWS_WAIT_MS, 'a folder push that hangs');
-  assert.ok((await sessionEnd({ drive: Infinity, folder: Infinity })) < WINDOWS_WAIT_MS, 'Drive and folder both hang');
-  assert.ok((await sessionEnd({ saveMs: 1500, folder: Infinity })) < WINDOWS_WAIT_MS, 'a slow save leaves less time');
+test('at session end the page only saves, then answers: no pushes (C-01)', async () => {
+  // The 2026-11-30 shutdown: folder sync on, the push failing fast, still no answer in 4.5 s.
+  for (const pushes of [{}, { folder: Infinity }, { drive: Infinity, folder: Infinity }, { drive: 300, folder: 300 }]) {
+    const { answeredAt } = await sessionEnd(pushes);
+    assert.ok(
+      answeredAt === 0 && answeredAt < WINDOWS_WAIT_MS,
+      `answered right after the save: ${JSON.stringify(pushes)}`,
+    );
+  }
+  // The save itself is never cut short.
+  assert.equal((await sessionEnd({ saveMs: 4000, folder: 300 })).answeredAt, 4000);
 });
 
-test('a quick folder push still runs at session end, and the save is never cut short', async () => {
-  assert.equal(await sessionEnd({ folder: 300 }), 300);
-  assert.equal(await sessionEnd({ drive: 500, folder: 300 }), 800);
-  // A save slower than the whole budget is waited for; only the pushes are skipped.
-  assert.equal(await sessionEnd({ saveMs: 4000, folder: 300 }), 4000);
+test('the session-end save is marked for Rust and every step is logged (C-01)', async () => {
+  const { saveMetadata, traces } = await sessionEnd({ saveMs: 120, folder: 300 });
+  assert.deepEqual(JSON.parse(JSON.stringify(saveMetadata)), [{ sessionEnd: true }]);
+  assert.deepEqual(traces, ['session end: asked after 0 ms', 'session end: saved after 120 ms']);
+  const store = fs.readFileSync(path.join(__dirname, '../src-tauri/src/commands/store.rs'), 'utf8');
+  assert.ok(store.includes('session_end::final_save_done(app)'), 'Rust takes the final save as the answer');
+  assert.match(store, /!session_end && comparison/, 'and never asks a question then');
 });
 
 test('Quit gives both pushes one 8 s budget, not 8 s each', async () => {

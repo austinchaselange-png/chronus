@@ -97,6 +97,17 @@ New-Item -ItemType Directory -Force $installDir | Out-Null
 Copy-Item $Exe "$installed.new" -Force
 if ((Get-FileHash "$installed.new").Hash -ne (Get-FileHash $Exe).Hash) { Remove-Item "$installed.new"; throw 'The copied exe does not match the build.' }
 Move-Item "$installed.new" $installed -Force
+# Settings > Apps reads the version from the setup program's uninstall entry, which this script
+# doesn't run: keep it in step with the exe just installed (audit 2026-11-27, B-11).
+$version = (Get-Item $installed).VersionInfo.ProductVersion
+$uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+foreach ($key in @(Get-ChildItem $uninstallRoot -ErrorAction SilentlyContinue)) {
+    $entry = Get-ItemProperty $key.PSPath -ErrorAction SilentlyContinue
+    if ($version -and $entry.DisplayName -eq 'Chronus' -and $entry.DisplayVersion -ne $version) {
+        Set-ItemProperty $key.PSPath -Name DisplayVersion -Value $version
+        Step "Settings > Apps now lists Chronus $version (was $($entry.DisplayVersion))"
+    }
+}
 # The installed build's symbols, kept with this backup (never installed): a crash dump of
 # this exe can only be read with the PDB from the same build.
 $pdb = [IO.Path]::ChangeExtension($Exe, '.pdb')

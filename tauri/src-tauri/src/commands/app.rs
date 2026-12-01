@@ -65,13 +65,141 @@ pub fn app_ready(window: WebviewWindow, app: Shared<'_>) {
     }
 }
 
+/// A line from the page for startup.log: an error, or with `kind: "trace"` a step the page
+/// reached (the session-end save logs each one, so a stall shows where it stopped, C-01).
 #[tauri::command]
-pub fn renderer_log(app: Shared<'_>, message: String) {
-    let message: String = message.chars().take(2000).collect();
-    app.log(&format!("renderer error: {message}"));
+pub fn renderer_log(app: Shared<'_>, message: String, kind: Option<String>) {
+    let message: String = message.chars().filter(|c| !c.is_control()).take(2000).collect();
+    match kind.as_deref() {
+        Some("trace") => app.log(&format!("page: {message}")),
+        _ => app.log(&format!("renderer error: {message}")),
+    }
 }
 
 // ---------- Google Calendar side panel (read-only, separate from the tracker) ----------
+
+// ---------- In-app updates (1.2) ----------
+
+/// The updater for `endpoint` (an https address of a latest.json), or the one in
+/// tauri.conf.json. Every update must be signed with the key whose public half is there.
+fn updater(handle: &AppHandle, endpoint: Option<String>) -> Res<tauri_plugin_updater::Updater> {
+    use tauri_plugin_updater::UpdaterExt;
+    let mut builder = handle.updater_builder();
+    if let Some(endpoint) = endpoint.map(|e| e.trim().to_string()).filter(|e| !e.is_empty()) {
+        if !endpoint.starts_with("https://") {
+            return Err("The update address must start with https://.".into());
+        }
+        let url = url::Url::parse(&endpoint).map_err(|e| format!("That update address isn’t valid: {e}"))?;
+        builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
+    }
+    let exit_log = handle.state::<Arc<App>>().inner().clone();
+    builder
+        // Windows runs the installer and ends Chronus straight away: say so in the log,
+        // so the next start doesn't report a crash.
+        .on_before_exit(move || exit_log.log(&format!("{} (installing an update)", crate::CLEAN_EXIT)))
+        .build()
+        .map_err(|e| e.to_string().into())
+}
+
+fn update_error(error: tauri_plugin_updater::Error) -> error::Error {
+    let text = error.to_string();
+    if text.contains("404") || text.to_lowercase().contains("not found") {
+        "No update information at that address. If the releases are in a private GitHub repository, publish them somewhere public and set the address in Settings › About.".to_string().into()
+    } else {
+        format!("Couldn’t check for updates: {text}").into()
+    }
+}
+
+/// Settings › About › Updates: whether a newer, signed Chronus is available.
+#[tauri::command]
+pub async fn app_update_check(handle: AppHandle, endpoint: Option<String>) -> Res<Value> {
+    let current = handle.package_info().version.to_string();
+    match updater(&handle, endpoint)?.check().await.map_err(update_error)? {
+        Some(update) => Ok(json!({
+            "available": true,
+            "current": current,
+            "version": update.version,
+            "notes": update.body,
+            "date": update.date.map(|d| d.to_string()),
+        })),
+        None => Ok(json!({ "available": false, "current": current })),
+    }
+}
+
+/// Downloads the update, checks its signature and runs its installer, which ends Chronus.
+/// The page has saved first (updates.js).
+#[tauri::command]
+pub async fn app_update_install(handle: AppHandle, app: Shared<'_>, endpoint: Option<String>) -> Res<bool> {
+    let app = app.inner().clone();
+    let Some(update) = updater(&handle, endpoint)?.check().await.map_err(update_error)? else { return Ok(false) };
+    app.log(&format!("update: installing {} over {}", update.version, update.current_version));
+    // Quitting from here goes through the same path as Quit, except the page already saved.
+    app.close_approved.store(true, Ordering::SeqCst);
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("The update couldn’t be installed: {e}"))?;
+    // Not Windows: the new version is in place; start it.
+    handle.restart();
+}
+
+/// A button on a reminder: `id` goes back to the page when it's clicked.
+#[derive(serde::Deserialize)]
+pub struct ToastAction {
+    id: String,
+    label: String,
+}
+
+fn clip(text: &str, n: usize) -> String {
+    text.chars().filter(|c| !c.is_control()).take(n).collect()
+}
+
+/// Reminders with buttons (1.2): a Windows notification whose buttons (up to three) log an
+/// activity without opening Chronus. A button sends its id to the page as `notify:action`;
+/// clicking the notification itself shows Chronus.
+#[tauri::command]
+pub async fn notify_actions(handle: AppHandle, title: String, body: String, actions: Vec<ToastAction>) -> Res<()> {
+    #[cfg(windows)]
+    {
+        use tauri_winrt_notification::{Duration, Toast};
+        // The same app id the notification plugin uses: Chronus's own once installed, so
+        // Windows shows its name and icon; PowerShell's when run from a build folder.
+        let dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_string_lossy().into_owned()));
+        let from_build = dir.is_some_and(|d| d.ends_with("\\target\\debug") || d.ends_with("\\target\\release"));
+        let app_id = if from_build { Toast::POWERSHELL_APP_ID.to_string() } else { handle.config().identifier.clone() };
+        let target = handle.clone();
+        // Built and shown on one thread: a toast can't move between threads.
+        blocking(move || {
+            let mut toast =
+                Toast::new(&app_id).title(&clip(&title, 120)).text1(&clip(&body, 240)).duration(Duration::Long);
+            for action in actions.iter().take(3) {
+                toast = toast.add_button(&clip(&action.label, 40), &format!("action:{}", clip(&action.id, 300)));
+            }
+            toast = toast.on_activated(move |argument| {
+                match argument.as_deref().and_then(|a| a.strip_prefix("action:")) {
+                    Some(id) => {
+                        let _ = target.emit_to("main", "notify:action", id.to_string());
+                    }
+                    None => {
+                        if let Some(window) = main_window(&target) {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                    }
+                }
+                Ok(())
+            });
+            toast.show().map_err(|e| e.to_string().into())
+        })
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (handle, title, body, actions);
+        Err("Notifications with buttons need Windows.".into())
+    }
+}
 
 #[tauri::command]
 pub fn tray_set_recent(handle: AppHandle, items: Vec<tray::RecentActivity>) -> Res<()> {

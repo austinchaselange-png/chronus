@@ -25,7 +25,10 @@ function eventIsUpcoming(e, now = new Date()) {
 function eventTimeLabel(time) {
   if (!time) return '';
   const [h, m] = time.split(':').map(Number);
-  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+  return (
+    window.TimeTrackerCore?.clockText ||
+    (n => `${Math.floor(n / 60) % 12 || 12}:${String(n % 60).padStart(2, '0')} ${n % 1440 < 720 ? 'AM' : 'PM'}`)
+  )(h * 60 + m);
 }
 // { big, unit, short, tone } for the countdown of one event.
 function eventCountdown(e, now = new Date()) {

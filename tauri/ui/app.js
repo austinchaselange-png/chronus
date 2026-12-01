@@ -10,10 +10,13 @@ const esc = v =>
     /[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[c],
   );
-const slotLabels = Array.from({ length: 48 }, (_, i) => {
-  const h = Math.floor(i / 2);
-  return `${h % 12 || 12}:${i % 2 ? '30' : '00'} ${h < 12 ? 'AM' : 'PM'}`;
-});
+// Each half-hour's start ("2:30 PM" or "14:30"), and the end of the day at 48. Filled again
+// when Settings › General › Time format changes (1.2).
+const slotLabels = [];
+function refreshSlotLabels() {
+  for (let i = 0; i <= 48; i++) slotLabels[i] = Core.clockText(i * 30);
+}
+refreshSlotLabels();
 // ---------------------------------------------------------------------------
 // Platform, icons, dialogs and appearance (v0.14 interface layer)
 // ---------------------------------------------------------------------------
@@ -440,6 +443,11 @@ const FORMAT = {
 const dateLabel = d => FORMAT.short.format(dateObj(d));
 const localDateKey = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Days from the start of `date`'s week to `date`: weeks start on Monday, or on Sunday when
+// Settings says so. Every week in the app goes through this (audit 2026-12-01, C-05).
+function weekdayOffset(date) {
+  return state?.preferences?.weekStartsOn === 'sunday' ? date.getDay() : (date.getDay() + 6) % 7;
+}
 let toastTimer = null;
 // The tracker grows with the calendar: days through the end of the current year are
 // added when needed, and the view refreshes when the date changes while Chronus is open.
@@ -916,9 +924,7 @@ async function persistPendingSave(version, metadata = {}) {
       state.updatedAt = snapshot.updatedAt;
       if (result?.metadata) state._chrono = result.metadata;
       savePending = false;
-      setSaveState(
-        `Saved ${new Date(result?.savedAt || snapshot.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
-      );
+      setSaveState(`Saved ${Core.timeText(new Date(result?.savedAt || snapshot.updatedAt))}`);
       if (currentView === 'settings') scheduleRecoveryPanelRefresh();
       scheduleDriveSync();
     }
@@ -3731,8 +3737,9 @@ function stackedDays(perDay, order) {
         key = byMonth
           ? d.date.slice(0, 7)
           : (() => {
+              // Weeks start on the day Settings says (audit 2026-12-01, C-05).
               const m = new Date(dt);
-              m.setDate(m.getDate() - ((m.getDay() + 6) % 7));
+              m.setDate(m.getDate() - weekdayOffset(m));
               return localDateKey(m);
             })();
       if (!buckets.has(key)) buckets.set(key, { date: byMonth ? key + '-01' : key, n: 0, by: new Map(), total: 0 });
@@ -3838,7 +3845,15 @@ function emptyPageCard(title, text, action = '') {
   );
 }
 function renderDashboardV3() {
-  const report = Analysis.dashboard(Core, viewDays(), state.categories, state.goals, state.preferences.accent);
+  const report = Analysis.dashboard(
+    Core,
+    viewDays(),
+    state.categories,
+    state.goals,
+    state.preferences.accent,
+    undefined,
+    Core.excludedDates(state),
+  );
   const {
     days,
     counts,
@@ -3867,6 +3882,7 @@ function renderDashboardV3() {
       icon('grid', 18) +
       '</span>Overview</h1><div class="page-sub">' +
       esc(range) +
+      esc(window.ChronoDayTags?.note(report.excludedDays) || '') +
       '</div></div><div class="toolbar">' +
       periodSelect() +
       '</div></header>' +
@@ -4086,6 +4102,7 @@ function renderDashboardV3() {
     icon('grid', 18) +
     '</span>Overview</h1><div class="page-sub">' +
     esc(range) +
+    esc(window.ChronoDayTags?.note(report.excludedDays) || '') +
     '</div></div><div class="toolbar">' +
     periodSelect() +
     '<button class="button" id="export-btn">Export…</button></div></header>' +
@@ -4161,6 +4178,7 @@ const MONTH_NAMES = [
 function timeAxisLabel(i) {
   if (i % 4) return '';
   const h = i / 2;
+  if (Core.uses24h()) return String(h).padStart(2, '0');
   return h === 0 ? '12 AM' : h === 12 ? 'Noon' : String(h % 12);
 }
 function gridRowsHTML(days, monthDividers = true, previousMonth = null) {
@@ -4447,7 +4465,7 @@ function yearHeatmapHTML() {
   const end = new Date(today),
     start = new Date(today);
   start.setDate(start.getDate() - 7 * 52);
-  start.setDate(start.getDate() - (startsMonday ? (start.getDay() + 6) % 7 : start.getDay()));
+  start.setDate(start.getDate() - weekdayOffset(start));
   const from = localDateKey(start),
     to = localDateKey(end);
   const byDate = new Map(
@@ -4624,6 +4642,8 @@ onRendered(showHistoryNotice);
   });
 }
 function render() {
+  // The time format may have come with a load, a sync or a restore (Settings › General).
+  if (slotLabels[0] !== Core.clockText(0)) refreshSlotLabels();
   const app = $('#app');
   if (app.dataset.view === 'tracker' && currentView !== 'tracker' && state) {
     paintSelection(); // clears the painted selection from the cells being kept
@@ -5345,6 +5365,9 @@ function captureSettingsDraft() {
   });
   return {
     goals: Object.fromEntries($$('[data-group-goal]').map(input => [input.dataset.groupGoal, input.value])),
+    goalPeriods: Object.fromEntries(
+      $$('[data-group-goal-period]').map(input => [input.dataset.groupGoalPeriod, input.value]),
+    ),
     rows: $$('.category-editor').map(fieldsOf),
   };
 }
@@ -5354,6 +5377,10 @@ function restoreSettingsDraft(draft, removedIndex = -1, order = null) {
   if (!draft || currentView !== 'settings') return;
   $$('[data-group-goal]').forEach(input => {
     if (input.dataset.groupGoal in draft.goals) input.value = draft.goals[input.dataset.groupGoal];
+  });
+  $$('[data-group-goal-period]').forEach(input => {
+    if (input.dataset.groupGoalPeriod in (draft.goalPeriods || {}))
+      input.value = draft.goalPeriods[input.dataset.groupGoalPeriod];
   });
   const editors = $('#category-editors');
   const apply = (row, fields) => {
@@ -5413,7 +5440,12 @@ function bindSettingsControls() {
       else if (group.dataset.choice === 'grid-palette') setPreference('gridPalette', value);
       else if (group.dataset.choice === 'nav-icons') setPreference('navIcons', value);
       else if (group.dataset.choice === 'rail-mode') setPreference('activityRailMode', value);
-      else if (group.dataset.choice === 'week-start') {
+      else if (group.dataset.choice === 'time-format') {
+        Core.setTimeFormat(value);
+        refreshSlotLabels();
+        setPreference('timeFormat', value, { rerender: true });
+        window.ChronoGlance?.refresh();
+      } else if (group.dataset.choice === 'week-start') {
         setPreference('weekStartsOn', value);
         window.ChronoGlance?.refresh();
       } else if (group.dataset.choice === 'layout-profile') {
@@ -5505,7 +5537,7 @@ function bindSettingsControls() {
   $('#shade-today')?.addEventListener('change', e => setPreference('shadeToday', e.target.checked));
   // "Shown" on a saved activity applies at once (see the change handler), so it is not a draft edit.
   const dirtyScope =
-    '[data-group-goal], [data-group-color], .category-editor input:not([data-field="active"]), .category-editor[data-new] input';
+    '[data-group-goal], [data-group-goal-period], [data-group-color], .category-editor input:not([data-field="active"]), .category-editor[data-new] input';
   if (settingsFormBound) return;
   settingsFormBound = true;
   $('#app').addEventListener('input', e => {
@@ -5635,8 +5667,16 @@ async function saveSettingsV3() {
     );
   }
   state.goals.groupTargets = $$('[data-group-goal]')
-    .map(i => ({ group: i.dataset.groupGoal, weeklyHours: Math.max(0, Math.min(168, Number(i.value) || 0)) }))
-    .filter(g => g.weeklyHours > 0);
+    .map(i => {
+      const period = $(`[data-group-goal-period="${CSS.escape(i.dataset.groupGoal)}"]`)?.value || 'week',
+        max = { week: 168, month: 744, year: 8784 }[period] || 168,
+        hours = Math.max(0, Math.min(max, Number(i.value) || 0));
+      // weeklyHours: the weekly share, for older versions (core.js does the same).
+      const weeklyHours =
+        period === 'week' ? hours : Math.round(((hours * 7) / Core.GOAL_PERIOD_DAYS[period]) * 10) / 10;
+      return { group: i.dataset.groupGoal, period, hours, weeklyHours };
+    })
+    .filter(g => g.hours > 0);
   // Renames apply as one simultaneous mapping, so swapping two codes (4 ↔ 4b) swaps
   // their history instead of merging it.
   const renames = new Map(
@@ -5885,7 +5925,7 @@ function recoveryRowHTML(revision) {
     '<circle cx="12" cy="12" r="8"/>',
   ];
   const when = new Date(revision.timestamp);
-  const time = Number.isNaN(when.getTime()) ? '' : when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const time = Number.isNaN(when.getTime()) ? '' : Core.timeText(when);
   if (!revision.valid)
     return `<div class="recovery-row rv is-invalid"><span class="rv-icon" style="--tint:#ff453a"><svg viewBox="0 0 24 24" aria-hidden="true">${RV_ICONS.warn}</svg></span><div class="rv-copy"><div class="rv-title">Damaged recovery point</div><div class="rv-meta">${esc(time)}${time ? ' · ' : ''}${esc(revision.error || 'This file could not be checked.')}</div></div></div>`;
   const sum = revision.summary || {},
@@ -6617,7 +6657,7 @@ Storage.onPrepareClose(async request => {
     closingInProgress = true;
     document.body.inert = true;
     saved = await saveNow('Saving before close…');
-    if (saved) await flushDriveBeforeClose();
+    if (saved) await pushBeforeQuit();
     await Storage.completeClose({ saved });
   } catch (error) {
     saved = false;
@@ -6655,7 +6695,7 @@ function driveWhen(iso) {
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes} min ago`;
   return then.toDateString() === new Date().toDateString()
-    ? `at ${then.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+    ? `at ${Core.timeText(then)}`
     : `on ${then.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
 }
 // Google stopped accepting the saved sign-in (expired or removed): sync is off until it is
@@ -6819,25 +6859,44 @@ async function runDriveSync({ interactive = false } = {}) {
     return null;
   }
 }
-// `limitMs` is the whole budget for the pushes before closing: sync-extras.js adds the
-// sync folder's push after this one, with whatever time is left (audit 2026-11-27, B-01).
-async function flushDriveBeforeClose(limitMs = 8000) {
+// Pushes to run before quitting, after Drive's: sync-extras.js adds the sync folder's. They
+// register here rather than replacing pushBeforeQuit, which is how B-01 stayed hidden
+// (audit 2026-12-01, C-04).
+const beforeQuitPushes = [];
+function addBeforeQuitPush(push) {
+  beforeQuitPushes.push(push);
+}
+// `limitMs` is the whole budget for every push before quitting; each push gets what is left.
+async function pushBeforeQuit(limitMs = 8000) {
+  const deadline = Date.now() + limitMs;
+  const within = (work, ms) =>
+    Promise.race([
+      Promise.resolve()
+        .then(work)
+        .catch(() => null),
+      new Promise(resolve => setTimeout(resolve, ms)),
+    ]);
   if (limitMs <= 0) return;
-  if (!Drive || !driveStatus?.connected || driveStatus.autoSync === false || driveStatus.conflict) return;
-  setSaveState('Syncing to Google Drive…');
-  await Promise.race([
-    Drive.sync({ pushOnly: true }).catch(() => null),
-    new Promise(resolve => setTimeout(resolve, limitMs)),
-  ]);
+  if (Drive && driveStatus?.connected && driveStatus.autoSync !== false && !driveStatus.conflict) {
+    setSaveState('Syncing to Google Drive…');
+    await within(() => Drive.sync({ pushOnly: true }), limitMs);
+  }
+  for (const push of beforeQuitPushes) {
+    const left = deadline - Date.now();
+    if (left <= 0) return;
+    await within(push, left);
+  }
 }
 // The session-end half of the close handshake: an open note is kept (not discarded),
-// pending edits are drained, Drive gets a short push, and the page stays usable in case
-// Windows cancels the sign-out.
+// pending edits are drained, and the page stays usable in case Windows cancels the sign-out.
+// Only the local save runs, never a push: Windows waits 4.5 s, and on 2026-11-30 the page
+// never answered even though its folder push failed within 171 ms (audit 2026-12-01, C-01).
+// Sync catches up at the next start. The save is marked `sessionEnd`, so Rust counts it as
+// the answer once it is on disk, and every step is logged, so a stall shows where it was.
 async function saveBeforeSessionEnd() {
-  // Windows waits 4.5 s for the answer (SESSION_END_WAIT in session_end.rs). The pushes get
-  // what is left of 3.5 s from the moment the page was asked; the save itself is never cut
-  // short, since ending the wait early would only end Chronus sooner (audit 2026-11-27, B-01).
-  const deadline = Date.now() + 3500;
+  const started = Date.now(),
+    trace = step => Storage.trace?.(`session end: ${step} after ${Date.now() - started} ms`);
+  trace('asked');
   let saved = false;
   try {
     if (
@@ -6846,13 +6905,16 @@ async function saveBeforeSessionEnd() {
       )
     )
       commitActiveNote?.();
-    saved = await saveNow('Saving before Windows signs out…');
-    if (saved) await flushDriveBeforeClose(deadline - Date.now());
-  } catch {
+    saved = await saveNow('Saving before Windows signs out…', { sessionEnd: true });
+    trace(saved ? 'saved' : 'the save failed');
+  } catch (error) {
     saved = false;
+    trace(`the save threw: ${error?.message || error}`);
   }
   await Storage.completeClose({ saved, sessionEnding: true }).catch(() => {});
 }
+// Where a pull came from, for its messages (B-07): Drive or the sync folder.
+let pulledFrom = 'Google Drive';
 async function reloadAfterDrivePull() {
   // No input while the pulled tracker replaces the page's: an edit made in
   // between would be an edit of data that is about to disappear.
@@ -6900,13 +6962,14 @@ async function reloadAfterDrivePullNow() {
   resetSelection();
   render();
   loadOlderHistory();
-  setSaveState('Updated from Google Drive');
+  const updated = `Updated from ${pulledFrom}`;
+  setSaveState(updated);
   toast(
     !lostEdit
-      ? 'Updated from Google Drive'
+      ? updated
       : kept
-        ? 'Updated from Google Drive. An edit you made during the sync was kept as a recovery point (Settings → Recovery).'
-        : 'Updated from Google Drive. An edit you made during the sync could not be kept.',
+        ? `${updated}. An edit you made during the sync was kept as a recovery point (Settings → Recovery).`
+        : `${updated}. An edit you made during the sync could not be kept.`,
   );
 }
 async function driveAction(action, control) {
@@ -6991,7 +7054,10 @@ async function initDrive() {
     true,
   );
   Drive.onStatus(setDriveStatus);
-  Drive.onApplied(() => reloadAfterDrivePull());
+  Drive.onApplied(applied => {
+    pulledFrom = applied?.source === 'folder' ? 'the sync folder' : 'Google Drive';
+    reloadAfterDrivePull();
+  });
   window.addEventListener('focus', () => {
     if (Date.now() - driveLastRun > 60000) scheduleDriveSync(1000);
   });

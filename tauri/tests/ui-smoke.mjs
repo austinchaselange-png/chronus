@@ -238,6 +238,22 @@ await step(
   `await switchView('tracker'); const before = localStorage.getItem('time-tracker-state'); const code = state.categories.find(c => c.code !== 'X' && c.active).code; await selectSlots(localDateKey(), 2, 3); assignSelection(code); for (let i = 0; i < 20 && localStorage.getItem('time-tracker-state') === before; i++) await new Promise(r => setTimeout(r, 250)); const saved = JSON.parse(localStorage.getItem('time-tracker-state') || 'null'); return !!saved && saved.days.find(d => d.date === localDateKey())?.slots[2] === code`,
   v => v === true,
 );
+// 1.2: day tags, Ctrl+K actions and the 24-hour clock.
+await step(
+  'a day tagged from the cell menu shows a dot and is left out of the Overview',
+  `await switchView('tracker'); const today = localDateKey(); await selectSlots(today, 4, 4); const cell = document.querySelector('[data-key="' + today + '|4"]'); cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 })); await new Promise(r => setTimeout(r, 200)); const item = document.querySelector('#cell-context-menu [data-day-tag="sick"]'); if (!item) return 'no menu item'; item.click(); await new Promise(r => setTimeout(r, 300)); const dot = !!document.querySelector('[data-grid-date="' + today + '"] .day-tags i'); const tagged = !!dayByDate(today)?.tags?.includes('sick'); await switchView('dashboard'); await new Promise(r => setTimeout(r, 300)); const note = /tagged day left out/.test(document.querySelector('.page-overview .page-sub')?.textContent || ''); delete dayByDate(today).tags; save(); await switchView('tracker'); return [dot, tagged, note].join('|')`,
+  v => v === 'true|true|true',
+);
+await step(
+  'quick find offers actions: go to a date, appearance, log an activity now',
+  `window.ChronoQuickFind.open(); const input = document.getElementById('qf-input'); const titles = async q => { input.value = q; input.dispatchEvent(new Event('input')); await new Promise(r => setTimeout(r, 120)); return [...document.querySelectorAll('.qf-item .qf-title')].map(e => e.textContent); }; const date = await titles('tomorrow'); const theme = await titles('dark'); const name = state.categories.find(x => x.active && x.code !== 'X').name; const log = await titles(name); window.ChronoQuickFind.close(); return [date.some(t => t.startsWith('Go to ')), theme.some(t => t.startsWith('Appearance: ')), log.includes('Log ' + name + ' now')].join('|')`,
+  v => v === 'true|true|true',
+);
+await step(
+  'the 24-hour clock reaches the timeline and goes back',
+  `await switchView('tracker'); setPreference('timeFormat', '24', { rerender: true }); Core.setTimeFormat('24'); render(); await new Promise(r => setTimeout(r, 200)); const head = document.querySelector('.time-head[title]')?.getAttribute('title'); const label = slotLabels[29]; Core.setTimeFormat('12'); setPreference('timeFormat', '12', { rerender: true }); render(); const twelve = slotLabels[29]; Core.setTimeFormat('system'); setPreference('timeFormat', 'system', { rerender: true }); return [head, label, twelve].join('|')`,
+  v => v === '00:00|14:30|2:30 PM',
+);
 await step(
   'recurring block shows',
   `await switchView('tracker'); const c = state.categories.find(x => x.active && x.code !== 'X').code; state.recurring.push({ id: 'rtest', code: c, days: [0,1,2,3,4,5,6], from: 46, to: 47, start: null, end: null, paused: false, skip: [] }); window.ChronoRecurring.refresh(); await new Promise(r => setTimeout(r, 300)); const n = document.querySelectorAll('.rec-pill').length; state.recurring = state.recurring.filter(r => r.id !== 'rtest'); return n`,

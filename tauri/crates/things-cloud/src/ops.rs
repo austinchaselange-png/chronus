@@ -6,7 +6,7 @@
 //! * headings use `st = 1`,
 //! * new items get a positive `ix`.
 
-use chrono::NaiveDate;
+use crate::dates::Date;
 use serde_json::{json, Map, Value};
 
 use crate::state::TaskType;
@@ -57,16 +57,16 @@ pub struct TaskCreate {
     pub notes: String,
     pub task_type: TaskType,
     pub st: i64,
-    pub start_date: Option<NaiveDate>,
+    pub start_date: Option<Date>,
     pub evening: bool,
-    pub deadline: Option<NaiveDate>,
+    pub deadline: Option<Date>,
     pub areas: Vec<String>,
     pub projects: Vec<String>,
     pub headings: Vec<String>,
     pub tags: Vec<String>,
     pub index: i64,
     /// Reminder date and seconds after midnight.
-    pub reminder: Option<(NaiveDate, i64)>,
+    pub reminder: Option<(Date, i64)>,
 }
 
 impl TaskCreate {
@@ -125,7 +125,7 @@ impl TaskCreate {
 
     /// A recurring create: hidden template (carries `rr`) plus the visible
     /// first instance pointing at it, as the reference MCP writes it.
-    pub fn build_recurring(&self, rule: &Value, today: NaiveDate, now: f64) -> Result<Vec<Item>, OpError> {
+    pub fn build_recurring(&self, rule: &Value, today: Date, now: f64) -> Result<Vec<Item>, OpError> {
         self.validate()?;
         let reference = self.start_date.unwrap_or(today);
         let next = crate::recurrence::next_after(rule, reference)
@@ -187,18 +187,18 @@ impl TaskUpdate {
     pub fn trashed(&mut self, trashed: bool) -> &mut Self {
         self.set("tr", json!(trashed))
     }
-    pub fn deadline(&mut self, d: Option<NaiveDate>) -> &mut Self {
+    pub fn deadline(&mut self, d: Option<Date>) -> &mut Self {
         self.set("dd", json!(d.map(dates::date_to_wire)))
     }
     /// `st`, `sr`/`tir` and `sb` together, as the official client writes them.
-    pub fn schedule(&mut self, st: i64, date: Option<NaiveDate>, evening: bool) -> &mut Self {
+    pub fn schedule(&mut self, st: i64, date: Option<Date>, evening: bool) -> &mut Self {
         let d = json!(date.map(dates::date_to_wire));
         self.set("st", json!(st)).set("sr", d.clone()).set("tir", d).set("sb", json!(i64::from(evening)))
     }
     pub fn start_state(&mut self, st: i64) -> &mut Self {
         self.set("st", json!(st))
     }
-    pub fn reminder(&mut self, r: Option<(NaiveDate, i64)>) -> &mut Self {
+    pub fn reminder(&mut self, r: Option<(Date, i64)>) -> &mut Self {
         match r {
             Some((d, secs)) => self.set("rmd", json!(dates::date_to_wire(d))).set("ato", json!(secs)),
             None => self.set("rmd", Value::Null).set("ato", Value::Null),
@@ -376,7 +376,7 @@ mod tests {
     use super::*;
     use crate::state::State;
 
-    fn day(s: &str) -> NaiveDate {
+    fn day(s: &str) -> Date {
         dates::parse_ymd(s).unwrap()
     }
 

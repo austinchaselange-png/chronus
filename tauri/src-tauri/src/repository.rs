@@ -64,7 +64,7 @@ pub struct SaveOptions<'a> {
 }
 
 pub(crate) fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    crate::time::now_ms()
 }
 
 fn safe_timestamp() -> String {
@@ -76,8 +76,7 @@ fn stat(path: &Path) -> Option<(u64, Option<SystemTime>)> {
 }
 
 fn iso_from_system_time(time: SystemTime) -> String {
-    let dt: chrono::DateTime<chrono::Utc> = time.into();
-    dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+    crate::time::from_system_time(time).map(crate::time::iso_ms).unwrap_or_default()
 }
 
 fn mtime_ms(time: Option<SystemTime>) -> f64 {
@@ -306,7 +305,7 @@ impl Repository {
         let manifest_file = manifest_path(&revision_path);
         let manifest_temp = temp_path(&manifest_file);
         write_durable(&manifest_temp, &pretty_bytes(&manifest))?;
-        fs::rename(&manifest_temp, &manifest_file).map_err(|e| e.to_string())?;
+        integrity::rename_durable(&manifest_temp, &manifest_file)?;
         let verified = read_json(&manifest_file).ok_or("Recovery manifest did not match its verified snapshot.")?;
         if verified.get("revisionId") != manifest.get("revisionId")
             || verified.get("checksum") != manifest.get("checksum")
@@ -512,7 +511,9 @@ impl Repository {
             manifest["protected"] = json!(false);
             manifest["protectionExpired"] = json!(now_iso());
             let temp = temp_path(&manifest_file);
-            if write_durable(&temp, &pretty_bytes(&manifest)).is_ok() && fs::rename(&temp, &manifest_file).is_ok() {
+            if write_durable(&temp, &pretty_bytes(&manifest)).is_ok()
+                && integrity::rename_durable(&temp, &manifest_file).is_ok()
+            {
                 entry.protected = false;
             } else {
                 let _ = fs::remove_file(&temp);
@@ -730,6 +731,29 @@ impl Repository {
         out
     }
 
+    /// The newest recovery point whose bytes check out: verified newest first, stopping at the
+    /// first good one. The recovery prompt used to verify every point first, with no window on
+    /// screen (audit 2026-11-27, B-10).
+    pub fn newest_valid_revision(&mut self) -> Option<Value> {
+        let listed = self.list_revisions(0);
+        for mut entry in listed.into_iter().filter(|r| r["valid"] == json!(true)) {
+            let path = PathBuf::from(entry["path"].as_str().unwrap_or(""));
+            let Ok(meta) = fs::metadata(&path) else { continue };
+            let manifest = read_json(&manifest_path(&path)).and_then(|v| v.as_object().cloned());
+            if let Ok((checksum, summary)) =
+                self.verify_snapshot(&path, meta.len(), meta.modified().ok(), manifest.as_ref())
+            {
+                entry["checksum"] = json!(checksum);
+                if let Some(summary) = summary {
+                    entry["summary"] = summary;
+                }
+                entry["verified"] = json!(true);
+                return Some(entry);
+            }
+        }
+        None
+    }
+
     pub fn resolve_revision(&mut self, revision_id: &str) -> Result<(Value, integrity::Parsed), String> {
         let mut revision = self
             .list_revisions(0)
@@ -867,7 +891,7 @@ impl Repository {
             manifest["compressedAt"] = json!(now_iso());
             let temp = temp_path(&compressed_manifest);
             write_durable(&temp, &pretty_bytes(&manifest))?;
-            fs::rename(&temp, &compressed_manifest).map_err(|e| e.to_string())?;
+            integrity::rename_durable(&temp, &compressed_manifest)?;
             let written = read_json(&compressed_manifest);
             if checksum_of(&written).as_deref() != Some(checksum.as_str())
                 || written.as_ref().and_then(|m| m.get("revisionId")) != manifest.get("revisionId")
@@ -926,7 +950,7 @@ impl Repository {
         manifest["protectedByUser"] = json!(is_protected);
         let temp = temp_path(&manifest_file);
         write_durable(&temp, &pretty_bytes(&manifest))?;
-        fs::rename(&temp, &manifest_file).map_err(|e| e.to_string())?;
+        integrity::rename_durable(&temp, &manifest_file)?;
         self.index = None;
         let mut out = manifest;
         out["path"] = json!(path.to_string_lossy());
@@ -1313,5 +1337,22 @@ mod tests {
             assert_eq!(read_revision(&gzip_path(plain)).unwrap(), bytes, "{plain:?}");
         }
         assert_eq!(r.list_revisions(25).iter().filter(|v| v["valid"] == json!(true)).count(), 3);
+    }
+
+    #[test]
+    fn the_recovery_prompt_takes_the_newest_point_that_checks_out() {
+        // B-10: verified newest first, stopping at the first good one.
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = repo(dir.path());
+        r.save(&checked(tracker()), SaveOptions { reason: "save", protected_snapshot: false }).unwrap();
+        let older = r.create_snapshot("manual", true).unwrap().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let newer = r.create_snapshot("manual", true).unwrap().unwrap();
+        assert_eq!(r.newest_valid_revision().unwrap()["revisionId"], newer["revisionId"]);
+        fs::write(newer["path"].as_str().unwrap(), b"not gzip").unwrap();
+        r.verification_cache.clear();
+        let chosen = r.newest_valid_revision().unwrap();
+        assert_eq!(chosen["revisionId"], older["revisionId"], "the damaged newest point is passed over");
+        assert_eq!(chosen["verified"], json!(true));
     }
 }

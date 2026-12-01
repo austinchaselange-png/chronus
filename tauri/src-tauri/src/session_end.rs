@@ -34,6 +34,15 @@ pub(crate) fn session_end_line(asked: bool, answered: bool) -> String {
     }
 }
 
+/// The page's final save for a session end reached the disk. That is what Windows is waiting
+/// for, so it counts as the answer even if the page's own reply never arrives: on 2026-11-30
+/// the page saved and its push failed within 171 ms, yet no reply came within 4.5 s (C-01).
+pub(crate) fn final_save_done(app: &App) {
+    if app.session_ending.load(Ordering::SeqCst) && !app.session_done.swap(true, Ordering::SeqCst) {
+        app.log("session end: the page's final save is on disk");
+    }
+}
+
 /// The page was asked to save for a session end and hasn't answered.
 pub(crate) fn unanswered(app: &App) -> bool {
     app.session_ending.load(Ordering::SeqCst) && !app.session_done.load(Ordering::SeqCst)
@@ -214,5 +223,22 @@ mod tests {
         assert!(!wait(&app, Duration::from_millis(60), || {}));
         assert!(started.elapsed() >= Duration::from_millis(60));
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_final_save_answers_for_the_page() {
+        // C-01: the page's reply may never arrive; its final save reaching the disk is enough.
+        let app = App::for_tests();
+        final_save_done(&app);
+        assert!(!app.session_done.load(Ordering::SeqCst), "no session end: nothing to answer");
+        app.session_ending.store(true, Ordering::SeqCst);
+        assert!(unanswered(&app));
+        final_save_done(&app);
+        assert!(app.session_done.load(Ordering::SeqCst));
+        assert!(!unanswered(&app));
+        assert_eq!(
+            session_end_line(true, !unanswered(&app)),
+            format!("{} (windows session ending)", crate::CLEAN_EXIT)
+        );
     }
 }

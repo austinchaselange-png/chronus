@@ -1,7 +1,7 @@
 //! Sample data for the offline demo account. Built with the same payload
 //! builders as real writes, so the demo exercises the real pipeline.
 
-use chrono::{Duration, NaiveDate};
+use things_cloud::dates::{self, Date};
 use things_cloud::ops::{self, start, TaskCreate, TaskUpdate};
 use things_cloud::recurrence::{self, RepeatSpec, RepeatUnit};
 use things_cloud::state::TaskType;
@@ -29,9 +29,9 @@ fn task(title: &str) -> TaskCreate {
     TaskCreate { title: title.into(), st: start::ANYTIME, ..Default::default() }
 }
 
-pub fn seed(today: NaiveDate, now: f64) -> Vec<Vec<Item>> {
+pub fn seed(today: Date, now: f64) -> Vec<Vec<Item>> {
     let mut s = Seed { items: vec![], ix: 0, now };
-    let d = |days: i64| today + Duration::days(days);
+    let d = |days: i64| dates::add_days(today, days).expect("demo dates are near today");
 
     let tag = |s: &mut Seed, title: &str| {
         let tid = id::new_id();
@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn demo_seed_is_valid_and_rich() {
-        let today = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
+        let today = dates::ymd(2026, 10, 16).unwrap();
         let entries = seed(today, 1.0);
         let mut state = State::new();
         state.apply_entries(0, &entries).unwrap();

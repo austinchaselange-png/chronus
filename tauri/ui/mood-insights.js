@@ -170,6 +170,7 @@
       }
       rows.push({
         date: d.date,
+        tags: new Set(d.tags || []),
         mood: d.mood ?? null,
         energy: d.energy ?? null,
         sleep: sleepCodes.size && (prev || sleep) ? sleep : null,
@@ -249,6 +250,14 @@
         cut => (cut === 0 ? `the day after any ${g}` : `the day after ${fmtH(cut)} h or more of ${g}`),
       );
     }
+    // Day tags (1.2): how tagged days (sick, travel…) compare, with the same checks as the rest.
+    for (const tag of s.dayTags || [])
+      test(
+        `tag:${tag.id}`,
+        r => (r.tags.has(tag.id) ? 1 : 0),
+        'tag',
+        () => `on days tagged ${tag.name}`,
+      );
     if (outcome === 'mood')
       test(
         'energy',

@@ -519,7 +519,8 @@ function activityGoalRows(counts, days) {
       .map(g => {
         const c = cat(g.code),
           actual = (counts[g.code] || 0) / 2,
-          target = g.period === 'day' ? g.hours * n : (g.hours * n) / 7,
+          // Its rate per day times the days counted: per day, week, month or year (1.2).
+          target = Analysis.goalRate(g) * n,
           pct = target ? actual / target : 0;
         return (
           '<div class="goal-row ' +
@@ -566,12 +567,14 @@ function activityGoalsEditorHTML() {
         uiColor(cat(g.code)?.color) +
         '"></span><select data-ag-field="code" aria-label="Activity">' +
         options(g.code) +
-        '</select><label class="number-field"><input type="number" min="0.5" max="168" step="0.5" data-ag-field="hours" value="' +
+        '</select><label class="number-field"><input type="number" min="0.5" max="8784" step="0.5" data-ag-field="hours" value="' +
         g.hours +
         '" aria-label="Hours"><span>h</span></label>' +
-        segmentedChoice('ag-period-' + i, g.period === 'day' ? 'day' : 'week', [
+        segmentedChoice('ag-period-' + i, ['day', 'week', 'month', 'year'].includes(g.period) ? g.period : 'week', [
           ['day', 'a day'],
           ['week', 'a week'],
+          ['month', 'a month'],
+          ['year', 'a year'],
         ]) +
         '<button class="icon-button danger" data-ag-remove="' +
         i +
@@ -585,7 +588,7 @@ function activityGoalsEditorHTML() {
     icon('plus', 14) +
     ' Add Goal</button></div><div class="form-group" id="ag-list">' +
     (rows || '<div class="rv-empty">No activity goals yet. Add one to track, say, 2 h of Reading a day.</div>') +
-    '</div><p class="section-foot">Saved as you change them. They show in Overview, Weekly Review and the Weekly goals tile.</p></div>'
+    '</div><p class="section-foot">Saved as you change them. They show in Overview, Weekly Review and the Goals tile. Days tagged Sick, Travel or Vacation (or any tag set to leave days out) don’t count against a goal.</p></div>'
   );
 }
 function saveActivityGoals(list, rerenderList = true) {
@@ -629,7 +632,13 @@ document.addEventListener('change', e => {
   if (!list[i]) return;
   list[i] = {
     ...list[i],
-    [f.dataset.agField]: f.dataset.agField === 'hours' ? Math.max(0.5, Math.min(168, Number(f.value) || 1)) : f.value,
+    [f.dataset.agField]:
+      f.dataset.agField === 'hours'
+        ? Math.max(
+            0.5,
+            Math.min({ day: 24, week: 168, month: 744, year: 8784 }[list[i].period] || 168, Number(f.value) || 1),
+          )
+        : f.value,
   };
   saveActivityGoals(list, f.dataset.agField === 'code');
 });
@@ -671,6 +680,15 @@ function renderSettingsV3() {
       'Compact sidebar',
       'Show only icons in the sidebar. Ctrl+\\ switches between the two.',
       `<input class="switch" type="checkbox" id="compact-nav" ${p.compactNav ? 'checked' : ''}>`,
+    ),
+    settingsRow(
+      'Time format',
+      'How times read across Chronus. System follows the clock in Windows’ regional format.',
+      segmentedChoice('time-format', ['12', '24'].includes(p.timeFormat) ? p.timeFormat : 'system', [
+        ['system', 'System'],
+        ['12', '12-hour'],
+        ['24', '24-hour'],
+      ]),
     ),
     settingsRow(
       'Week starts on',
@@ -729,11 +747,19 @@ function renderSettingsV3() {
   ].join('');
   const goals = groups
     .map(group => {
-      const target = state.goals.groupTargets.find(g => g.group === group)?.weeklyHours || 0;
+      const goal = state.goals.groupTargets.find(g => g.group === group),
+        target = goal?.hours ?? goal?.weeklyHours ?? 0,
+        period = goal?.period || 'week';
       return settingsRow(
         esc(group),
         '',
-        `<label class="number-field"><input type="number" min="0" max="168" step="0.5" data-group-goal="${esc(group)}" value="${target}" aria-label="${esc(group)} weekly hours"><span>h / week</span></label>`,
+        `<div class="inline"><label class="number-field"><input type="number" min="0" max="8784" step="0.5" data-group-goal="${esc(group)}" value="${target}" aria-label="${esc(group)} goal hours"><span>h</span></label><select data-group-goal-period="${esc(group)}" aria-label="${esc(group)} goal period">${[
+          ['week', 'a week'],
+          ['month', 'a month'],
+          ['year', 'a year'],
+        ]
+          .map(([v, l]) => `<option value="${v}" ${v === period ? 'selected' : ''}>${l}</option>`)
+          .join('')}</select></div>`,
         target ? '' : 'is-muted',
       );
     })
@@ -815,7 +841,7 @@ function renderSettingsV3() {
       card(
         'Group goals',
         goals || settingsRow('No activity groups', '', ''),
-        'Weekly hours across every activity in a group. Use 0 to hide a goal. Save these with the bar at the bottom.',
+        'Hours across every activity in a group, per week, month or year. Use 0 to hide a goal. Save these with the bar at the bottom. Days a tag leaves out don’t count against a goal.',
       ) + activityGoalsEditorHTML(),
     ),
     pane(

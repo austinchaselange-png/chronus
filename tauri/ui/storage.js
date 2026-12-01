@@ -157,6 +157,9 @@
     get drive() {
       return desktop()?.drive || null;
     },
+    trace(message) {
+      desktop()?.trace?.(message);
+    },
     get mode() {
       return desktop()?.isDesktop ? 'desktop' : 'web';
     },

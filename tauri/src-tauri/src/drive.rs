@@ -109,6 +109,8 @@ pub struct DriveSync {
     queue: tokio::sync::Mutex<()>,
     connect_lock: tokio::sync::Mutex<()>,
     host: Arc<dyn Host>,
+    /// Seals what is uploaded and opens what is downloaded (encrypted sync copies, 1.2).
+    crypto: Arc<crate::sync_crypto::SyncCrypto>,
 }
 
 fn base64url(bytes: &[u8]) -> String {
@@ -148,9 +150,9 @@ fn locale_number(value: f64) -> String {
 
 /// `new Date(value).toLocaleString()` for en-US.
 pub fn locale_datetime(value: &str) -> String {
-    match chrono::DateTime::parse_from_rfc3339(value) {
-        Ok(dt) => dt.with_timezone(&chrono::Local).format("%-m/%-d/%Y, %-I:%M:%S %p").to_string(),
-        Err(_) => "Invalid Date".into(),
+    match crate::time::parse_rfc3339(value) {
+        Some(ts) => crate::time::local_text(ts),
+        None => "Invalid Date".into(),
     }
 }
 
@@ -213,7 +215,29 @@ impl DriveSync {
             queue: tokio::sync::Mutex::new(()),
             connect_lock: tokio::sync::Mutex::new(()),
             host,
+            crypto: Arc::new(crate::sync_crypto::SyncCrypto::disabled()),
         }
+    }
+
+    /// Encrypts the copy on Google Drive with this PC's sync passphrase (Settings › Sync).
+    pub fn with_crypto(mut self, crypto: Arc<crate::sync_crypto::SyncCrypto>) -> Self {
+        self.crypto = crypto;
+        self
+    }
+
+    /// For the sync health card: is Drive's copy this computer's tracker, and when was that
+    /// last confirmed?
+    pub fn health(&self, local_hash: Option<&str>) -> Value {
+        let state = self.state();
+        let connected = jsjson::truthy(state.get("refreshTokenEnc"));
+        json!({
+            "on": connected && state.get("autoSync") != Some(&Value::Bool(false)),
+            "connected": connected,
+            "current": local_hash.is_some() && str_of(&state, "lastSyncedHash").as_deref() == local_hash,
+            "lastSyncAt": state.get("lastSyncAt").cloned().unwrap_or(Value::Null),
+            "lastError": state.get("lastError").cloned().unwrap_or(Value::Null),
+            "conflict": jsjson::truthy(state.get("conflict")),
+        })
     }
 
     fn state(&self) -> Map<String, Value> {
@@ -236,7 +260,7 @@ impl DriveSync {
         let temp = integrity::temp_path(&self.state_path);
         let persist = || -> Result<(), String> {
             integrity::write_durable(&temp, &integrity::pretty_bytes(&Value::Object(state.clone())))?;
-            std::fs::rename(&temp, &self.state_path).map_err(|e| e.to_string())
+            integrity::rename_durable(&temp, &self.state_path)
         };
         if let Err(error) = persist() {
             let _ = std::fs::remove_file(&temp);
@@ -645,7 +669,8 @@ impl DriveSync {
             }
         }
         let q = urlencode(&format!("name='{FILE_NAME}' and trashed=false"));
-        let list = self.request_json(&format!("{DRIVE}/files?spaces=appDataFolder&q={q}&orderBy=modifiedTime%20desc&pageSize=10&fields=files({FILE_FIELDS})"), reqwest::Method::GET, vec![], None).await?;
+        // Oldest first, as settle_duplicates() agrees on, so two PCs pick the same file (B-09).
+        let list = self.request_json(&format!("{DRIVE}/files?spaces=appDataFolder&q={q}&orderBy=createdTime&pageSize=10&fields=files({FILE_FIELDS})"), reqwest::Method::GET, vec![], None).await?;
         Ok(list.get("files").and_then(Value::as_array).and_then(|f| f.first()).cloned())
     }
 
@@ -653,7 +678,9 @@ impl DriveSync {
         let response = self
             .request(&format!("{DRIVE}/files/{}?alt=media", urlencode(file_id)), reqwest::Method::GET, vec![], None)
             .await?;
-        let text = response.text().await?;
+        let sealed = response.bytes().await?;
+        let opened = self.crypto.open(&sealed).map_err(DriveError::new)?;
+        let text = String::from_utf8_lossy(&opened);
         let payload: Value = serde_json::from_str(&text)
             .map_err(|e| DriveError::new(format!("The tracker on Google Drive could not be read: {e}")))?;
         let validation = validate_payload(&payload);
@@ -670,14 +697,19 @@ impl DriveSync {
         let boundary = format!("chrono-{}", uuid::Uuid::new_v4());
         let device: String = self.hostname.chars().take(60).collect();
         let version: String = self.app_version.chars().take(30).collect();
-        let mut metadata = json!({ "name": FILE_NAME, "mimeType": "application/json", "appProperties": { "contentHash": hash, "device": device, "appVersion": version } });
+        // "encrypted" says whether the copy is sealed, so turning encryption on or off rewrites
+        // it even when its content already matches (sync_crypto.rs).
+        let encrypted = if self.crypto.enabled() { "1" } else { "0" };
+        let mut metadata = json!({ "name": FILE_NAME, "mimeType": "application/json", "appProperties": { "contentHash": hash, "device": device, "appVersion": version, "encrypted": encrypted } });
+        let content = self.crypto.seal(jsjson::stringify(payload).into_bytes()).map_err(DriveError::new)?;
+        let content = String::from_utf8(content).map_err(|e| DriveError::new(e.to_string()))?;
         if file_id.is_none() {
             metadata["parents"] = json!(["appDataFolder"]);
         }
         let body = format!(
             "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{}\r\n--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{}\r\n--{boundary}--",
             jsjson::stringify(&metadata),
-            jsjson::stringify(payload)
+            content.trim_end()
         );
         let (url, method) = match file_id {
             Some(id) => (
@@ -768,7 +800,8 @@ impl DriveSync {
                     None,
                 )
                 .await?;
-            let Ok(payload) = serde_json::from_str::<Value>(&response.text().await?) else { continue };
+            let Ok(opened) = self.crypto.open(&response.bytes().await?) else { continue };
+            let Ok(payload) = serde_json::from_slice::<Value>(&opened) else { continue };
             let copy = self.keep_conflict_copy(&payload)?;
             self.host.log(&format!(
                 "drive: another device saved during this upload; its version was kept at {}",
@@ -859,6 +892,9 @@ impl DriveSync {
             "drive merge: {} change(s) from Google Drive merged with this computer's",
             merged.from_remote
         ));
+        if let Some(note) = crate::merge::kept_local_note(&merged) {
+            self.host.log(&format!("drive merge: {note}"));
+        }
         Ok(Some("merged"))
     }
 
@@ -992,6 +1028,17 @@ impl DriveSync {
             .and_then(|p| p.get("contentHash"))
             .filter(|v| jsjson::truthy(Some(v)))
             .map(jsjson::js_string);
+        // Sealed or not as this PC is set to write it (encryption turned on or off since).
+        let sealed = remote.get("appProperties").and_then(|p| p.get("encrypted")).and_then(Value::as_str) == Some("1");
+        if claimed.is_some() && claimed == local_hash && sealed != self.crypto.enabled() {
+            if let Some(local) = &local {
+                let hash = local_hash.clone().unwrap_or_default();
+                let uploaded = self.push_over(local, &hash, &remote).await?;
+                self.write_state(json!({ "lastSyncedHash": hash, "fileId": uploaded.get("id").cloned().unwrap_or(Value::Null), "conflict": false, "remoteModifiedTime": Self::remote_time(&uploaded) }))?;
+                self.remember_base(local);
+                return Ok("pushed");
+            }
+        }
         if claimed.is_some() && claimed == local_hash {
             if let Some(local) = &local {
                 if base.as_deref() != local_hash.as_deref() || !self.base_path.exists() {

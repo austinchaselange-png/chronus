@@ -26,6 +26,37 @@ function reviewPeriod(offset = reviewOffset, mode = reviewMode) {
     days: state.days.filter(d => d.date >= dates[0] && d.date <= dates[dates.length - 1] && d.date <= localDateKey()),
   };
 }
+// The same dates a year earlier (29 Feb → 28 Feb), the first `count` of `dates`, or null
+// while older history hasn't loaded that far back yet (1.2).
+function lastYearDays(dates, count) {
+  const back = key => {
+    const [y, m, d] = key.split('-').map(Number);
+    return localDateKey(new Date(y - 1, m - 1, Math.min(d, new Date(y - 1, m, 0).getDate()), 12));
+  };
+  const from = back(dates[0]),
+    to = back(dates[Math.max(0, Math.min(count, dates.length) - 1)]);
+  if (!state.days.length || state.days[0].date > from) return null;
+  return state.days.filter(d => d.date >= from && d.date <= to);
+}
+// "▲ 12 h vs the same days last year", or '' with nothing logged then.
+function lastYearDeltaHTML(dates, count, total, unit) {
+  const days = count ? lastYearDays(dates, count) : null;
+  if (!days) return '';
+  const before = [...reviewCounts(days).values()].reduce((n, h) => n + h, 0);
+  if (!before) return '';
+  const d = total - before,
+    digits = unit === 'week' ? 1 : 0;
+  return (
+    '<span class="rv-delta rv-delta-year ' +
+    (d >= 0 ? 'up' : 'down') +
+    '">' +
+    (d >= 0 ? '▲ ' : '▼ ') +
+    Math.abs(d).toFixed(digits) +
+    ' h vs ' +
+    (count < dates.length ? 'the same days last year' : 'the same ' + unit + ' last year') +
+    '</span>'
+  );
+}
 function reviewModeSwitch() {
   return (
     '<div class="segmented rv-mode">' +
@@ -138,6 +169,7 @@ function renderPeriodReview() {
       vs +
       '</span>'
     : '';
+  const yearHTML = lastYearDeltaHTML(dates, reviewOffset === 0 ? n : dates.length, total, mode);
   // Buckets: weeks of the month, or months of the year.
   const buckets = [];
   if (mode === 'month') {
@@ -234,6 +266,7 @@ function renderPeriodReview() {
     total.toFixed(0) +
     '<span>h</span></div><div class="ov-foot">' +
     deltaHTML +
+    yearHTML +
     '</div>' +
     bar +
     legend +
@@ -253,10 +286,9 @@ function renderPeriodReview() {
 }
 
 function reviewWeek(offset = reviewOffset) {
-  const startsMonday = state.preferences.weekStartsOn !== 'sunday';
   const today = dateObj(localDateKey()),
     start = new Date(today);
-  start.setDate(start.getDate() - (startsMonday ? (start.getDay() + 6) % 7 : start.getDay()) + offset * 7);
+  start.setDate(start.getDate() - weekdayOffset(start) + offset * 7);
   const dates = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(start);
     d.setDate(d.getDate() + i);
@@ -362,6 +394,7 @@ function renderReviewV3() {
       (reviewOffset === 0 ? 'the same days last week' : 'the week before') +
       '</span>'
     : '';
+  const yearHTML = lastYearDeltaHTML(dates, reviewOffset === 0 ? days.length : 7, total, 'week');
   const top =
     rows
       .slice(0, 10)
@@ -394,7 +427,15 @@ function renderReviewV3() {
     d.notes?.forEach((n, i) => {
       if (n && (i === 0 || d.notes[i - 1] !== n)) notes.push({ date: d.date, i, n });
     });
-  const report = Analysis.dashboard(Core, days, state.categories, state.goals, state.preferences.accent);
+  const report = Analysis.dashboard(
+    Core,
+    days,
+    state.categories,
+    state.goals,
+    state.preferences.accent,
+    undefined,
+    Core.excludedDates(state),
+  );
   const moods = days.filter(d => typeof d.mood === 'number');
   // Coverage and mood share one compact card; Goals runs from the top beside them.
   const cov = elapsed ? Math.round(Math.min(1, total / elapsed) * 100) : 0;
@@ -445,6 +486,7 @@ function renderReviewV3() {
     esc(title) +
     ' · ' +
     esc(rangeLabel) +
+    esc(window.ChronoDayTags?.note(report.excludedDays) || '') +
     '</div></div><div class="toolbar">' +
     reviewModeSwitch() +
     '<div class="segmented icon-segmented"><button data-review-step="-1" aria-label="Previous week">' +
@@ -460,6 +502,7 @@ function renderReviewV3() {
     total.toFixed(1) +
     '<span>h</span></div><div class="ov-foot">' +
     deltaHTML +
+    yearHTML +
     '</div>' +
     bar +
     legend +
