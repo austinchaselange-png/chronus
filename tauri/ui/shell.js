@@ -588,11 +588,12 @@
         const actRows = actGoals
           .slice(0, 4)
           .map(g => {
-            const { codes, share } = span(g.period || 'week'),
+            const spec = Core.goalSpec(g),
+              { codes, share } = span(spec.period),
               got = codes.filter(c => c === g.code).length / 2,
-              target = g.hours * share,
+              target = spec.hours * share,
               f = target ? Math.min(1, got / target) : 1;
-            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(nameOf(g.code))}${when[g.period || 'week']}</span><b>${hours(got)} / ${hours(target)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOf(g.code))}"></i></div></div>`;
+            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(nameOf(g.code))}${when[Core.goalSpec(g).period]}</span><b>${hours(got)} / ${hours(target)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOf(g.code))}"></i></div></div>`;
           })
           .join('');
         return `

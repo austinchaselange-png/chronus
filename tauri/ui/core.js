@@ -141,9 +141,29 @@
   // its rate per day times the days counted.
   const GOAL_PERIOD_DAYS = { day: 1, week: 7, month: 365.25 / 12, year: 365.25 };
   const GOAL_MAX_HOURS = { day: 24, week: 168, month: 744, year: 8784 };
+  /**
+   * What a goal asks for: { period, hours }. A month's or year's activity goal is stored as its
+   * weekly share in `hours`/`period` (what versions before 1.2 read) with the real target in
+   * `every`/`target`, so an older PC shows a sensible weekly goal instead of "40 h a week"
+   * for "40 h a month" (audit 2026-12-01 #2, D-06). The rate per day is the same either way.
+   */
+  const goalSpec = goal =>
+    goal?.every
+      ? { period: goal.every, hours: Number(goal.target) || 0 }
+      : { period: goal?.period || 'week', hours: Number(goal?.hours ?? goal?.weeklyHours) || 0 };
+  /** An activity goal as stored, from what it asks for. */
+  function activityGoal(code, hours, period) {
+    const p = ['day', 'week', 'month', 'year'].includes(period) ? period : 'week';
+    const h = Math.max(0, Math.min(GOAL_MAX_HOURS[p], Number(hours) || 0));
+    if (p === 'day' || p === 'week') return { code: String(code), hours: h, period: p };
+    const share = Math.round(((h * 7) / GOAL_PERIOD_DAYS[p]) * 100) / 100;
+    return { code: String(code), hours: share, period: 'week', every: p, target: h };
+  }
   /** Hours a goal asks for per day. */
-  const goalRate = goal =>
-    (Number(goal?.hours ?? goal?.weeklyHours) || 0) / (GOAL_PERIOD_DAYS[goal?.period] || GOAL_PERIOD_DAYS.week);
+  const goalRate = goal => {
+    const spec = goalSpec(goal);
+    return spec.hours / (GOAL_PERIOD_DAYS[spec.period] || GOAL_PERIOD_DAYS.week);
+  };
   const arr = v => (Array.isArray(v) ? v : []),
     obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   // Local calendar date (YYYY-MM-DD); reports and the grid must agree on 'today'.
@@ -257,12 +277,11 @@
         ? s.goals.activityTargets
             .filter(g => g && typeof g === 'object' && codes.has(String(g.code)))
             .map(g => {
-              const period = ['day', 'week', 'month', 'year'].includes(g.period) ? g.period : 'week';
-              return {
-                code: String(g.code),
-                hours: Math.max(0, Math.min(GOAL_MAX_HOURS[period], Number(g.hours) || 0)),
-                period,
-              };
+              // 1.2.0 stored a month's goal as period 'month'; now as a weekly share plus every/target.
+              const spec = ['month', 'year'].includes(g.every)
+                ? { period: g.every, hours: g.target }
+                : { period: g.period, hours: g.hours };
+              return activityGoal(g.code, spec.hours, spec.period);
             })
         : [];
     }
@@ -800,6 +819,7 @@
   const sessionKeySet = sessionKeys;
   /** Dates whose tags say to leave them out of averages, goals and streaks (1.2). */
   function excludedDates(state) {
+    if (state?.preferences?.beta?.features?.dayTags === false) return new Set();
     const excluding = new Set((state?.dayTags || []).filter(t => t.exclude).map(t => t.id));
     const out = new Set();
     if (!excluding.size) return out;
@@ -885,12 +905,14 @@
     longestCompleteStreak,
     DEFAULT_DAY_TAGS,
     GOAL_PERIOD_DAYS,
+    goalSpec,
+    activityGoal,
+    goalRate,
     uses24h,
     setTimeFormat,
     clockText,
     hourCycle,
     timeText,
-    goalRate,
     excludedDates,
     withoutExcluded,
   };

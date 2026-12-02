@@ -18,6 +18,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub const FILE_NAME: &str = "chronus-tracker.json";
+/// Lines a phone adds to log from it (1.2.1): one entry a line, such as "2-4pm study".
+pub const INBOX_NAME: &str = "inbox.txt";
+/// More than any phone sends between two syncs.
+const INBOX_MAX_BYTES: usize = 256 * 1024;
+
+fn inbox_lines(text: &str) -> Vec<String> {
+    text.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+}
 
 pub struct FolderSync {
     state_path: PathBuf,
@@ -80,7 +88,44 @@ impl FolderSync {
             "lastSyncAt": state.get("lastSyncAt").cloned().unwrap_or(Value::Null),
             "lastError": state.get("lastError").cloned().unwrap_or(Value::Null),
             "conflict": state.get("conflict").and_then(Value::as_bool).unwrap_or(false),
+            // Encrypted or not, and whether this PC can open it (Settings › Sync, 1.2.1).
+            "sealed": folder.as_deref().and_then(|f| std::fs::read(Path::new(f).join(FILE_NAME)).ok()).map(|b| crate::sync_crypto::is_envelope(&b)),
+            "opens": folder.as_deref().and_then(|f| std::fs::read(Path::new(f).join(FILE_NAME)).ok()).map(|b| self.crypto.open(&b).is_ok()),
         })
+    }
+
+    /// The lines waiting in the sync folder's inbox.txt (logging from a phone).
+    pub fn inbox_read(&self) -> Value {
+        let Some(folder) = self.get("folder").as_str().map(PathBuf::from) else {
+            return json!({ "folder": false, "lines": [] });
+        };
+        let mut bytes = std::fs::read(folder.join(INBOX_NAME)).unwrap_or_default();
+        bytes.truncate(INBOX_MAX_BYTES);
+        json!({ "folder": true, "lines": inbox_lines(&String::from_utf8_lossy(&bytes)).into_iter().take(200).collect::<Vec<_>>() })
+    }
+
+    /// Removes `done` (each line once) from inbox.txt. Read again just before writing, so a
+    /// line the phone added meanwhile stays.
+    pub fn inbox_remove(&self, done: &[String]) -> Result<usize, String> {
+        let _turn = self.turn.lock_ok();
+        let Some(folder) = self.get("folder").as_str().map(PathBuf::from) else { return Ok(0) };
+        let file = folder.join(INBOX_NAME);
+        let Ok(bytes) = std::fs::read(&file) else { return Ok(0) };
+        let mut lines = inbox_lines(&String::from_utf8_lossy(&bytes));
+        let mut removed = 0;
+        for line in done {
+            if let Some(at) = lines.iter().position(|l| l == line.trim()) {
+                lines.remove(at);
+                removed += 1;
+            }
+        }
+        let mut text = lines.join("\n");
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        integrity::write_file_atomic(&file, text.as_bytes())
+            .map_err(|e| format!("Couldn't update inbox.txt in the sync folder ({e})."))?;
+        Ok(removed)
     }
 
     /// Whether the copy in the folder opens with `crypto`'s passphrase (checked when it's set).
@@ -341,6 +386,9 @@ impl FolderSync {
                         json!({ "lastSyncAt": integrity::now_iso(), "lastAction": action, "lastError": null }),
                     );
                 }
+                if ["pushed", "pulled", "merged", "in-sync"].contains(&action) {
+                    self.host.on_synced();
+                }
                 (action, None)
             }
             // Someone (this computer or the folder) changed mid-sync: the next run sorts it out.
@@ -524,5 +572,20 @@ mod tests {
         let sync = FolderSync::new(dir.path(), host).with_crypto(crypto);
         assert_eq!(sync.sync(false, false, true)["action"], "pushed");
         assert!(!crate::sync_crypto::is_envelope(&std::fs::read(&file).unwrap()));
+    }
+
+    #[test]
+    fn the_inbox_gives_its_lines_and_keeps_what_arrived_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("drive").join("Chronus")).unwrap();
+        let (sync, _) = setup(dir.path());
+        let inbox = dir.path().join("drive").join("Chronus").join(INBOX_NAME);
+        assert_eq!(sync.inbox_read()["lines"], json!([]));
+        std::fs::write(&inbox, "\u{feff}2-4pm study\r\n\r\n  last 1h reading  \n").unwrap();
+        assert_eq!(sync.inbox_read()["lines"], json!(["2-4pm study", "last 1h reading"]));
+        // The phone adds a line before the logged one is removed.
+        std::fs::write(&inbox, "2-4pm study\nlast 1h reading\n6-7pm gym\n").unwrap();
+        assert_eq!(sync.inbox_remove(&["2-4pm study".into(), "not there".into()]).unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(&inbox).unwrap(), "last 1h reading\n6-7pm gym\n");
     }
 }

@@ -114,12 +114,27 @@ pub async fn sync_health(app: Shared<'_>, folder: FolderState<'_>) -> Res<Value>
             "hasTracker": local.is_some(),
             "drive": app.drive().health(local.as_deref()),
             "folder": folder.health(local.as_deref()),
+            "unsyncedSince": app.unsynced_since(),
         }))
     })
     .await
 }
 
 pub(crate) type CryptoState<'a> = tauri::State<'a, Arc<sync_crypto::SyncCrypto>>;
+
+/// Lines waiting in the sync folder's inbox.txt (logging from a phone, 1.2.1).
+#[tauri::command]
+pub async fn inbox_read(folder: FolderState<'_>) -> Res<Value> {
+    let folder = Arc::clone(folder.inner());
+    blocking(move || Ok(folder.inbox_read())).await
+}
+
+/// Removes lines that were logged or discarded from inbox.txt.
+#[tauri::command]
+pub async fn inbox_remove(folder: FolderState<'_>, lines: Vec<String>) -> Res<usize> {
+    let folder = Arc::clone(folder.inner());
+    blocking(move || folder.inbox_remove(&lines).map_err(Into::into)).await
+}
 
 #[tauri::command]
 pub async fn sync_encryption_status(crypto: CryptoState<'_>) -> Res<Value> {
@@ -220,5 +235,8 @@ impl drive::Host for DriveHost {
     }
     fn log(&self, message: &str) {
         self.app.log(message);
+    }
+    fn on_synced(&self) {
+        self.app.mark_synced();
     }
 }

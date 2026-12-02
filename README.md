@@ -23,7 +23,17 @@ shows you where the time went. Your data stays on your PC in one file that's nev
   week, month or year.
 - **Do it from the keyboard.** Ctrl+K finds pages, notes and events, and runs actions: log
   an activity now, go to a date ("dec 3", "yesterday"), start the focus timer, export,
-  sync. Reminders have buttons that log the empty hours without opening Chronus.
+  sync. Reminders have buttons that log the empty hours without opening Chronus, with the
+  activity your apps point to first.
+- **Log from anywhere.** Your phone adds lines to `inbox.txt` in the sync folder ("2-4pm
+  study"), and Chronus offers them for logging. `Chrono.exe --log "2-4pm study"` logs from
+  scripts, Stream Deck or AutoHotkey. After the PC slept overnight, Chronus offers that
+  time as Sleep.
+- **See how it's going.** Weekly Review shows whether each goal was met in each of its last
+  12 periods; Overview can show only the days with one tag; Settings › About shows how the
+  last shutdowns and syncs went.
+- **Switch any of it off.** Each newer feature has its own switch in Settings › Beta › New
+  features.
 - **Optional extras.** Google Drive or folder sync with a three-way merge and optional
   encryption, a read-only Google Calendar panel, a 12- or 24-hour clock, in-app updates,
   and Beta features such as plain-English quick log ("9-5 work, slept 11-7",
@@ -97,8 +107,8 @@ flowchart LR
   time. It opens on recent days and loads older history in the background, so start-up
   stays near 1.5 s with five years of data.
 - **Tests:**
-  - 143 JavaScript unit tests and 165 Rust tests, plus ESLint, Prettier, rustfmt, clippy and
-    `cargo audit` (failing on unmaintained crates too)
+  - 150 JavaScript unit tests and 170 Rust tests, plus ESLint, Prettier, rustfmt, clippy,
+    `npm audit` and `cargo audit` (failing on unmaintained crates too)
   - a headless smoke test that visits every page and Settings tab in both themes and checks
     accessible names and Windows High Contrast
   - end-to-end checks that drive the real app with mouse and keyboard and simulate a
@@ -136,12 +146,12 @@ checks and how releases are made, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Status
 
-**1.2.0** (December 2026) is in development on the `chronus-1.2` branch: every finding of the
-[2026-12-01 audit](docs/audits/chronus-full-audit-2026-12-01.md) fixed, plus the features
-above. 1.1.3 is the release in daily use by its author. Chronus is not yet ready for public
+**1.2.1** (December 2026) is in development on the `chronus-1.2` branch: every finding of the
+[2026-12-01 audits](docs/audits/chronus-full-audit-2026-12-01.md) ([second pass](docs/audits/chronus-audit-2-2026-12-01.md))
+fixed, plus the features above. 1.1.3 is the release in daily use by its author. Chronus is not yet ready for public
 distribution: the installer is unsigned, Google sync needs your own Google OAuth client,
 published (in "Testing", Google ends its sign-ins after 7 days), and in-app updates need
-the releases on a public address. See the [release checklist](docs/audits/V1-RELEASE-CHECKLIST.md).
+a public releases repository (`build-installer.ps1 -Publish` fills it). See the [release checklist](docs/audits/V1-RELEASE-CHECKLIST.md).
 
 ## Licence
 

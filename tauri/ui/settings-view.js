@@ -568,9 +568,9 @@ function activityGoalsEditorHTML() {
         '"></span><select data-ag-field="code" aria-label="Activity">' +
         options(g.code) +
         '</select><label class="number-field"><input type="number" min="0.5" max="8784" step="0.5" data-ag-field="hours" value="' +
-        g.hours +
+        Core.goalSpec(g).hours +
         '" aria-label="Hours"><span>h</span></label>' +
-        segmentedChoice('ag-period-' + i, ['day', 'week', 'month', 'year'].includes(g.period) ? g.period : 'week', [
+        segmentedChoice('ag-period-' + i, Core.goalSpec(g).period, [
           ['day', 'a day'],
           ['week', 'a week'],
           ['month', 'a month'],
@@ -619,7 +619,7 @@ document.addEventListener('click', e => {
     const i = Number(choice.closest('[data-choice]').dataset.choice.slice(10)),
       list = [...(state.goals.activityTargets || [])];
     if (list[i]) {
-      list[i] = { ...list[i], period: choice.dataset.choiceValue };
+      list[i] = Core.activityGoal(list[i].code, Core.goalSpec(list[i]).hours, choice.dataset.choiceValue);
       saveActivityGoals(list);
     }
   }
@@ -630,16 +630,11 @@ document.addEventListener('change', e => {
   const i = Number(f.closest('[data-ag]').dataset.ag),
     list = [...(state.goals.activityTargets || [])];
   if (!list[i]) return;
-  list[i] = {
-    ...list[i],
-    [f.dataset.agField]:
-      f.dataset.agField === 'hours'
-        ? Math.max(
-            0.5,
-            Math.min({ day: 24, week: 168, month: 744, year: 8784 }[list[i].period] || 168, Number(f.value) || 1),
-          )
-        : f.value,
-  };
+  const spec = Core.goalSpec(list[i]);
+  list[i] =
+    f.dataset.agField === 'hours'
+      ? Core.activityGoal(list[i].code, Math.max(0.5, Number(f.value) || 1), spec.period)
+      : Core.activityGoal(f.value, spec.hours, spec.period);
   saveActivityGoals(list, f.dataset.agField === 'code');
 });
 function renderSettingsV3() {

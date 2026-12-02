@@ -18,7 +18,22 @@
   let found = null,
     status = '',
     busy = false;
-  const endpoint = () => S()?.preferences?.updateEndpoint || null;
+  // The update address belongs to this PC: as a synced preference, another PC (or anyone who
+  // could write the synced tracker) chose where every PC looked (audit 2026-12-01 #2, D-08).
+  const ENDPOINT_KEY = 'chrono.update.endpoint';
+  const endpoint = () => {
+    try {
+      return localStorage.getItem(ENDPOINT_KEY) || null;
+    } catch {
+      return null;
+    }
+  };
+  const setEndpoint = value => {
+    try {
+      if (value) localStorage.setItem(ENDPOINT_KEY, value);
+      else localStorage.removeItem(ENDPOINT_KEY);
+    } catch {}
+  };
   const auto = () => S()?.preferences?.updateCheck !== false;
 
   async function check({ interactive = false } = {}) {
@@ -82,7 +97,7 @@
     const button = found?.available
       ? '<button class="button primary" id="update-install">Install and Restart</button>'
       : `<button class="button" id="update-check" ${busy ? 'disabled' : ''}>Check Now</button>`;
-    return `<div class="settings-group" id="updates-card"><h2>Updates</h2><div class="form-group">${settingsRow('Chronus updates', esc(status || 'Not checked yet.'), button)}${settingsRow('Check automatically', 'Once a day, and says when a newer version is ready. Nothing installs without you.', `<input class="switch" type="checkbox" id="update-auto" ${auto() ? 'checked' : ''}>`)}${settingsRow('Update address', 'Where Chronus looks for updates: the address of a latest.json. Leave empty for the default.', `<input type="url" id="update-endpoint" spellcheck="false" placeholder="Default (GitHub releases)" value="${esc(endpoint() || '')}">`)}</div><p class="section-foot">Updates are signed: Chronus installs only an update signed with its own key, wherever it comes from.</p></div>`;
+    return `<div class="settings-group" id="updates-card"><h2>Updates</h2><div class="form-group">${settingsRow('Chronus updates', esc(status || 'Not checked yet.'), button)}${settingsRow('Check automatically', 'Once a day, and says when a newer version is ready. Nothing installs without you.', `<input class="switch" type="checkbox" id="update-auto" ${auto() ? 'checked' : ''}>`)}${settingsRow('Update address', 'Where Chronus looks for updates: the address of a latest.json. Leave empty for the default.', `<input type="url" id="update-endpoint" spellcheck="false" placeholder="Default (the chronus-releases repository)" value="${esc(endpoint() || '')}">`)}</div><p class="section-foot">Updates are signed: Chronus installs only an update signed with its own key, wherever it comes from.</p></div>`;
   }
   function paint() {
     const pane = document.querySelector('.settings-v2 [data-pane="about"]');
@@ -105,22 +120,32 @@
         toast('The update address must start with https://');
         return;
       }
-      setPreference('updateEndpoint', value || null);
+      setEndpoint(value);
       found = null;
       status = '';
       paint();
     }
   });
   if (typeof onRendered === 'function') onRendered(paint);
-  // Once a day by itself, a minute after start, when switched on.
-  window.addEventListener('chrono:ready', () =>
-    setTimeout(() => {
-      let last = 0;
-      try {
-        last = Number(localStorage.getItem(KEY)) || 0;
-      } catch {}
-      if (auto() && Date.now() - last > DAY_MS) check();
-    }, 60 * 1000),
-  );
+  // Once a day by itself when switched on: a minute after start, then looked at every hour, so
+  // a Chronus left in the tray for days still checks (audit 2026-12-01 #2, D-04).
+  function due() {
+    let last = 0;
+    try {
+      last = Number(localStorage.getItem(KEY)) || 0;
+    } catch {}
+    if (auto() && Date.now() - last > DAY_MS) check();
+  }
+  window.addEventListener('chrono:ready', () => {
+    // An address set as a preference by 1.2.0 moves to this PC.
+    const old = S()?.preferences?.updateEndpoint;
+    if (old) {
+      if (!endpoint()) setEndpoint(old);
+      delete state.preferences.updateEndpoint;
+      if (typeof save === 'function') save();
+    }
+    setTimeout(due, 60 * 1000);
+  });
+  setInterval(due, 60 * 60 * 1000);
   window.ChronoUpdates = { check, install };
 })();

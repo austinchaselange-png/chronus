@@ -13,7 +13,7 @@ const categories = [
   { code: 'R', name: 'Reading', group: 'Leisure' },
 ];
 // Tuesday 1 December 2026, 2 PM.
-const ctx = { categories, now: new Date(2026, 11, 1, 14, 0), today: '2026-12-01' };
+const ctx = { categories, now: new Date(2026, 11, 1, 14, 0), today: '2026-12-01', dayFirst: false };
 const one = text => {
   const { entries, errors } = NL.parse(text, ctx);
   assert.deepEqual(errors, [], text);
@@ -38,6 +38,10 @@ test('written dates', () => {
   assert.equal(one('dec 3 9-11 gym'), 'G 2026-12-03 9-11');
   assert.equal(one('3rd of december 2-4pm reading'), 'R 2026-12-03 14-16');
   assert.equal(one('12/24 9-11 gym'), 'G 2026-12-24 9-11');
+  // Where dates are written day first, 12/3 is 12 March (D-09).
+  const dmy = NL.parse('12/3 9-11 gym', { ...ctx, dayFirst: true }).entries[0];
+  assert.equal(dmy.startDate, '2027-03-12');
+  assert.equal(typeof NL.dayFirst(), 'boolean');
   assert.equal(one('2026-12-05 9-11 gym'), 'G 2026-12-05 9-11');
   assert.equal(one('jan 2 9-11 gym'), 'G 2027-01-02 9-11', 'the nearest Jan 2 is next year');
   assert.equal(one('may 3pm-4pm gym'), 'G 2026-12-01 15-16', '"may 3pm" is a time, not 3 May');

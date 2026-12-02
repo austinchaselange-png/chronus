@@ -53,3 +53,20 @@ test('ago', () => {
   assert.equal(ago(at(72), now), '3 days ago');
   assert.equal(ago('not a date', now), null);
 });
+
+test('it says since when changes have been only on this PC (D-02)', () => {
+  const stale = summarize(
+    { hasTracker: true, unsyncedSince: at(30), drive: { on: false }, folder: folder({ lastSyncAt: at(31) }) },
+    true,
+    now,
+  );
+  assert.equal(stale.level, 'stale');
+  assert.match(stale.detail, /^Changes from 30 h ago are only on this PC\. Last copied off this PC 31 h ago\./);
+  // Off over a weekend, then one change an hour ago: an hour behind, not two days.
+  const fresh = summarize(
+    { hasTracker: true, unsyncedSince: at(1), drive: { on: false }, folder: folder({ lastSyncAt: at(40) }) },
+    true,
+    now,
+  );
+  assert.equal(fresh.level, 'behind');
+});

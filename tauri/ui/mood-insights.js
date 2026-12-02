@@ -251,7 +251,7 @@
       );
     }
     // Day tags (1.2): how tagged days (sick, travel…) compare, with the same checks as the rest.
-    for (const tag of s.dayTags || [])
+    for (const tag of s.preferences?.beta?.features?.dayTags === false ? [] : s.dayTags || [])
       test(
         `tag:${tag.id}`,
         r => (r.tags.has(tag.id) ? 1 : 0),

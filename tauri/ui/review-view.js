@@ -36,10 +36,14 @@ function lastYearDays(dates, count) {
   const from = back(dates[0]),
     to = back(dates[Math.max(0, Math.min(count, dates.length) - 1)]);
   if (!state.days.length || state.days[0].date > from) return null;
-  return state.days.filter(d => d.date >= from && d.date <= to);
+  return Core.withoutExcluded(
+    state,
+    state.days.filter(d => d.date >= from && d.date <= to),
+  );
 }
 // "▲ 12 h vs the same days last year", or '' with nothing logged then.
 function lastYearDeltaHTML(dates, count, total, unit) {
+  if (window.ChronoFeatures?.on('lastYear') === false) return '';
   const days = count ? lastYearDays(dates, count) : null;
   if (!days) return '';
   const before = [...reviewCounts(days).values()].reduce((n, h) => n + h, 0);
@@ -87,8 +91,9 @@ function renderPeriodReview() {
     prev = reviewPeriod(reviewOffset - 1);
   const n = days.length,
     sameDays = reviewOffset === 0 ? prev.days.filter(d => prev.dates.indexOf(d.date) < n) : prev.days;
-  const counts = reviewCounts(days),
-    before = reviewCounts(sameDays);
+  // Days a tag leaves out count like they do in Overview (audit 2026-12-01 #2, D-07).
+  const counts = reviewCounts(Core.withoutExcluded(state, days)),
+    before = reviewCounts(Core.withoutExcluded(state, sameDays));
   const sum = m => [...m.values()].reduce((a, h) => a + h, 0);
   const total = sum(counts),
     totalBefore = sum(before),
@@ -329,8 +334,10 @@ function renderReviewV3() {
     prev = reviewWeek(reviewOffset - 1);
   // Mid-week, compare with the same days of the week before, not the whole week.
   const sameDays = reviewOffset === 0 ? prev.days.filter(d => prev.dates.indexOf(d.date) < days.length) : prev.days;
-  const counts = reviewCounts(days),
-    before = reviewCounts(sameDays);
+  // Days a tag leaves out count like they do in Overview (audit 2026-12-01 #2, D-07).
+  const counted = Core.withoutExcluded(state, days);
+  const counts = reviewCounts(counted),
+    before = reviewCounts(Core.withoutExcluded(state, sameDays));
   const total = [...counts.values()].reduce((n, h) => n + h, 0),
     totalBefore = [...before.values()].reduce((n, h) => n + h, 0);
   const delta = total - totalBefore;
@@ -339,10 +346,10 @@ function renderReviewV3() {
     ' – ' +
     dateObj(dates[6]).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   const title = reviewOffset === 0 ? 'This week' : reviewOffset === -1 ? 'Last week' : `${-reviewOffset} weeks ago`;
-  const elapsed = days.length
+  const elapsed = counted.length
     ? Math.min(
         7 * 24,
-        days.reduce(
+        counted.reduce(
           (n, d) => n + (d.date === localDateKey() ? new Date().getHours() + new Date().getMinutes() / 60 : 24),
           0,
         ),
@@ -519,7 +526,9 @@ function renderReviewV3() {
     groupGoalRows(report.counts, days.length ? [...days, ...Array(7 - days.length).fill(days[0])] : days) +
     activityGoalRows(report.counts, Array(7).fill(0)) +
     reviewGoalsHint() +
-    '</section></div></div>' +
+    '</section>' +
+    (window.ChronoGoalHistory?.panel?.() || '') +
+    '</div></div>' +
     '<section class="panel rv-top"><div class="panel-head"><h2>Top activities</h2><span class="panel-meta">change vs ' +
     (reviewOffset === 0 ? 'the same days last week' : 'the week before') +
     '</span></div><div class="rv-acts">' +

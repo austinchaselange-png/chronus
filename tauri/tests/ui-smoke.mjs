@@ -254,6 +254,22 @@ await step(
   `await switchView('tracker'); setPreference('timeFormat', '24', { rerender: true }); Core.setTimeFormat('24'); render(); await new Promise(r => setTimeout(r, 200)); const head = document.querySelector('.time-head[title]')?.getAttribute('title'); const label = slotLabels[29]; Core.setTimeFormat('12'); setPreference('timeFormat', '12', { rerender: true }); render(); const twelve = slotLabels[29]; Core.setTimeFormat('system'); setPreference('timeFormat', 'system', { rerender: true }); return [head, label, twelve].join('|')`,
   v => v === '00:00|14:30|2:30 PM',
 );
+// 1.2.1: the Beta switches, goal history and Overview's tag filter.
+await step(
+  'Settings › Beta lists the new features, and switching one off hides it',
+  `await openSettings('beta'); await new Promise(r => setTimeout(r, 200)); const boxes = document.querySelectorAll('#features-card [data-feature]').length; const box = document.querySelector('#features-card [data-feature="dayTags"]'); box.checked = false; box.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 100)); const today = localDateKey(); dayByDate(today).tags = ['sick']; const off = Core.excludedDates(state).size === 0 && !window.ChronoFeatures.on('dayTags'); const again = document.querySelector('#features-card [data-feature="dayTags"]'); again.checked = true; again.dispatchEvent(new Event('change', { bubbles: true })); const on = Core.excludedDates(state).has(today); delete dayByDate(today).tags; save(); return [boxes, off, on].join('|')`,
+  v => v === '12|true|true',
+);
+await step(
+  'Weekly Review shows goal history for each goal',
+  `const code = state.categories.find(x => x.active && x.code !== 'X').code; const before = state.goals.activityTargets; state.goals.activityTargets = [Core.activityGoal(code, 1, 'day')]; await switchView('review'); await new Promise(r => setTimeout(r, 200)); const rows = document.querySelectorAll('.rv-goal-history .gh-row').length; const marks = document.querySelectorAll('.rv-goal-history .gh-row:last-child .gh-marks i').length; state.goals.activityTargets = before; return [rows > 0, marks].join('|')`,
+  v => v === 'true|12',
+);
+await step(
+  'Overview can show only the days with one tag, and go back',
+  `const today = localDateKey(); dayByDate(today).tags = ['travel']; await switchView('dashboard'); await new Promise(r => setTimeout(r, 200)); const select = document.getElementById('overview-tag'); if (!select) return 'no filter'; select.value = 'travel'; select.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 200)); const chosen = document.getElementById('overview-tag')?.value; const back = document.getElementById('overview-tag'); back.value = ''; back.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 100)); delete dayByDate(today).tags; save(); return [chosen, document.getElementById('overview-tag')?.value].join('|')`,
+  v => v === 'travel|',
+);
 await step(
   'recurring block shows',
   `await switchView('tracker'); const c = state.categories.find(x => x.active && x.code !== 'X').code; state.recurring.push({ id: 'rtest', code: c, days: [0,1,2,3,4,5,6], from: 46, to: 47, start: null, end: null, paused: false, skip: [] }); window.ChronoRecurring.refresh(); await new Promise(r => setTimeout(r, 300)); const n = document.querySelectorAll('.rec-pill').length; state.recurring = state.recurring.filter(r => r.id !== 'rtest'); return n`,

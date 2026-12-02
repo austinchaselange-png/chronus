@@ -78,8 +78,8 @@
 
   // A goal's hours per day: per week, month or year (1.2), weekly in older trackers.
   const GOAL_PERIOD_DAYS = { day: 1, week: 7, month: 365.25 / 12, year: 365.25 };
-  const goalHours = goal => Number(goal?.hours ?? goal?.weeklyHours) || 0;
-  const goalRate = goal => goalHours(goal) / (GOAL_PERIOD_DAYS[goal?.period] || 7);
+  const goalHours = goal => Number(goal?.every ? goal.target : (goal?.hours ?? goal?.weeklyHours)) || 0;
+  const goalRate = goal => goalHours(goal) / (GOAL_PERIOD_DAYS[goal?.every || goal?.period] || 7);
 
   // Targets for `dayCount` days: each goal's rate per day times the days counted (days a
   // tag leaves out aren't counted, so a sick day doesn't count against a goal).

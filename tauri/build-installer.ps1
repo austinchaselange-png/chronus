@@ -20,9 +20,15 @@
 #                      %USERPROFILE%\.tauri\chronus-updater.key). With it, the installer's update
 #                      signature (.sig) and latest.json are written to tauri\dist\ too: upload
 #                      both and the installer to the release that -UpdateBaseUrl points at.
-#   -UpdateBaseUrl U   where the installer will be downloadable from (default: this repository's
-#                      GitHub release v<version>). latest.json names <U>/<installer file>.
+#   -UpdateBaseUrl U   where the installer will be downloadable from (default: the release
+#                      v<version> of -ReleaseRepo). latest.json names <U>/<installer file>.
 #   -UpdateNotes N     the release notes Settings > About > Updates shows
+#   -Publish           after building, create the GitHub release v<version> in -ReleaseRepo with
+#                      the installer, its .sig and latest.json (needs gh, signed in). Installed
+#                      copies then find the update at .../releases/latest/download/latest.json.
+#   -ReleaseRepo R     the public repository releases go to (default
+#                      austinchaselange-png/chronus-releases). It must be public: Chronus
+#                      downloads updates without signing in to GitHub.
 #
 # Needs: Rust (stable, MSVC), and the Tauri CLI:  cargo install tauri-cli --version 2.12.3 --locked
 param(
@@ -34,7 +40,9 @@ param(
     [switch]$SkipBuild,
     [string]$UpdateKey = (Join-Path $env:USERPROFILE '.tauri\chronus-updater.key'),
     [string]$UpdateBaseUrl = '',
-    [string]$UpdateNotes = ''
+    [string]$UpdateNotes = '',
+    [switch]$Publish,
+    [string]$ReleaseRepo = 'austinchaselange-png/chronus-releases'
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -53,6 +61,15 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Fail 'cargo was no
 cargo tauri --version *> $null
 if ($LASTEXITCODE -ne 0) { Fail 'The Tauri CLI is missing. Install it with:  cargo install tauri-cli --version 2.12.3 --locked' }
 if ($BundleVersion -and -not $TestFlavor) { Fail '-BundleVersion is only for -TestFlavor. A real release takes its version from tauri.conf.json and Cargo.toml.' }
+# -Publish: everything it needs is checked before the long build, not after.
+if ($Publish) {
+    if ($TestFlavor) { Fail '-Publish is for real releases, not -TestFlavor.' }
+    if (-not (Test-Path $UpdateKey)) { Fail "-Publish needs the update key at $UpdateKey (see INSTALLER-README.md, Updates)." }
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Fail '-Publish needs the GitHub CLI (gh), signed in.' }
+    $visibility = (& gh repo view $ReleaseRepo --json visibility -q .visibility 2>$null)
+    if ($LASTEXITCODE -ne 0) { Fail "Can't see $ReleaseRepo with gh. Create it (public, empty is fine) or pass -ReleaseRepo." }
+    if ($visibility -ne 'PUBLIC') { Fail "$ReleaseRepo is $visibility. Installed copies download updates without signing in, so it must be public." }
+}
 
 $conf = Get-Content (Join-Path $srcTauri 'tauri.conf.json') -Raw | ConvertFrom-Json
 $version = $conf.version
@@ -140,7 +157,7 @@ if (-not $TestFlavor -and (Test-Path $UpdateKey)) {
     try { Run 'cargo' @('tauri', 'signer', 'sign', '--app-version', $version, $out) }
     finally { Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue }
     if (-not (Test-Path "$out.sig")) { Fail "Signing finished but $out.sig is missing." }
-    if (-not $UpdateBaseUrl) { $UpdateBaseUrl = "https://github.com/austinchaselange-png/chronus/releases/download/v$version" }
+    if (-not $UpdateBaseUrl) { $UpdateBaseUrl = "https://github.com/$ReleaseRepo/releases/download/v$version" }
     $updateManifest = Join-Path $dist 'latest.json'
     $manifest = [ordered]@{
         version   = $version
@@ -171,7 +188,18 @@ if ($signature.Status -eq 'Valid') {
 }
 if ($updateManifest) {
     Write-Host "Update    : $updateManifest (+ $(Split-Path "$out.sig" -Leaf))"
-    Write-Host '            Upload the installer and latest.json to a public release; Chronus checks'
-    Write-Host '            .../releases/latest/download/latest.json, or the address in Settings > About.'
+}
+# ---- 5. publish (-Publish) ----
+if ($Publish) {
+    if (-not $updateManifest) { Fail 'Nothing to publish: latest.json was not made.' }
+    & gh release view "v$version" --repo $ReleaseRepo *> $null
+    if ($LASTEXITCODE -eq 0) { Fail "$ReleaseRepo already has a release v$version. Bump the version, or delete that release first." }
+    Step "Publishing v$version to $ReleaseRepo..."
+    $notes = $(if ($UpdateNotes) { $UpdateNotes } else { "Chronus $version" })
+    Run 'gh' @('release', 'create', "v$version", $out, "$out.sig", $updateManifest, '--repo', $ReleaseRepo, '--title', "Chronus $version", '--notes', $notes)
+    Write-Host "Published : https://github.com/$ReleaseRepo/releases/tag/v$version"
+} elseif ($updateManifest) {
+    Write-Host '            To offer it as an update: run again with -Publish, or upload the installer,'
+    Write-Host '            its .sig and latest.json to a public release yourself.'
 }
 if ($TestFlavor) { Write-Host 'This is the installer TEST build. Do not give it to anyone.' -ForegroundColor Yellow }

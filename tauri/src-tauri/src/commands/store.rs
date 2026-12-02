@@ -252,6 +252,9 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
         if std::env::var("CHRONO_TRACE_MAIN_THREAD").as_deref() == Ok("1") {
             app.log(&format!("save {reason} took {} ms", started.elapsed().as_millis()));
         }
+        if result.is_ok() {
+            app.mark_unsynced();
+        }
         if session_end && result.is_ok() {
             drop(repo);
             session_end::final_save_done(app);

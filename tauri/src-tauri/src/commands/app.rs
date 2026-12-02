@@ -92,11 +92,16 @@ fn updater(handle: &AppHandle, endpoint: Option<String>) -> Res<tauri_plugin_upd
         let url = url::Url::parse(&endpoint).map_err(|e| format!("That update address isn’t valid: {e}"))?;
         builder = builder.endpoints(vec![url]).map_err(|e| e.to_string())?;
     }
-    let exit_log = handle.state::<Arc<App>>().inner().clone();
+    let exiting = handle.state::<Arc<App>>().inner().clone();
     builder
-        // Windows runs the installer and ends Chronus straight away: say so in the log,
-        // so the next start doesn't report a crash.
-        .on_before_exit(move || exit_log.log(&format!("{} (installing an update)", crate::CLEAN_EXIT)))
+        // Windows runs the installer and ends Chronus straight away. Only now is closing
+        // approved (the page saved before asking), and the log says why it ended, so the next
+        // start doesn't report a crash. Approving any earlier left a failed download with
+        // closing and sign-out unprotected (audit 2026-12-01 #2, D-01).
+        .on_before_exit(move || {
+            exiting.close_approved.store(true, Ordering::SeqCst);
+            exiting.log(&format!("{} (installing an update)", crate::CLEAN_EXIT));
+        })
         .build()
         .map_err(|e| e.to_string().into())
 }
@@ -133,14 +138,41 @@ pub async fn app_update_install(handle: AppHandle, app: Shared<'_>, endpoint: Op
     let app = app.inner().clone();
     let Some(update) = updater(&handle, endpoint)?.check().await.map_err(update_error)? else { return Ok(false) };
     app.log(&format!("update: installing {} over {}", update.version, update.current_version));
-    // Quitting from here goes through the same path as Quit, except the page already saved.
-    app.close_approved.store(true, Ordering::SeqCst);
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| format!("The update couldn’t be installed: {e}"))?;
+    // Nothing is approved here: on Windows on_before_exit does it as the installer starts, so
+    // a download or signature failure leaves Chronus exactly as it was.
+    if let Err(error) = update.download_and_install(|_, _| {}, || {}).await {
+        app.close_approved.store(false, Ordering::SeqCst);
+        app.log(&format!("update: not installed: {error}"));
+        return Err(format!("The update couldn’t be installed: {error}").into());
+    }
     // Not Windows: the new version is in place; start it.
+    app.close_approved.store(true, Ordering::SeqCst);
     handle.restart();
+}
+
+// ---------- Command line, PC sleep and reliability (1.2.1) ----------
+
+/// The `--log` texts waiting for the page (command-line logging), taken once.
+#[tauri::command]
+pub fn cli_pending(app: Shared<'_>) -> Vec<String> {
+    std::mem::take(&mut *app.cli_pending.lock_ok())
+}
+
+/// The last stretch the PC slept or was off (three hours or more), taken once.
+#[tauri::command]
+pub fn power_last_gap(app: Shared<'_>) -> Value {
+    app.last_gap.lock_ok().take().unwrap_or(Value::Null)
+}
+
+/// Settings › About › Reliability: the last runs and this week's syncs, from the logs.
+#[tauri::command]
+pub async fn app_reliability(app: Shared<'_>) -> Res<Value> {
+    let dir = app.data_dir.clone();
+    blocking(move || {
+        let read = |name: &str| fs::read_to_string(dir.join(name)).unwrap_or_default();
+        Ok(crate::reliability::summary(&read("startup.prev.log"), &read("startup.log"), &crate::time::now_iso(), 10))
+    })
+    .await
 }
 
 /// A button on a reminder: `id` goes back to the page when it's clicked.

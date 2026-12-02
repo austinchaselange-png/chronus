@@ -85,6 +85,9 @@ pub trait Host: Send + Sync {
     fn on_applied(&self, generation: u64);
     fn on_status(&self, status: Value);
     fn log(&self, message: &str);
+    /// A sync left the copy off this PC matching this PC's tracker (pushed, pulled, merged or
+    /// already in sync). Sync health clears "only on this PC since" (audit 2026-12-01 #2, D-02).
+    fn on_synced(&self) {}
 }
 
 struct Inner {
@@ -219,6 +222,19 @@ impl DriveSync {
         }
     }
 
+    /// Opens a downloaded copy off the async runtime: the passphrase's key derivation takes a
+    /// noticeable moment the first time each run (audit 2026-12-01 #2, D-10).
+    async fn open_copy(&self, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        let crypto = self.crypto.clone();
+        tauri::async_runtime::spawn_blocking(move || crypto.open(&bytes)).await.map_err(|e| e.to_string())?
+    }
+
+    /// Seals a copy for upload, off the async runtime like [`Self::open_copy`].
+    async fn seal_copy(&self, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+        let crypto = self.crypto.clone();
+        tauri::async_runtime::spawn_blocking(move || crypto.seal(bytes)).await.map_err(|e| e.to_string())?
+    }
+
     /// Encrypts the copy on Google Drive with this PC's sync passphrase (Settings › Sync).
     pub fn with_crypto(mut self, crypto: Arc<crate::sync_crypto::SyncCrypto>) -> Self {
         self.crypto = crypto;
@@ -237,6 +253,8 @@ impl DriveSync {
             "lastSyncAt": state.get("lastSyncAt").cloned().unwrap_or(Value::Null),
             "lastError": state.get("lastError").cloned().unwrap_or(Value::Null),
             "conflict": jsjson::truthy(state.get("conflict")),
+            // Whether the copy on Drive was encrypted when last seen (Settings › Sync, 1.2.1).
+            "sealed": state.get("remoteEncrypted").cloned().unwrap_or(Value::Null),
         })
     }
 
@@ -679,7 +697,7 @@ impl DriveSync {
             .request(&format!("{DRIVE}/files/{}?alt=media", urlencode(file_id)), reqwest::Method::GET, vec![], None)
             .await?;
         let sealed = response.bytes().await?;
-        let opened = self.crypto.open(&sealed).map_err(DriveError::new)?;
+        let opened = self.open_copy(sealed.to_vec()).await.map_err(DriveError::new)?;
         let text = String::from_utf8_lossy(&opened);
         let payload: Value = serde_json::from_str(&text)
             .map_err(|e| DriveError::new(format!("The tracker on Google Drive could not be read: {e}")))?;
@@ -701,7 +719,7 @@ impl DriveSync {
         // it even when its content already matches (sync_crypto.rs).
         let encrypted = if self.crypto.enabled() { "1" } else { "0" };
         let mut metadata = json!({ "name": FILE_NAME, "mimeType": "application/json", "appProperties": { "contentHash": hash, "device": device, "appVersion": version, "encrypted": encrypted } });
-        let content = self.crypto.seal(jsjson::stringify(payload).into_bytes()).map_err(DriveError::new)?;
+        let content = self.seal_copy(jsjson::stringify(payload).into_bytes()).await.map_err(DriveError::new)?;
         let content = String::from_utf8(content).map_err(|e| DriveError::new(e.to_string()))?;
         if file_id.is_none() {
             metadata["parents"] = json!(["appDataFolder"]);
@@ -800,7 +818,7 @@ impl DriveSync {
                     None,
                 )
                 .await?;
-            let Ok(opened) = self.crypto.open(&response.bytes().await?) else { continue };
+            let Ok(opened) = self.open_copy(response.bytes().await?.to_vec()).await else { continue };
             let Ok(payload) = serde_json::from_slice::<Value>(&opened) else { continue };
             let copy = self.keep_conflict_copy(&payload)?;
             self.host.log(&format!(
@@ -1030,6 +1048,9 @@ impl DriveSync {
             .map(jsjson::js_string);
         // Sealed or not as this PC is set to write it (encryption turned on or off since).
         let sealed = remote.get("appProperties").and_then(|p| p.get("encrypted")).and_then(Value::as_str) == Some("1");
+        if state.get("remoteEncrypted").and_then(Value::as_bool) != Some(sealed) {
+            let _ = self.write_state(json!({ "remoteEncrypted": sealed }));
+        }
         if claimed.is_some() && claimed == local_hash && sealed != self.crypto.enabled() {
             if let Some(local) = &local {
                 let hash = local_hash.clone().unwrap_or_default();
@@ -1117,6 +1138,9 @@ impl DriveSync {
                     let _ = self.write_state(
                         json!({ "lastSyncAt": integrity::now_iso(), "lastAction": action, "lastError": null }),
                     );
+                }
+                if ["pushed", "pulled", "merged", "in-sync"].contains(&action) {
+                    self.host.on_synced();
                 }
                 (json!(action), None)
             }

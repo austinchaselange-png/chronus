@@ -133,6 +133,12 @@
         run: () => window.ChronoUpdates?.check?.({ interactive: true }),
       },
       {
+        title: 'Review lines from your phone',
+        keywords: 'inbox phone mobile',
+        when: () => document.getElementById('side-inbox'),
+        run: () => window.ChronoPhoneInbox?.review?.(),
+      },
+      {
         title: 'Open data folder',
         keywords: 'files tracker appdata',
         run: () => window.__TAURI__?.core.invoke('app_open_data_folder'),
@@ -162,10 +168,11 @@
         .includes(query);
     for (const [view, name] of PAGES)
       if (hit(name)) out.push({ kind: 'Page', title: name, run: () => window.switchView?.(view) });
-    for (const a of actions())
+    const acting = window.ChronoFeatures?.on('quickActions') !== false;
+    for (const a of acting ? actions() : [])
       if (query ? hit(`${a.title} ${a.keywords || ''}`) : a.featured)
         out.push({ kind: 'Action', title: a.title, sub: a.sub, run: a.run });
-    const date = query ? dateIn(query) : null;
+    const date = query && acting ? dateIn(query) : null;
     if (date)
       out.unshift({
         kind: 'Action',
@@ -182,18 +189,19 @@
       for (const c of s.categories.filter(c => c.active && c.code !== 'X'))
         if (hit(c.name) || c.code.toLowerCase() === query) {
           // Log it for this half-hour, like the tray's "Log This Half-Hour As" (1.2).
-          out.push({
-            kind: 'Action',
-            title: `Log ${c.name} now`,
-            sub: 'This half-hour',
-            color: c.color,
-            run: async () => {
-              if (await window.selectSlots?.(todayKey(), nowSlot(), nowSlot())) {
-                window.assignSelection?.(c.code);
-                window.toast?.(`Logged ${c.name}`);
-              }
-            },
-          });
+          if (acting)
+            out.push({
+              kind: 'Action',
+              title: `Log ${c.name} now`,
+              sub: 'This half-hour',
+              color: c.color,
+              run: async () => {
+                if (await window.selectSlots?.(todayKey(), nowSlot(), nowSlot())) {
+                  window.assignSelection?.(c.code);
+                  window.toast?.(`Logged ${c.name}`);
+                }
+              },
+            });
           out.push({
             kind: 'Activity',
             title: c.name,

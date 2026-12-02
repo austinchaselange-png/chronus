@@ -36,12 +36,37 @@
   // A reminder whose buttons log the unlogged hours with one of your recent activities,
   // without opening Chronus. Without buttons (no recent activities, or no Windows toast),
   // the plain notification.
+  // What the active-app rules say the run was (Reminder buttons follow your apps, 1.2.1): the
+  // activity most of its half-hours point to, or null.
+  async function appSuggestion(run) {
+    const s = appState();
+    if (!tauri || window.ChronoFeatures?.on('smartReminders') === false || !window.ChronoAppSense?.match) return null;
+    if (s?.preferences?.beta?.appSense !== true) return null;
+    try {
+      const date = localDateKey();
+      const slots = (await tauri.core.invoke('app_sense_get', { from: date, to: date }))[date] || {};
+      const votes = new Map();
+      for (let i = run.from; i <= run.to; i++) {
+        const found = window.ChronoAppSense.match(slots[i]);
+        if (found) votes.set(found.code, (votes.get(found.code) || 0) + 1);
+      }
+      const best = [...votes].sort((a, b) => b[1] - a[1])[0]?.[0];
+      return best ? s.categories.find(c => c.code === best && c.active) || null : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function remind(title, body, run) {
-    const buttons = recentActivities(3).map(c => ({
+    const suggested = await appSuggestion(run);
+    const choices = suggested
+      ? [suggested, ...recentActivities(3).filter(c => c.code !== suggested.code)].slice(0, 3)
+      : recentActivities(3);
+    const buttons = choices.map(c => ({
       id: JSON.stringify({ log: c.code, date: localDateKey(), from: run.from, to: run.to }),
       label: c.name,
     }));
-    if (tauri && buttons.length) {
+    if (tauri && buttons.length && window.ChronoFeatures?.on('reminderButtons') !== false) {
       try {
         await tauri.core.invoke('notify_actions', { title, body: `${body} Log it as:`, actions: buttons });
         return;

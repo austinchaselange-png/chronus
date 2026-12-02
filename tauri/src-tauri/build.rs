@@ -32,10 +32,22 @@ permissions = [{}]
     }
     let commands: &'static [&'static str] =
         Box::leak(commands.into_iter().map(|c| &*Box::leak(c.into_boxed_str())).collect::<Vec<_>>().into_boxed_slice());
-    tauri_build::try_build(
-        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(commands)),
-    )
-    .expect("tauri build")
+    // The Windows app manifest (Common Controls 6) goes in through the linker for every target,
+    // not as Tauri's resource, which reaches only the app: a unit-test binary that links the
+    // dialog code (TaskDialogIndirect) otherwise fails to start with STATUS_ENTRYPOINT_NOT_FOUND.
+    let msvc = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let mut attributes =
+        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(commands));
+    if msvc {
+        let manifest =
+            std::path::Path::new("windows-app-manifest.xml").canonicalize().expect("windows-app-manifest.xml");
+        println!("cargo:rerun-if-changed=windows-app-manifest.xml");
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!("cargo:rustc-link-arg=/MANIFESTINPUT:{}", manifest.display());
+        attributes = attributes.windows_attributes(tauri_build::WindowsAttributes::new_without_app_manifest());
+    }
+    tauri_build::try_build(attributes).expect("tauri build")
 }
 
 /// The command names inside `tauri::generate_handler![...]` in src/lib.rs.

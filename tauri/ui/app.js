@@ -3845,14 +3845,16 @@ function emptyPageCard(title, text, action = '') {
   );
 }
 function renderDashboardV3() {
+  // "Only days tagged …" (Day tags, 1.2.1): those days, and nothing left out of them.
+  const onlyTag = window.ChronoDayTags?.viewTag?.() || null;
   const report = Analysis.dashboard(
     Core,
-    viewDays(),
+    onlyTag ? viewDays().filter(d => d.tags?.includes(onlyTag)) : viewDays(),
     state.categories,
     state.goals,
     state.preferences.accent,
     undefined,
-    Core.excludedDates(state),
+    onlyTag ? new Set() : Core.excludedDates(state),
   );
   const {
     days,
@@ -3885,6 +3887,7 @@ function renderDashboardV3() {
       esc(window.ChronoDayTags?.note(report.excludedDays) || '') +
       '</div></div><div class="toolbar">' +
       periodSelect() +
+      (window.ChronoDayTags?.viewSelect?.() || '') +
       '</div></header>' +
       emptyPageCard(
         'Nothing logged in this period',
@@ -4105,6 +4108,7 @@ function renderDashboardV3() {
     esc(window.ChronoDayTags?.note(report.excludedDays) || '') +
     '</div></div><div class="toolbar">' +
     periodSelect() +
+    (window.ChronoDayTags?.viewSelect?.() || '') +
     '<button class="button" id="export-btn">Export…</button></div></header>' +
     overviewDek(report) +
     '<div class="ov-top">' +

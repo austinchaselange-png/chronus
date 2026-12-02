@@ -20,6 +20,7 @@ pub mod jsjson;
 pub mod macrotrack;
 pub mod merge;
 pub mod platform;
+pub mod reliability;
 pub mod repository;
 pub mod session_end;
 pub mod snap_layouts;
@@ -94,7 +95,67 @@ impl ReplacedBy {
     }
 }
 
+/// The text after `--log` in a command line, if any: `Chrono.exe --log "2-4pm study"`.
+pub(crate) fn cli_log_text(args: &[String]) -> Option<String> {
+    let at = args.iter().position(|a| a == "--log")?;
+    let text = args[at + 1..].iter().take_while(|a| !a.starts_with("--")).cloned().collect::<Vec<_>>().join(" ");
+    let text: String = text.chars().filter(|c| !c.is_control()).take(500).collect();
+    (!text.trim().is_empty()).then(|| text.trim().to_string())
+}
+
+/// The last line's timestamp in a log, for "the PC was off since".
+fn last_logged_at(text: &str) -> Option<String> {
+    text.lines().rev().find_map(|line| {
+        let at = line.split_whitespace().next()?;
+        time::parse_rfc3339(at).map(|_| at.to_string())
+    })
+}
+
 impl App {
+    /// Command-line logging (1.2.1): keeps the text for the page, and tells it if it's ready.
+    pub(crate) fn queue_cli_log(&self, handle: &AppHandle, text: String) {
+        self.log(&format!("command line: --log ({} characters)", text.chars().count()));
+        self.cli_pending.lock_ok().push(text);
+        if self.page_ready.load(Ordering::SeqCst) {
+            let _ = handle.emit_to("main", "cli:log", ());
+        }
+    }
+
+    /// A stretch the PC slept or was off (from, to: RFC 3339). Three hours or more only.
+    pub(crate) fn note_gap(&self, handle: Option<&AppHandle>, from: String, to: String, kind: &str) {
+        let (Some(a), Some(b)) = (time::parse_rfc3339(&from), time::parse_rfc3339(&to)) else { return };
+        if b.duration_since(a) < time::SignedDuration::from_hours(3) {
+            return;
+        }
+        let gap = json!({ "from": from, "to": to, "kind": kind });
+        *self.last_gap.lock_ok() = Some(gap.clone());
+        if let Some(handle) = handle {
+            let _ = handle.emit_to("main", "power:gap", gap);
+        }
+    }
+
+    fn unsynced_path(&self) -> PathBuf {
+        self.data_dir.join("unsynced-since.txt")
+    }
+    /// A save changed this PC's tracker: from now its changes are only here until a sync copies
+    /// them. Only the first such moment is kept (audit 2026-12-01 #2, D-02).
+    pub(crate) fn mark_unsynced(&self) {
+        let path = self.unsynced_path();
+        if !path.exists() {
+            let _ = integrity::write_file_atomic(&path, integrity::now_iso().as_bytes());
+        }
+    }
+    /// A copy off this PC matches this PC's tracker again.
+    pub(crate) fn mark_synced(&self) {
+        let _ = fs::remove_file(self.unsynced_path());
+    }
+    /// When the first change not copied off this PC was saved, if there is one.
+    pub(crate) fn unsynced_since(&self) -> Option<String> {
+        let text = fs::read_to_string(self.unsynced_path()).ok()?;
+        let text = text.trim();
+        integrity::parse_timestamp_ms(text).map(|_| text.to_string())
+    }
+
     /// The stored tracker was replaced from outside the page: returns the new generation.
     pub(crate) fn replaced(&self, by: ReplacedBy) -> u64 {
         self.replaced_by.store(by as u8, Ordering::SeqCst);
@@ -162,6 +223,11 @@ pub struct App {
     /// The page answered that request.
     session_done: AtomicBool,
     log_path: PathBuf,
+    /// `Chrono.exe --log "…"` texts the page hasn't taken yet (command-line logging, 1.2.1).
+    cli_pending: Mutex<Vec<String>>,
+    /// The last stretch the PC slept, or was off, long enough to offer as Sleep (1.2.1):
+    /// { from, to, kind }.
+    last_gap: Mutex<Option<Value>>,
 }
 
 impl App {
@@ -187,6 +253,8 @@ impl App {
             page_ready: AtomicBool::new(false),
             session_ending: AtomicBool::new(false),
             session_done: AtomicBool::new(false),
+            cli_pending: Mutex::new(Vec::new()),
+            last_gap: Mutex::new(None),
             log_path: dir.join("startup.log"),
         }
     }
@@ -455,6 +523,8 @@ pub fn run() {
         page_ready: AtomicBool::new(false),
         session_ending: AtomicBool::new(false),
         session_done: AtomicBool::new(false),
+        cli_pending: Mutex::new(Vec::new()),
+        last_gap: Mutex::new(None),
         log_path,
     });
     app.log(&format!(
@@ -496,6 +566,12 @@ pub fn run() {
             // `Chrono.exe --quit` (install.ps1) asks the running copy to save and quit.
             if args.iter().any(|arg| arg == "--quit") {
                 request_quit(handle);
+                return;
+            }
+            if let Some(text) = cli_log_text(&args) {
+                if let Some(app) = handle.try_state::<Arc<App>>() {
+                    app.queue_cli_log(handle, text);
+                }
                 return;
             }
             if let Some(window) = main_window(handle) {
@@ -542,6 +618,18 @@ pub fn run() {
             }
             let previous_end = trim_log_to_launch(&app.log_path, std::process::id());
             app.log("instance lock acquired");
+            if let Some(text) = cli_log_text(&std::env::args().collect::<Vec<_>>()) {
+                app.cli_pending.lock_ok().push(text);
+            }
+            // Off (or the app closed) since the previous run's last line: offered as Sleep if it
+            // was overnight (power.js decides; 1.2.1).
+            if let Some(since) = fs::read_to_string(app.log_path.with_file_name("startup.prev.log"))
+                .ok()
+                .as_deref()
+                .and_then(last_logged_at)
+            {
+                app.note_gap(None, since, time::now_iso(), "off");
+            }
             match previous_end {
                 Some(PreviousEnd::Unclean) => app.log(
                     "the previous run did not exit cleanly (crash, forced end or power loss); see startup.prev.log",
@@ -796,6 +884,11 @@ pub fn run() {
             macrotrack::macro_open_app,
             commands::app::tray_set_recent,
             commands::app::notify_actions,
+            commands::app::cli_pending,
+            commands::app::power_last_gap,
+            commands::app::app_reliability,
+            commands::sync::inbox_read,
+            commands::sync::inbox_remove,
             commands::app::app_update_check,
             commands::app::app_update_install,
             commands::files::save_png,
@@ -925,5 +1018,45 @@ mod replaced_tests {
             assert!(refusal["message"].as_str().unwrap().contains(said), "{refusal}");
             assert_eq!(refusal["stale"], json!(true));
         }
+    }
+
+    #[test]
+    fn the_first_unsynced_save_is_remembered_until_a_sync() {
+        // D-02: "only on this PC since" is the first change after the last good sync.
+        let app = App::for_tests();
+        std::fs::create_dir_all(&app.data_dir).unwrap();
+        assert_eq!(app.unsynced_since(), None);
+        app.mark_unsynced();
+        let first = app.unsynced_since().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        app.mark_unsynced();
+        assert_eq!(app.unsynced_since().unwrap(), first, "later saves keep the first moment");
+        app.mark_synced();
+        assert_eq!(app.unsynced_since(), None);
+    }
+
+    #[test]
+    fn the_command_line_text_after_log_is_taken() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(cli_log_text(&args(&["Chrono.exe", "--log", "2-4pm study"])).as_deref(), Some("2-4pm study"));
+        assert_eq!(
+            cli_log_text(&args(&["Chrono.exe", "--log", "2-4pm", "study", "--quiet"])).as_deref(),
+            Some("2-4pm study")
+        );
+        assert_eq!(cli_log_text(&args(&["Chrono.exe", "--log"])), None);
+        assert_eq!(cli_log_text(&args(&["Chrono.exe"])), None);
+        assert_eq!(
+            last_logged_at("2026-12-01T08:00:00.000Z a\n2026-12-01T09:00:00.000Z b\n\n").as_deref(),
+            Some("2026-12-01T09:00:00.000Z")
+        );
+    }
+
+    #[test]
+    fn only_a_long_gap_is_offered() {
+        let app = App::for_tests();
+        app.note_gap(None, "2026-12-01T22:00:00.000Z".into(), "2026-12-02T00:30:00.000Z".into(), "sleep");
+        assert!(app.last_gap.lock_ok().is_none(), "under three hours");
+        app.note_gap(None, "2026-12-01T22:00:00.000Z".into(), "2026-12-02T06:30:00.000Z".into(), "sleep");
+        assert_eq!(app.last_gap.lock_ok().as_ref().unwrap()["kind"], "sleep");
     }
 }

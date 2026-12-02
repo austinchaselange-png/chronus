@@ -182,11 +182,16 @@ only when you choose: it saves, runs this same NSIS installer in update mode (`/
   new key with `cargo tauri signer generate -w <path> -p <password>`, put its public half
   in `tauri.conf.json`, and set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` when building.
 - **Releasing an update.** `build-installer.ps1` signs the installer with that key and
-  writes `latest.json` beside it in `tauri\dist\`. Upload the installer and `latest.json`
-  to a release. Chronus looks at `…/releases/latest/download/latest.json` of this repository
-  by default, which works only while the repository is public. Otherwise put both files on
-  any public https address and set it in Settings › About › Updates › Update address (or
-  pass `-UpdateBaseUrl` so `latest.json` points at the installer's real address).
+  writes `latest.json` beside it in `tauri\dist\`. With `-Publish` it also creates the
+  GitHub release `v<version>` in `-ReleaseRepo` (default `austinchaselange-png/chronus-releases`)
+  with the installer, its `.sig` and `latest.json`. It checks first that `gh` is signed in
+  and that the repository exists and is public (installed copies download without signing
+  in), so create that repository once, empty and public. Installed copies look at
+  `…/chronus-releases/releases/latest/download/latest.json` by default; another address can be
+  set per PC in Settings › About › Updates › Update address.
+- **When it checks.** A minute after start and then every hour, it checks if the last check
+  was over a day ago (and Check automatically is on). A failed download changes nothing: closing
+  is approved only as the installer starts.
 
 Data is safe across updates for the same reason as reinstalls: it is outside the program
 folder, and a newer data format is only ever written by the newer program (an older

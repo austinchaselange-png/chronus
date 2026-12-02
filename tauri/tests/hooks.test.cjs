@@ -38,6 +38,8 @@ test('every app.js function a module checks for still exists (C-04)', () => {
   for (const [file, text] of Object.entries(sources)) {
     const body = code(text);
     const guarded = new Set([...body.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\?\.\(/g)].map(m => m[1]));
+    // window.name?.() as well (the Ctrl+K actions call app.js this way: audit 2026-12-01 #2, D-05).
+    for (const m of body.matchAll(/(?<![\w$.])window\.([A-Za-z_$][\w$]*)\?\.\(/g)) guarded.add(m[1]);
     // typeof checks against 'function' were blanked with the other strings above; read them raw.
     for (const m of text.matchAll(/typeof\s+([A-Za-z_$][\w$]*)\s*[!=]==?\s*'function'/g)) guarded.add(m[1]);
     for (const name of guarded) {

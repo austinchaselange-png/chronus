@@ -23,6 +23,14 @@ const CELL_FIELDS: [&str; 7] = ["slots", "secondarySlots", "notes", "planned", "
 const DAY_SCALARS: [&str; 3] = ["mood", "energy", "legacyMood"];
 /// Lists of tracker items with an identity of their own, merged item by item. A conflict here
 /// is real data changed on both sides, so it is asked about like a cell.
+/// Preferences that change with nearly every edit (the recent activities): both sides changing
+/// them is normal, so keeping this computer's isn't worth a log line (audit 2026-12-01 #2, D-12).
+const QUIET_SETTINGS: [&str; 4] = [
+    "preferences.recentActivities",
+    "preferences.recentCombinations",
+    "preferences.lastAssignment",
+    "preferences.lastActivity",
+];
 const KEYED_LISTS: [(&str, &str, &str); 5] = [
     ("categories", "code", "activity"),
     ("events", "id", "event"),
@@ -245,7 +253,7 @@ fn merge_settings(path: &str, base: &Value, local: &Value, remote: &Value, out: 
             if leaf == "groupTargets" {
                 return item.get("group").map(crate::jsjson::js_string);
             }
-            let period = item.get("period").and_then(Value::as_str).unwrap_or("week");
+            let period = item.get("every").or_else(|| item.get("period")).and_then(Value::as_str).unwrap_or("week");
             item.get("code").map(|c| format!("{}/{period}", crate::jsjson::js_string(c)))
         };
         let label = format!("{path} ");
@@ -275,7 +283,9 @@ fn merge_settings(path: &str, base: &Value, local: &Value, remote: &Value, out: 
             remote.clone()
         }
         Pick::Conflict => {
-            out.kept_local.push(path.to_string());
+            if !QUIET_SETTINGS.contains(&path) {
+                out.kept_local.push(path.to_string());
+            }
             local.clone()
         }
     }

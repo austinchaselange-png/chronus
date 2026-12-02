@@ -28,6 +28,7 @@
    * 'stale' (over a day, or never), 'off' (nothing copies the tracker) and 'empty'.
    */
   function summarize(health, folderOn, now = Date.now()) {
+    const since = Date.parse(health?.unsyncedSince || '');
     if (!health?.hasTracker) return { level: 'empty', title: 'Nothing to copy yet', detail: '' };
     const channels = [];
     if (health.drive?.on) channels.push({ name: 'Google Drive', ...health.drive });
@@ -52,8 +53,12 @@
     const last = Math.max(...channels.map(at));
     const error = channels.map(c => c.lastError).find(Boolean);
     const conflict = channels.some(c => c.conflict);
-    const since = last ? ago(new Date(last).toISOString(), now) : null;
-    const stale = !last || now - last > DAY_MS;
+    // Measured from the first change that isn't off this PC, when Chronus knows it (1.2.1);
+    // otherwise from the last good sync.
+    const from = Number.isFinite(since) ? since : last;
+    const stale = !from || now - from > DAY_MS;
+    const changed = Number.isFinite(since) ? ago(new Date(since).toISOString(), now) : null;
+    const copied = last ? ago(new Date(last).toISOString(), now) : null;
     const why = conflict
       ? ' Sync is paused until you choose which version to keep.'
       : error
@@ -62,7 +67,7 @@
     return {
       level: stale ? 'stale' : 'behind',
       title: stale ? 'Recent changes are only on this PC' : 'Copying your latest changes',
-      detail: `${since ? `Last copied off this PC ${since}.` : 'Never copied off this PC yet.'}${why}`,
+      detail: `${changed ? `Changes from ${changed} are only on this PC. ` : ''}${copied ? `Last copied off this PC ${copied}.` : 'Never copied off this PC yet.'}${why}`,
     };
   }
 
@@ -85,6 +90,11 @@
   let health = null,
     crypto = null,
     notifiedOn = '';
+  // No warnings in the first minutes after Chronus starts: the first syncs haven't run yet,
+  // and Google Drive for desktop may still be starting (audit 2026-12-01 #2, D-02).
+  const startedAt = Date.now(),
+    GRACE_MS = 10 * 60 * 1000;
+  const settled = () => Date.now() - startedAt >= GRACE_MS;
 
   async function refresh() {
     if (!tauri) return;
@@ -112,7 +122,7 @@
     const glance = $('#side-glance');
     let chip = $('#side-sync-health');
     const now = health && current();
-    if (!glance || !now || now.level !== 'stale') {
+    if (!glance || !now || now.level !== 'stale' || !settled() || window.ChronoFeatures?.on('syncHealth') === false) {
       chip?.remove();
       return;
     }
@@ -132,6 +142,28 @@
     return `<div class="settings-group sync-health is-${now.level}" id="sync-health-card"><h2>Off-PC copy</h2><div class="form-group"><div class="form-row"><div class="form-label"><div>${esc(now.title)}</div><div class="form-detail">${esc(now.detail)}</div></div><div class="form-control"><span class="sync-health-dot" aria-hidden="true"></span></div></div></div></div>`;
   }
 
+  // Whether each copy off this PC is encrypted, and whether this PC can open it (1.2.1).
+  function copiesHTML() {
+    const lines = [];
+    const folder = health?.folder,
+      drive = health?.drive;
+    if (folder?.folder && typeof folder.sealed === 'boolean')
+      lines.push(
+        folder.sealed
+          ? folder.opens === false
+            ? 'The copy in your sync folder is encrypted, and this PC can’t open it: enter the passphrase you set on your other PC.'
+            : 'The copy in your sync folder is encrypted.'
+          : 'The copy in your sync folder is not encrypted.',
+      );
+    if (drive?.connected && typeof drive.sealed === 'boolean')
+      lines.push(
+        drive.sealed ? 'The copy on Google Drive is encrypted.' : 'The copy on Google Drive is not encrypted.',
+      );
+    return lines.length
+      ? `<div class="form-row sync-copies"><div class="form-label">${lines.map(l => `<div class="form-detail${l.includes('can’t open') ? ' is-warning' : ''}">${esc(l)}</div>`).join('')}</div></div>`
+      : '';
+  }
+
   function cryptoCardHTML() {
     const c = crypto || { enabled: false, hasPassphrase: false };
     const status = c.enabled
@@ -143,7 +175,7 @@
     const buttons = c.enabled
       ? `${field}<button class="button" data-sync-crypto="change">Change</button><button class="button" data-sync-crypto="off">Turn Off</button>`
       : `${field}<button class="button primary" data-sync-crypto="on">Encrypt Copies</button>${c.hasPassphrase ? '<button class="button" data-sync-crypto="forget">Forget Passphrase</button>' : ''}`;
-    return `<div class="settings-group" id="sync-crypto-card"><h2>Encryption</h2><div class="form-group"><div class="form-row"><div class="form-label"><div>Encrypt the copies off this PC</div><div class="form-detail">${esc(status)}</div></div><div class="form-control inline sync-crypto-controls">${buttons}</div></div></div><p class="section-foot">With a passphrase, Google and anyone with the sync folder see only encrypted data. Use the same passphrase on each PC, and update Chronus on every PC first: older versions can’t read encrypted copies. Chronus can’t recover a forgotten passphrase, but this PC’s tracker and recovery points are never encrypted, so nothing here is lost.</p></div>`;
+    return `<div class="settings-group" id="sync-crypto-card"><h2>Encryption</h2><div class="form-group"><div class="form-row"><div class="form-label"><div>Encrypt the copies off this PC</div><div class="form-detail">${esc(status)}</div></div><div class="form-control inline sync-crypto-controls">${buttons}</div></div>${copiesHTML()}</div><p class="section-foot">With a passphrase, Google and anyone with the sync folder see only encrypted data. Use the same passphrase on each PC, and update Chronus on every PC first: older versions can’t read encrypted copies. Chronus can’t recover a forgotten passphrase, but this PC’s tracker and recovery points are never encrypted, so nothing here is lost.</p></div>`;
   }
 
   function paintCards() {
@@ -163,14 +195,15 @@
   async function notify() {
     const now = health && current();
     const today = typeof localDateKey === 'function' ? localDateKey() : new Date().toDateString();
-    if (!tauri || !now || now.level !== 'stale' || notifiedOn === today) return;
+    if (!tauri || !now || now.level !== 'stale' || notifiedOn === today || !settled()) return;
+    if (window.ChronoFeatures?.on('syncHealth') === false) return;
     notifiedOn = today;
     try {
       const granted = await tauri.core.invoke('plugin:notification|is_permission_granted');
       if (granted === false && (await tauri.core.invoke('plugin:notification|request_permission')) !== 'granted')
         return;
       await tauri.core.invoke('plugin:notification|notify', {
-        options: { title: 'Chronus: ' + now.title.toLowerCase(), body: now.detail },
+        options: { title: `Chronus: ${now.title.charAt(0).toLowerCase()}${now.title.slice(1)}`, body: now.detail },
       });
     } catch {
       /* notifications unavailable: the sidebar still says so */
@@ -243,5 +276,8 @@
   if (tauri?.event) tauri.event.listen('drive:status', () => setTimeout(refresh, 500));
   root.addEventListener('chrono:ready', () => setTimeout(refresh, 5000));
   root.addEventListener('chrono:synced', () => setTimeout(refresh, 500));
+  root.addEventListener('chrono:features', paint);
   setInterval(refresh, 5 * 60 * 1000);
+  // Once the grace period is over, look again straight away.
+  setTimeout(refresh, GRACE_MS + 1000);
 })(typeof window === 'undefined' ? globalThis : window);

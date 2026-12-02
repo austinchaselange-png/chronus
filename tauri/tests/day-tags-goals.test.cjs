@@ -91,7 +91,29 @@ test('goals per month and year keep their hours, with a weekly share for older v
   });
   assert.deepEqual(s.goals.groupTargets[0], { group: 'Work', period: 'month', hours: 120, weeklyHours: 27.6 });
   assert.deepEqual(s.goals.groupTargets[1], { group: 'Sleep', period: 'week', hours: 56, weeklyHours: 56 });
-  assert.deepEqual(s.goals.activityTargets[0], { code: 'W', hours: 1000, period: 'year' });
+  // A year's activity goal keeps its weekly share where versions before 1.2 look (D-06).
+  assert.deepEqual(s.goals.activityTargets[0], {
+    code: 'W',
+    hours: 19.16,
+    period: 'week',
+    every: 'year',
+    target: 1000,
+  });
+  assert.deepEqual(Core.goalSpec(s.goals.activityTargets[0]), { period: 'year', hours: 1000 });
+  assert.equal(Analysis.goalRate(s.goals.activityTargets[0]).toFixed(4), (1000 / 365.25).toFixed(4));
+  // 1.2.0 stored it as period 'month' with the real hours: read the same way.
+  const old = tracker([day('2026-11-02')], {
+    goals: {
+      activityTargets: [
+        { code: 'W', hours: 120, period: 'month' },
+        { code: 'S', hours: 8, period: 'day' },
+      ],
+    },
+  });
+  assert.deepEqual(old.goals.activityTargets, [
+    { code: 'W', hours: 27.6, period: 'week', every: 'month', target: 120 },
+    { code: 'S', hours: 8, period: 'day' },
+  ]);
   // A month's goal over a 7-day view: 120 h × 7 / 30.44.
   const progress = Analysis.groupGoalProgress(s.categories, s.goals, {}, 7);
   assert.equal(progress[0].targetHours.toFixed(2), ((120 * 7) / (365.25 / 12)).toFixed(2));

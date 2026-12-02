@@ -42,8 +42,30 @@
       ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
     );
   const S = () => (typeof state !== 'undefined' && state?.days ? state : null);
-  const tags = () => S()?.dayTags || [];
+  const enabled = () => window.ChronoFeatures?.on('dayTags') !== false;
+  const tags = () => (enabled() ? S()?.dayTags || [] : []);
   api.note = list => note(list, tags());
+
+  // ---------- Overview: only the days with one tag ----------
+  let viewTagId = null;
+  api.viewTag = () => (enabled() && tags().some(t => t.id === viewTagId) ? viewTagId : null);
+  api.viewSelect = () =>
+    tags().length
+      ? `<select id="overview-tag" aria-label="Which days">${[
+          ['', 'All days'],
+          ...tags().map(t => [t.id, `Only days tagged ${t.name}`]),
+        ]
+          .map(
+            ([id, label]) =>
+              `<option value="${esc(id)}" ${(api.viewTag() || '') === id ? 'selected' : ''}>${esc(label)}</option>`,
+          )
+          .join('')}</select>`
+      : '';
+  document.addEventListener('change', event => {
+    if (event.target.id !== 'overview-tag') return;
+    viewTagId = event.target.value || null;
+    if (typeof render === 'function') render();
+  });
 
   // ---------- Timeline: a dot per tag beside the date ----------
   function paintRows() {
@@ -118,7 +140,8 @@
   }
   function paintCard() {
     const pane = document.querySelector('.settings-v2 [data-pane="goals"]');
-    if (!pane || pane.contains(document.activeElement?.closest?.('#day-tags-card'))) return;
+    if (!enabled()) pane?.querySelector('#day-tags-card')?.remove();
+    if (!pane || !enabled() || pane.contains(document.activeElement?.closest?.('#day-tags-card'))) return;
     const card = $('#day-tags-card', pane);
     if (card) card.outerHTML = cardHTML();
     else pane.insertAdjacentHTML('beforeend', cardHTML());
@@ -187,5 +210,9 @@
     onRendered(paintCard);
   }
   root.addEventListener('chrono:rows', paintRows);
+  root.addEventListener('chrono:features', () => {
+    paintRows();
+    paintCard();
+  });
   root.addEventListener('chrono:ready', paintRows);
 })(typeof window === 'undefined' ? globalThis : window);

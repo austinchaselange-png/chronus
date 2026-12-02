@@ -147,6 +147,21 @@ unsafe extern "system" fn subclass_proc(
             if let Some(what) = what.filter(|what| first_in_a_while(what)) {
                 app.log(&format!("power: {what}"));
             }
+            // Sleep from PC sleep (1.2.1): the stretch between suspend and resume.
+            {
+                use std::sync::Mutex;
+                static SUSPENDED_AT: Mutex<Option<String>> = Mutex::new(None);
+                let mut suspended = SUSPENDED_AT.lock().unwrap_or_else(|p| p.into_inner());
+                match wparam as u32 {
+                    PBT_APMSUSPEND => *suspended = Some(crate::time::now_iso()),
+                    PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
+                        if let Some(from) = suspended.take() {
+                            app.note_gap(HANDLE.get(), from, crate::time::now_iso(), "sleep");
+                        }
+                    }
+                    _ => {}
+                }
+            }
             DefSubclassProc(hwnd, msg, wparam, lparam)
         }
         (WM_QUERYENDSESSION, Some((handle, app))) => {

@@ -30,6 +30,10 @@ jobs:
       # Formatting first: it is the fastest check and the most common miss.
       - name: Install developer tools (Prettier, ESLint)
         run: npm ci
+      # Developer tools' advisories too: npm ci runs them on this Windows runner
+      # (audit 2026-12-01 #2, D-03).
+      - name: npm advisories
+        run: npm audit --audit-level=high
       - name: JavaScript and CSS formatting
         run: npm run format:check
       - name: Rust formatting

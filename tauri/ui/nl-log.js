@@ -120,14 +120,28 @@
         .sort((a, b) => Math.abs(at(a) - at(today)) - Math.abs(at(b) - at(today)))[0] || null
     );
   }
-  /** A date written out: "2026-12-03", "12/3", "12/3/26", "Dec 3", "3rd of December". */
-  function explicitDate(text, today) {
+  /** Whether this PC writes the day before the month (3/12 for 3 December). */
+  function dayFirst() {
+    try {
+      const parts = new Intl.DateTimeFormat(undefined).formatToParts(new Date(2026, 11, 3));
+      return parts.findIndex(p => p.type === 'day') < parts.findIndex(p => p.type === 'month');
+    } catch {
+      return false;
+    }
+  }
+  /**
+   * A date written out: "2026-12-03", "12/3", "12/3/26", "Dec 3", "3rd of December". A slash
+   * date follows this PC's order, day first where it writes the day first (audit 2026-12-01
+   * #2, D-09).
+   */
+  function explicitDate(text, today, dmy = dayFirst()) {
     let m = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(text);
     if (m) return { date: dateKey(+m[1], +m[2], +m[3]), match: m[0] };
     m = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b/.exec(text);
     if (m) {
       const y = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : null;
-      return { date: y ? dateKey(y, +m[1], +m[2]) : nearest(+m[1], +m[2], today), match: m[0] };
+      const [month, day] = dmy ? [+m[2], +m[1]] : [+m[1], +m[2]];
+      return { date: y ? dateKey(y, month, day) : nearest(month, day, today), match: m[0] };
     }
     // The number after a month is its day unless it reads as a time: "may 3 9-11" is a date,
     // "may 3pm" isn't.
@@ -213,7 +227,7 @@
     else if (/\b(?:tomorrow|tmrw|tmr)\b/.test(text)) date = addDays(ctx.today, 1);
     else if (/\btoday\b|\btonight\b/.test(text)) date = ctx.today;
     else {
-      const written = explicitDate(text, ctx.today);
+      const written = explicitDate(text, ctx.today, ctx.dayFirst);
       const named = written ? null : weekdayIn(text);
       if (written) {
         if (!written.date) return { error: `“${segment.trim()}” has a date that doesn’t exist.` };
@@ -375,6 +389,7 @@
     const full = {
       categories: (ctx.categories || []).filter(c => c.code !== 'X' && c.active !== false),
       today: ctx.today || key(now),
+      dayFirst: typeof ctx.dayFirst === 'boolean' ? ctx.dayFirst : dayFirst(),
       nowMinutes: now.getHours() * 60 + now.getMinutes(),
     };
     const entries = [],
@@ -389,7 +404,7 @@
     return { entries, errors, looksLikeTimes: entries.length > 0 || errors.length > 0 };
   }
 
-  const api = { parse, matchActivity, stem, explicitDate };
+  const api = { parse, matchActivity, stem, explicitDate, dayFirst };
   root.ChronoNL = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
@@ -449,15 +464,19 @@
     search.insertAdjacentHTML('afterend', `<div class="ql-nl" role="status">${rows}${errors}${hint}</div>`);
   }
 
-  function apply() {
-    if (!current?.entries.length) return false;
+  /**
+   * Logs parsed entries as one undoable edit (times after now are planned) and returns the
+   * cells that changed, or null when none of their days is in the tracker. Quick log, the
+   * phone inbox and command-line logging all log through this (1.2.1).
+   */
+  function applyEntries(entries, label = 'Quick log') {
     const nowKey = localDateKey(),
       nowSlot = new Date().getHours() * 2 + Math.floor(new Date().getMinutes() / 30);
-    for (const e of current.entries)
+    for (const e of entries)
       for (const c of e.cells)
         if (typeof ensureDaysThrough === 'function' && c.date > nowKey) ensureDaysThrough(c.date);
     const plan = new Map();
-    for (const e of current.entries)
+    for (const e of entries)
       for (const c of e.cells)
         plan.set(`${c.date}|${c.index}`, {
           code: e.code,
@@ -465,12 +484,9 @@
           planned: c.date > nowKey || (c.date === nowKey && c.index > nowSlot),
         });
     const keys = [...plan.keys()].filter(k => dayByDate(k.split('|')[0]));
-    if (!keys.length) {
-      toast('Those days aren’t in your tracker');
-      return true;
-    }
+    if (!keys.length) return null;
     const changes = performEdit({
-      label: 'Quick log',
+      label,
       affectedKeys: keys,
       apply: items => {
         for (const { key: k, day, index } of items) {
@@ -482,13 +498,24 @@
         }
       },
     });
-    for (const e of current.entries) Core.updateRecent?.(state, e.code);
+    for (const e of entries) Core.updateRecent?.(state, e.code);
+    if (typeof render === 'function') render();
+    return changes;
+  }
+
+  function apply() {
+    if (!current?.entries.length) return false;
+    const changes = applyEntries(current.entries);
+    if (!changes) {
+      toast('Those days aren’t in your tracker');
+      return true;
+    }
     toast(
       `Logged ${current.entries.map(e => (e.with ? `${e.name} with ${withNameOf(e.with)}` : e.name)).join(', ')} (${changes.length / 2} h)`,
     );
-    if (typeof render === 'function') render();
     return true;
   }
+  root.ChronoNL.applyEntries = applyEntries;
 
   document.addEventListener('input', e => {
     const search = e.target.closest?.('.ql-modal .ql-search');
