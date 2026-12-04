@@ -2435,24 +2435,26 @@ select:not([multiple]):not([size]) {
 }
 
 /* Day tags (1.2): a dot per tag beside the Timeline's date, the swatch in the cell menu, and
-   the rows of Settings › Goals › Day tags. */
-.grid-row .date {
-  position: relative;
-}
+   the rows of Settings › Goals › Day tags. The dots are placed against the date cell, which is
+   already position: sticky (base.css). Making it relative here turned its left: var(--day-col)
+   into a shift onto the 12:30 AM cells (audit 3, E-08).
+   The dots stand in a column in the space left of the date number, which is right-aligned:
+   4.5px beside a two-digit date. Under the number they covered it (audit 3, E-09). */
 .day-tags {
   position: absolute;
-  left: 50%;
-  bottom: 2px;
+  left: 0;
+  top: 50%;
   display: flex;
-  gap: 2px;
-  transform: translateX(-50%);
+  flex-direction: column;
+  gap: 1px;
+  transform: translateY(-50%);
   pointer-events: auto;
 }
 .day-tags i,
 .day-tag-swatch {
   display: block;
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
   background: var(--tag, var(--label-3));
 }

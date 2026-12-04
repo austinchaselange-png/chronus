@@ -85,11 +85,13 @@
         head.setAttribute('aria-label', list.length ? `${base}, tagged ${list.map(t => t.name).join(', ')}` : base);
       }
       if (!list.length) continue;
+      // A div, not a span: the date number is the cell's span, and its styles (a pill, today's
+      // accent, the event dot) applied to the dots too and covered the number (audit 3, E-09).
       row
         .querySelector('.date')
         ?.insertAdjacentHTML(
           'beforeend',
-          `<span class="day-tags">${list.map(t => `<i style="--tag:${esc(t.color)}" title="${esc(t.name)}${t.exclude ? ' · left out of averages, goals and streaks' : ''}"></i>`).join('')}</span>`,
+          `<div class="day-tags">${list.map(t => `<i style="--tag:${esc(t.color)}" title="${esc(t.name)}${t.exclude ? ' · left out of averages, goals and streaks' : ''}"></i>`).join('')}</div>`,
         );
     }
   }

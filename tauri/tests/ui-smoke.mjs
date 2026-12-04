@@ -270,6 +270,13 @@ await step(
   `const today = localDateKey(); dayByDate(today).tags = ['travel']; await switchView('dashboard'); await new Promise(r => setTimeout(r, 200)); const select = document.getElementById('overview-tag'); if (!select) return 'no filter'; select.value = 'travel'; select.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 200)); const chosen = document.getElementById('overview-tag')?.value; const back = document.getElementById('overview-tag'); back.value = ''; back.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 100)); delete dayByDate(today).tags; save(); return [chosen, document.getElementById('overview-tag')?.value].join('|')`,
   v => v === 'travel|',
 );
+// E-09 (2026-12-04): a tagged day keeps its date number visible: the tag dots sit beside it, not
+// over it, on today (accent pill) and on a two-digit date (the widest number).
+await step(
+  'day-tag dots sit beside the date number',
+  `await switchView('tracker'); const today = localDateKey(); const wide = [...document.querySelectorAll('[data-grid-date]')].map(r => r.dataset.gridDate).find(d => d !== today && Number(d.slice(8)) >= 20); const dates = [today, wide].filter(Boolean); for (const d of dates) dayByDate(d).tags = ['sick', 'travel']; render(); await new Promise(r => setTimeout(r, 300)); const out = dates.map(d => { const row = document.querySelector('[data-grid-date="' + d + '"]'); const dots = row?.querySelector('.date > .day-tags'), num = row?.querySelector('.date > span'); if (!dots || !num) return 'missing'; const a = dots.getBoundingClientRect(), b = num.getBoundingClientRect(), c = row.querySelector('.date').getBoundingClientRect(); const clear = a.right <= b.left + 0.5 && a.left >= c.left - 0.5 && a.top >= c.top - 0.5 && a.bottom <= c.bottom + 0.5; return clear && dots.children.length === 2 && num.textContent.trim() === String(Number(d.slice(8))); }); for (const d of dates) delete dayByDate(d).tags; save(); render(); return out.join('|') + '|' + dates.length`,
+  v => v === 'true|true|2',
+);
 // E-01 (2026-12-03): a tracker saved without its empty future days still shows every date.
 await step(
   'the timeline shows every date when the saved tracker has gaps',
@@ -306,6 +313,13 @@ await step(
   'app icon picker',
   `await openSettings('general'); await new Promise(r => setTimeout(r, 300)); const n = document.querySelectorAll('[data-app-icon]').length; document.querySelector('[data-app-icon="ring-hands"]').click(); await new Promise(r => setTimeout(r, 300)); const ok = state.preferences.appIcon === 'ring-hands'; document.querySelector('[data-app-icon="dial"]').click(); document.querySelector('#app-icon-group').scrollIntoView(); return ok && n`,
   n => n >= 20,
+);
+// E-07, E-08 (2026-12-04): grids draw 48 half-hours, every Insights row starts in the label
+// column, and the date column sits between the weekday and 12 AM, not over 12:30.
+await step(
+  'grid headers have 48 half-hours and rows line up with them',
+  `await switchView('tracker'); await new Promise(r => setTimeout(r, 200)); document.querySelector('#tracker-scroll').scrollLeft = 0; const heads = document.querySelectorAll('.grid-head .time-head').length; const row = document.querySelector('.grid-row'); const box = sel => row.querySelector(sel).getBoundingClientRect(); const day = box(':scope > .day'), date = box(':scope > .date'), first = box(':scope > .slot'); const placed = Math.abs(date.left - day.right) < 1 && date.right <= first.left + 1; selectedPeriod = 'Last 90 Days'; await switchView('analysis'); await new Promise(r => setTimeout(r, 300)); const g = document.querySelector('.heatmap'); const columns = g ? getComputedStyle(g).gridTemplateColumns.split(' ').length : 0; const times = g ? g.querySelectorAll('.heat-time').length : 0; const label = g?.querySelectorAll('.heat-label')[1]; const aligned = !!label && label.offsetLeft === g.querySelector('.heat-corner').offsetLeft; return [heads, placed, times, columns, aligned].join('|')`,
+  v => v === '48|true|48|49|true',
 );
 await step(
   'insights heatmap fits',
