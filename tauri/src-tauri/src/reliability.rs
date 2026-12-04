@@ -46,10 +46,20 @@ pub fn summary(prev: &str, current: &str, now: &str, limit: usize) -> Value {
                 drive_ok += 1;
             }
         }
-        let Some(run) = runs.last_mut() else { continue };
         if message == "instance lock acquired" {
-            run.real = true;
-        } else if message.starts_with("page: session end:")
+            // The copy launched just before it is the one that runs.
+            if let Some(run) = runs.last_mut() {
+                run.real = true;
+            }
+            continue;
+        }
+        // Everything else belongs to the copy that's running: the last one that got the lock. A
+        // launch line since then was a second copy that logs nothing more (opening the shortcut
+        // while Chronus is in the tray, or `--quit` handing over), and the running copy's own
+        // ending must not go to it: that made a run that quit look like a crash (audit
+        // 2026-12-03, E-05).
+        let Some(run) = runs.iter_mut().rev().find(|r| r.real) else { continue };
+        if message.starts_with("page: session end:")
             || message.starts_with("session end:")
             || message.starts_with("windows session ending:")
         {
@@ -122,6 +132,22 @@ mod tests {
         assert_eq!(s["runs"][1]["steps"].as_array().unwrap().len(), 4, "the page's own steps are kept");
         assert_eq!(s["runs"][1]["version"], "1.2.1");
         assert_eq!(s["week"], json!({ "driveFailed": 0, "driveOk": 1, "folderFailed": 1 }));
+        // E-05, as logged on 2026-12-03: `--quit` launches a second copy, and the running one's
+        // "exit: clean" follows that copy's launch line. The run quit; it didn't crash.
+        let quit = summary(
+            "\
+2026-12-03T15:18:50.335Z launch pid=6644 chrono=1.2.1 commit=e8754cb5 argv=[]
+2026-12-03T15:18:50.417Z instance lock acquired
+2026-12-03T15:36:17.496Z launch pid=3692 chrono=1.2.1 commit=e8754cb5 argv=[\"--quit\"]
+2026-12-03T15:36:17.658Z exit: clean
+",
+            "2026-12-03T15:36:21.729Z launch pid=5448 chrono=1.2.1 commit=x argv=[]\n2026-12-03T15:36:21.760Z instance lock acquired\n",
+            "2026-12-03T16:00:00.000Z",
+            10,
+        );
+        let how: Vec<&str> = quit["runs"].as_array().unwrap().iter().map(|r| r["how"].as_str().unwrap()).collect();
+        assert_eq!(how, ["running", "quit"]);
+        assert_eq!(quit["runs"][1]["ended"], "2026-12-03T15:36:17.658Z");
         // A run with no ending that isn't the last one crashed or lost power.
         let crashed = summary(
             "2026-12-01T07:00:00.000Z launch pid=3 chrono=1 x\n2026-12-01T07:00:00.100Z instance lock acquired\n",

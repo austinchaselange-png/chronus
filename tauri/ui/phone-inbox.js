@@ -12,6 +12,16 @@
   const pad = n => String(n).padStart(2, '0');
   const key = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
+  /**
+   * The lines that were logged in full: every half-hour they name is on a day the tracker
+   * holds (`has(date)`). A line naming a day that isn't there (before the tracker starts,
+   * or more than a year ahead) wasn't logged in full, so it stays in inbox.txt
+   * (audit 2026-12-03, E-03).
+   */
+  function loggedInFull(items, has) {
+    return items.filter(item => item.entries.length && item.entries.every(e => e.cells.every(c => has(c.date))));
+  }
+
   /** What each inbox line means: { line, text, entries, errors }. */
   function read(lines, categories, now = new Date(), dayFirst) {
     return lines.map(line => {
@@ -30,7 +40,7 @@
     });
   }
 
-  const api = { read };
+  const api = { read, loggedInFull };
   root.ChronoPhoneInbox = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
@@ -130,17 +140,20 @@
       try {
         let logged = 0;
         if (act === 'log') {
+          // Older days arrive a moment after the page opens: a line about them waits for them.
+          if (typeof historyLoad !== 'undefined' && historyLoad) await historyLoad;
           const entries = chosen.flatMap(item => item.entries);
           const changes = entries.length ? root.ChronoNL.applyEntries(entries, 'From your phone') : [];
           logged = changes ? changes.length / 2 : 0;
         }
-        // Lines that couldn't be logged stay unless they were discarded.
-        const done = act === 'log' ? chosen.filter(item => item.entries.length) : chosen;
+        // Lines that couldn't be logged, or only in part, stay unless they were discarded.
+        const done = act === 'log' ? loggedInFull(chosen, date => Boolean(dayByDate(date))) : chosen;
+        const kept = act === 'log' ? chosen.filter(item => item.entries.length).length - done.length : 0;
         await tauri.core.invoke('inbox_remove', { lines: done.map(item => item.line) });
         sheet.remove();
         toast(
           act === 'log'
-            ? `Logged ${logged} h from your phone`
+            ? `Logged ${logged} h from your phone${kept ? `. ${kept} line${kept === 1 ? ' names a day' : 's name days'} your tracker doesn’t have, so ${kept === 1 ? 'it stays' : 'they stay'} in inbox.txt` : ''}`
             : `Discarded ${done.length} line${done.length === 1 ? '' : 's'}`,
         );
         announced = 0;

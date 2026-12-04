@@ -222,6 +222,9 @@ pub struct App {
     session_ending: AtomicBool,
     /// The page answered that request.
     session_done: AtomicBool,
+    /// The page has something not on disk yet: an edit waiting to be saved, or a note being
+    /// typed whose draft isn't written (audit 2026-12-03, E-02). It says so as it changes.
+    page_unsaved: AtomicBool,
     log_path: PathBuf,
     /// `Chrono.exe --log "…"` texts the page hasn't taken yet (command-line logging, 1.2.1).
     cli_pending: Mutex<Vec<String>>,
@@ -253,6 +256,7 @@ impl App {
             page_ready: AtomicBool::new(false),
             session_ending: AtomicBool::new(false),
             session_done: AtomicBool::new(false),
+            page_unsaved: AtomicBool::new(false),
             cli_pending: Mutex::new(Vec::new()),
             last_gap: Mutex::new(None),
             log_path: dir.join("startup.log"),
@@ -415,10 +419,12 @@ enum PreviousEnd {
     Unclean,
 }
 
-/// Keeps startup.log to this launch and moves what came before it (earlier runs) to
+/// Keeps startup.log to this launch and adds what came before it (earlier runs) to the end of
 /// startup.prev.log, so the log of a run that crashed survives the next start (audit
-/// 2026-11-21, H-01). Returns how the last run that really started (logged
-/// "instance lock acquired") ended, or None if there is no such run.
+/// 2026-11-21, H-01). startup.prev.log keeps the last [`PREV_LOG_LIMIT`] bytes of the runs
+/// before: it used to hold only the one before, so Settings › About › Reliability showed two
+/// runs at most (audit 2026-12-03, E-06). Returns how the last run that really started
+/// (logged "instance lock acquired") ended, or None if there is no such run.
 fn trim_log_to_launch(path: &std::path::Path, pid: u32) -> Option<PreviousEnd> {
     let text = fs::read_to_string(path).ok()?;
     let at = text.rfind(&format!(" launch pid={pid} "))?;
@@ -427,19 +433,26 @@ fn trim_log_to_launch(path: &std::path::Path, pid: u32) -> Option<PreviousEnd> {
         return None;
     }
     let earlier = &text[..start];
+    let prev_path = path.with_file_name("startup.prev.log");
+    let mut all = fs::read(&prev_path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
+    if !all.is_empty() && !all.ends_with('\n') {
+        all.push('\n');
+    }
+    all.push_str(earlier);
     // The last PREV_LOG_LIMIT bytes, from a line start.
-    let mut cut = earlier.len().saturating_sub(PREV_LOG_LIMIT);
-    while !earlier.is_char_boundary(cut) {
+    let mut cut = all.len().saturating_sub(PREV_LOG_LIMIT);
+    while !all.is_char_boundary(cut) {
         cut += 1;
     }
     if cut > 0 {
-        cut = earlier[cut..].find('\n').map_or(earlier.len(), |i| cut + i + 1);
+        cut = all[cut..].find('\n').map_or(all.len(), |i| cut + i + 1);
     }
-    let previous = &earlier[cut..];
-    let _ = fs::write(path.with_file_name("startup.prev.log"), previous);
+    // startup.prev.log first: if Chronus stops in between, a run is in both files, not neither.
+    let _ = fs::write(&prev_path, &all[cut..]);
     let _ = fs::write(path, &text[start..]);
-    // A second copy turned away by the one-copy rule logs only its launch line.
-    let ran = &previous[previous.rfind(" instance lock acquired")?..];
+    // How the last run ended is read from the runs since the previous start only. A second
+    // copy turned away by the one-copy rule logs only its launch line.
+    let ran = &earlier[earlier.rfind(" instance lock acquired")?..];
     // Checked first: an "exit: clean" from RunEvent::Exit can follow it.
     Some(if ran.contains(session_end::SESSION_END_UNANSWERED) {
         PreviousEnd::SessionEndUnanswered
@@ -523,6 +536,7 @@ pub fn run() {
         page_ready: AtomicBool::new(false),
         session_ending: AtomicBool::new(false),
         session_done: AtomicBool::new(false),
+        page_unsaved: AtomicBool::new(false),
         cli_pending: Mutex::new(Vec::new()),
         last_gap: Mutex::new(None),
         log_path,
@@ -886,6 +900,9 @@ pub fn run() {
             commands::app::notify_actions,
             commands::app::cli_pending,
             commands::app::power_last_gap,
+            commands::app::page_unsaved,
+            commands::app::note_draft_keep,
+            commands::app::note_draft_load,
             commands::app::app_reliability,
             commands::sync::inbox_read,
             commands::sync::inbox_remove,
@@ -944,6 +961,33 @@ mod log_tests {
         assert_eq!(clean, Some(PreviousEnd::Unclean));
         assert_eq!(now, "t launch pid=30 chrono=1.1.1 argv=[]\n");
         assert!(prev.contains("power: resumed") && prev.contains("pid=10"));
+    }
+
+    #[test]
+    fn earlier_runs_build_up_in_startup_prev_log_up_to_its_limit() {
+        // E-06: each start adds the run before to startup.prev.log instead of replacing it.
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("startup.log");
+        let prev = dir.path().join("startup.prev.log");
+        std::fs::write(&prev, "t launch pid=1 x\nt instance lock acquired\nt exit: clean\n").unwrap();
+        std::fs::write(&log, "t launch pid=2 x\nt instance lock acquired\nt power: resumed\nt launch pid=3 x\n")
+            .unwrap();
+        // The run before (pid 2) has no ending, whatever the older runs in startup.prev.log say.
+        assert_eq!(trim_log_to_launch(&log, 3), Some(PreviousEnd::Unclean));
+        let kept = std::fs::read_to_string(&prev).unwrap();
+        assert!(kept.starts_with("t launch pid=1 x\n") && kept.ends_with("t power: resumed\n"), "{kept}");
+        std::fs::write(&log, format!("t launch pid=3 x\nt instance lock acquired\nt {CLEAN_EXIT}\nt launch pid=4 x\n"))
+            .unwrap();
+        assert_eq!(trim_log_to_launch(&log, 4), Some(PreviousEnd::Clean));
+        let kept = std::fs::read_to_string(&prev).unwrap();
+        assert_eq!(kept.matches(" launch pid=").count(), 3, "pids 1, 2 and 3: {kept}");
+        // Only the last PREV_LOG_LIMIT bytes, from a line start.
+        let filler = "t power: resumed\n".repeat(super::PREV_LOG_LIMIT / 16 + 10);
+        std::fs::write(&prev, &filler).unwrap();
+        std::fs::write(&log, "t launch pid=4 x\nt instance lock acquired\nt launch pid=5 x\n").unwrap();
+        trim_log_to_launch(&log, 5);
+        let kept = std::fs::read_to_string(&prev).unwrap();
+        assert!(kept.len() <= super::PREV_LOG_LIMIT && kept.starts_with("t power") && kept.contains("pid=4"));
     }
 
     #[test]

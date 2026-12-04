@@ -122,6 +122,7 @@ async function sessionEnd({ saveMs = 0, drive = null, folder = null, quit = fals
     Promise,
     document: { querySelectorAll: () => [] },
     commitActiveNote() {},
+    flushNoteDraft: async () => {},
     setSaveState() {},
     saveNow: (_, metadata) => {
       saveMetadata.push(metadata);

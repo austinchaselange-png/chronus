@@ -114,6 +114,17 @@
     async keepUnsavedEdits(payload) {
       return desktop()?.keepUnsavedEdits ? desktop().keepUnsavedEdits(payload) : null;
     },
+    // Whether the page has anything not on disk yet, and the open note's draft (audit
+    // 2026-12-03, E-02). The browser build has neither: nothing ends it the way Windows does.
+    async reportUnsaved(unsaved) {
+      return desktop()?.reportUnsaved ? desktop().reportUnsaved(unsaved) : null;
+    },
+    async keepNoteDraft(draft) {
+      return desktop()?.keepNoteDraft ? desktop().keepNoteDraft(draft) : null;
+    },
+    async loadNoteDraft() {
+      return desktop()?.loadNoteDraft ? desktop().loadNoteDraft() : null;
+    },
     async createRecoveryPoint(payload) {
       return desktop()?.createRecoveryPoint ? desktop().createRecoveryPoint(payload) : null;
     },

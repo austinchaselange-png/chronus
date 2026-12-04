@@ -851,11 +851,32 @@ const saveRetry = window.ChronoSaveRetry.create({
   retry: () => (closingInProgress || saveTimer ? undefined : persistPendingSave(saveVersion)),
   onFirstFailure: () => toast('Could not save. Chronus will keep trying.'),
 });
+// Rust is told whenever the page has something that isn't on disk yet: an edit waiting to be
+// saved, or a note being typed whose draft hasn't been written. When Windows shuts down and
+// there is nothing, Chronus doesn't wait for the page (audit 2026-12-03, E-02): at a real
+// shutdown the page never ran at all, not even its first step, so waiting only made every
+// shutdown look like a failure. In order, so an older report can't overtake a newer one.
+let reportedUnsaved = false,
+  unsavedReports = Promise.resolve();
+// The open note's draft on disk (see writeNoteDraft): a write waiting for a pause in typing,
+// writes not finished yet, and whether the file holds a draft.
+let noteDraftOf = null,
+  noteDraftTimer = null,
+  noteDraftWrites = 0,
+  noteDraftOnDisk = false,
+  noteDraftQueue = Promise.resolve();
+function reportUnsaved() {
+  const unsaved = Boolean(savePending || saveTimer || noteDraftTimer || noteDraftWrites);
+  if (unsaved === reportedUnsaved) return;
+  reportedUnsaved = unsaved;
+  unsavedReports = unsavedReports.then(() => Storage.reportUnsaved?.(unsaved)).catch(() => {});
+}
 function save(m = 'Saving…', metadata = {}) {
   if (closingInProgress) {
     // Still recorded, so a flush that is running drains it; no timer during close.
     ++saveVersion;
     savePending = true;
+    reportUnsaved();
     return;
   }
   clearTimeout(saveTimer);
@@ -866,6 +887,7 @@ function save(m = 'Saving…', metadata = {}) {
     saveTimer = null;
     persistPendingSave(version, metadata);
   }, 180);
+  reportUnsaved();
   // Every edit goes through here: overlays on the grid (recurring blocks, bands) repaint on it.
   window.dispatchEvent(new Event('chrono:edited'));
 }
@@ -933,6 +955,8 @@ async function persistPendingSave(version, metadata = {}) {
     if (version === saveVersion) setSaveState('Save failed — retrying');
     saveRetry.failed();
     return false;
+  } finally {
+    reportUnsaved();
   }
 }
 async function saveNow(message = 'Saving…', metadata = {}) {
@@ -946,6 +970,7 @@ async function saveNow(message = 'Saving…', metadata = {}) {
     setSaveState(message);
     if (!(await persistPendingSave(saveVersion, metadata))) return false;
   }
+  reportUnsaved();
   return true;
 }
 const restoreRevisionDirect = Storage.restoreRevision.bind(Storage);
@@ -2791,7 +2816,119 @@ function closeNoteEditor() {
   if (document.querySelector('#note-sheet')) noteClosedAt = Date.now();
   document.querySelector('#note-sheet')?.remove();
   dispatchEditor({ type: 'CLOSE_NOTE' });
+  // Saved into the tracker or discarded: either way the draft on disk is done with.
+  dropNoteDraft();
 }
+// An open note is written to disk as it is typed (note-draft.json, a moment after each pause),
+// so a shutdown, crash or power cut doesn't lose it: the next start puts it in, as the
+// shutdown save would have (audit 2026-12-03, E-02). At a real shutdown the page doesn't get
+// to run, so the note can't wait to be saved then. Writes go one at a time, in order.
+function writeNoteDraft(draft) {
+  noteDraftWrites++;
+  noteDraftOnDisk = Boolean(draft);
+  const write = noteDraftQueue
+    .then(() => Storage.keepNoteDraft?.(draft))
+    .catch(() => {})
+    .finally(() => {
+      noteDraftWrites--;
+      reportUnsaved();
+    });
+  noteDraftQueue = write;
+  reportUnsaved();
+  return write;
+}
+function keepNoteDraftSoon() {
+  clearTimeout(noteDraftTimer);
+  noteDraftTimer = setTimeout(flushNoteDraft, 400);
+  reportUnsaved();
+}
+/** Writes the open note's draft now if typing changed it, and resolves once it is on disk. */
+function flushNoteDraft() {
+  if (!noteDraftTimer) return noteDraftQueue;
+  clearTimeout(noteDraftTimer);
+  noteDraftTimer = null;
+  const draft = noteDraftOf?.() || null;
+  if (draft || noteDraftOnDisk) return writeNoteDraft(draft);
+  reportUnsaved();
+  return noteDraftQueue;
+}
+function dropNoteDraft() {
+  clearTimeout(noteDraftTimer);
+  noteDraftTimer = null;
+  noteDraftOf = null;
+  if (noteDraftOnDisk) writeNoteDraft(null);
+  else reportUnsaved();
+}
+/**
+ * The note that was being written when Chronus last closed goes into the tracker. One whose
+ * half-hours changed since (a sync, say) isn't written over them: it waits in the note editor
+ * for those half-hours instead, for as long as Chronus runs.
+ */
+async function restoreNoteDraft() {
+  let draft = null;
+  try {
+    draft = await Storage.loadNoteDraft?.();
+  } catch {
+    return;
+  }
+  if (!draft) return;
+  const sections = (Array.isArray(draft.sections) ? draft.sections : []).filter(
+      s => Array.isArray(s?.keys) && s.keys.length && s.keys.length <= 48 * 400 && typeof s.value === 'string',
+    ),
+    cell = key => {
+      const [date, i] = String(key).split('|');
+      return { day: dayByDate(date), index: Number(i) };
+    };
+  // Older days arrive a moment after the page opens.
+  if (sections.some(s => s.keys.some(key => !cell(key).day)) && Storage.historyFrom?.())
+    await (historyLoad || loadOlderHistory());
+  const valueFor = new Map();
+  let waiting = 0;
+  for (const s of sections) {
+    const unchanged = s.keys.every((key, n) => {
+      const { day, index } = cell(key);
+      return (
+        day &&
+        Number.isInteger(index) &&
+        index >= 0 &&
+        index < Core.SLOT_COUNT &&
+        (day.notes[index] ?? null) === (s.before?.[n] ?? null)
+      );
+    });
+    if (unchanged) {
+      for (const key of s.keys) valueFor.set(String(key), s.value.trim() || null);
+    } else {
+      if (typeof s.draftKey === 'string' && s.draftKey.startsWith('chrono-note-draft:'))
+        sessionStorage.setItem(s.draftKey, s.value);
+      waiting++;
+    }
+  }
+  if (valueFor.size) {
+    const changes = editChanges(
+      [...valueFor.keys()],
+      items => {
+        for (const { day, index } of items) {
+          day.notes[index] = valueFor.get(`${day.date}|${index}`) ?? null;
+          syncCell(day, index);
+        }
+      },
+      'Session note',
+    );
+    if (changes.length) save();
+    // Not saved: the draft stays on disk for the next start.
+    if (!(await saveNow())) return;
+  }
+  // A note opened since has written its own draft over this one: that one stays.
+  if (!noteDraftOnDisk) await writeNoteDraft(null);
+  if (valueFor.size || waiting)
+    toast(
+      waiting
+        ? 'A note you were writing when Chronus closed is waiting: its half-hours changed since, so open their note to finish it.'
+        : 'Put back the note you were writing when Chronus closed.',
+    );
+}
+// Read straight away, before a note opened now could write its own draft over it.
+window.addEventListener('chrono:ready', () => setTimeout(restoreNoteDraft, 0));
 // Notes. A note belongs to half-hours, so it can cover a whole block of the same
 // activity or just part of it. The editor asks which: one cell or its whole block, and
 // for a selection across several blocks, one shared note or a separate note per block.
@@ -3315,6 +3452,25 @@ function openNoteEditor(preferredScope, { focusWith = false } = {}) {
   }
   const inputs = [...sheet.querySelectorAll('.note-input')],
     withField = bindWithField(sheet, { initial: withInitial, exclude: targetCodes, place });
+  // What's on disk while this note is open (E-02): the boxes that were typed in, with the notes
+  // their half-hours held when it opened, so the next start can tell whether they changed.
+  const noteBefore = sections.map(section =>
+    section.keys.map(key => dayByDate(key.split('|')[0])?.notes[Number(key.split('|')[1])] ?? null),
+  );
+  noteDraftOf = () => {
+    const typed = sections
+      .map((section, i) => ({
+        keys: section.keys,
+        value: inputs[i].value,
+        before: noteBefore[i],
+        draftKey: inputs[i].dataset.draftKey,
+        changed:
+          inputs[i].value !== inputs[i].dataset.initialValue && !(inputs[i].dataset.mixed && !inputs[i].value.trim()),
+      }))
+      .filter(section => section.changed)
+      .map(({ changed, ...section }) => section);
+    return typed.length ? { version: 1, at: new Date().toISOString(), sections: typed } : null;
+  };
   const commit = clear => {
     const valueFor = new Map();
     sections.forEach((section, i) => {
@@ -3410,6 +3566,7 @@ function openNoteEditor(preferredScope, { focusWith = false } = {}) {
     };
     input.oninput = e => {
       sessionStorage.setItem(e.currentTarget.dataset.draftKey, e.currentTarget.value);
+      keepNoteDraftSoon();
       grow();
       if (input === inputs[0]) withField?.fromNote(input.value);
     };
@@ -5800,6 +5957,7 @@ async function reloadSavedTrackerAfterImportFailure() {
   clearTimeout(saveTimer);
   saveTimer = null;
   savePending = false;
+  reportUnsaved();
   const stored = await Storage.load().catch(() => null);
   if (!stored) return false;
   state = Core.normalize(stored);
@@ -6893,6 +7051,7 @@ async function pushBeforeQuit(limitMs = 8000) {
 }
 // The session-end half of the close handshake: an open note is kept (not discarded),
 // pending edits are drained, and the page stays usable in case Windows cancels the sign-out.
+// Rust asks only when the page has reported something unsaved (reportUnsaved, E-02).
 // Only the local save runs, never a push: Windows waits 4.5 s, and on 2026-11-30 the page
 // never answered even though its folder push failed within 171 ms (audit 2026-12-01, C-01).
 // Sync catches up at the next start. The save is marked `sessionEnd`, so Rust counts it as
@@ -6903,12 +7062,10 @@ async function saveBeforeSessionEnd() {
   trace('asked');
   let saved = false;
   try {
-    if (
-      [...document.querySelectorAll('#note-sheet .note-input')].some(
-        input => input.value !== input.dataset.initialValue,
-      )
-    )
-      commitActiveNote?.();
+    // An open note stays open: its draft goes to disk now, and the next start puts it in
+    // (E-02). Taking it into the tracker here would leave it nowhere if the save below
+    // doesn't finish before Windows ends Chronus.
+    await flushNoteDraft();
     saved = await saveNow('Saving before Windows signs out…', { sessionEnd: true });
     trace(saved ? 'saved' : 'the save failed');
   } catch (error) {
@@ -6959,6 +7116,7 @@ async function reloadAfterDrivePullNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
   savePending = false;
+  reportUnsaved();
   state = Core.normalize(stored);
   loaded.adopt();
   ensureDaysThroughToday();

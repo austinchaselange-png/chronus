@@ -169,6 +169,39 @@
   // Local calendar date (YYYY-MM-DD); reports and the grid must agree on 'today'.
   const localDateKey = (date = new Date()) =>
     `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  /** A day with nothing in it, shaped like a normalized day. */
+  const blankDay = date => ({
+    date,
+    slots: Array(SLOT_COUNT).fill(null),
+    secondarySlots: Array(SLOT_COUNT).fill(null),
+    notes: Array(SLOT_COUNT).fill(null),
+    planned: Array(SLOT_COUNT).fill(false),
+    mood: null,
+    energy: null,
+    legacyMood: null,
+  });
+  /** `days` (sorted) with a blank day added for every missing date between the first and last. */
+  function fillDayGaps(days) {
+    if (days.length < 2) return days;
+    const at = key => new Date(`${key}T12:00:00`);
+    // Forty years of rows at most: a damaged date far off must not fill memory.
+    if (!((at(days[days.length - 1].date) - at(days[0].date)) / 86400000 < 40 * 366)) return days;
+    const out = [];
+    for (const day of days) {
+      const prev = out[out.length - 1];
+      if (prev && prev.date < day.date) {
+        const cursor = at(prev.date);
+        for (
+          cursor.setDate(cursor.getDate() + 1);
+          localDateKey(cursor) < day.date;
+          cursor.setDate(cursor.getDate() + 1)
+        )
+          out.push(blankDay(localDateKey(cursor)));
+      }
+      out.push(day);
+    }
+    return out;
+  }
   const daysOf = input => (Array.isArray(input) ? input : input && Array.isArray(input.days) ? input.days : []);
   // The activity a half-hour was shared with (companions.js): an activity code, kept only on
   // cells with a real activity and never that same activity. validCodes, when given, must
@@ -265,6 +298,11 @@
         };
       });
     s.days.sort((a, b) => a.date.localeCompare(b.date));
+    // Every date between the first day and the last is a row. Saves leave out the empty days
+    // after today (audit 2026-11-27, B-03), so the days kept for their plans (Dec 3, 7, 10…)
+    // came back with gaps between them: Range and the Timeline skipped those dates, and when
+    // one became today it had no row to log into (audit 2026-12-03, E-01).
+    s.days = fillDayGaps(s.days);
     s.goals = { academic: 15, sleep: 56, exerciseDays: 3, completeDays: 7, ...obj(s.goals) };
     const availableGroups = [...new Set(s.categories.filter(c => c.code !== 'X').map(c => c.group))];
     const legacyTargets = [
@@ -903,6 +941,7 @@
     sessionKeys,
     sessionKeySet,
     longestCompleteStreak,
+    fillDayGaps,
     DEFAULT_DAY_TAGS,
     GOAL_PERIOD_DAYS,
     goalSpec,

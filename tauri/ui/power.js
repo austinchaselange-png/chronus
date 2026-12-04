@@ -1,7 +1,7 @@
 'use strict';
 
 // Sleep from PC sleep, and Save when hidden (1.2.1, Settings › Beta › New features).
-//  • When the PC slept overnight (or was off since Chronus last ran), offers to log that
+//  • When the PC slept overnight (or Chronus was closed overnight), offers to log that
 //    stretch as Sleep: only complete, empty half-hours, and only when you say so. Rust gives
 //    the exact times (Windows' suspend and resume, or the last line of the previous run's
 //    log). If idle detection is already asking about the same time, this keeps quiet.
@@ -9,11 +9,19 @@
 (function (root) {
   const HALF_HOUR = 30 * 60 * 1000;
 
-  /** Whether a stretch looks like a night: three hours or more, ending in the morning. */
+  /**
+   * Whether a stretch looks like a night: three to sixteen hours, ending in the morning, and
+   * taking in at least two hours between midnight and 7 AM. Quitting Chronus at 9 AM and
+   * opening it at 1 PM ends in the morning too, but it isn't sleep (audit 2026-12-03, E-04).
+   */
   function overnight(from, to) {
     const hours = (to - from) / 3600000;
     const endHour = to.getHours() + to.getMinutes() / 60;
-    return hours >= 3 && hours <= 16 && endHour >= 3 && endHour <= 13;
+    if (!(hours >= 3 && hours <= 16 && endHour >= 3 && endHour <= 13)) return false;
+    const midnight = new Date(to.getFullYear(), to.getMonth(), to.getDate()),
+      seven = new Date(to.getFullYear(), to.getMonth(), to.getDate(), 7);
+    const night = Math.min(to, seven) - Math.max(from, midnight);
+    return night >= 2 * 3600000;
   }
 
   /**
@@ -83,7 +91,9 @@
     banner = document.createElement('div');
     banner.className = 'idle-banner pc-sleep-banner';
     banner.setAttribute('role', 'status');
-    banner.innerHTML = `<span>Your PC ${gap.kind === 'off' ? 'was off' : 'slept'} <b>${(cells.length / 2).toFixed(1).replace(/\.0$/, '')} h</b> (${esc(label)}).</span>${sleep ? `<button data-pc-sleep="${esc(sleep.code)}">Log as ${esc(sleep.name)}</button>` : ''}<button data-pc-sleep="pick">Choose…</button><button class="x" data-pc-sleep="x" aria-label="Dismiss">×</button>`;
+    // "off" is measured from the previous run's last log line, so it is only known that
+    // Chronus wasn't running: the PC may have stayed on (E-04).
+    banner.innerHTML = `<span>${gap.kind === 'off' ? 'Chronus was closed' : 'Your PC slept'} <b>${(cells.length / 2).toFixed(1).replace(/\.0$/, '')} h</b> (${esc(label)}).</span>${sleep ? `<button data-pc-sleep="${esc(sleep.code)}">Log as ${esc(sleep.name)}</button>` : ''}<button data-pc-sleep="pick">Choose…</button><button class="x" data-pc-sleep="x" aria-label="Dismiss">×</button>`;
     document.body.appendChild(banner);
     banner.addEventListener('click', async e => {
       const v = e.target.closest('[data-pc-sleep]')?.dataset.pcSleep;

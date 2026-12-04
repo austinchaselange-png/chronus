@@ -269,14 +269,41 @@ async function sessionend() {
   if (dialog) errors.push(`a dialog was shown: ${dialog}`);
   const usable = await app.run(`!document.body.inert`);
   if (!usable) errors.push('the page stayed frozen after the session end');
+  // E-02 (audit 2026-12-03): with nothing unsaved, the page isn't asked and Windows isn't kept
+  // waiting. At a real shutdown the page never got to run at all.
+  await wait(500);
+  if (!(await app.run(`!savePending && !saveTimer`))) errors.push('edits were still unsaved after the session end');
+  const clean = postSessionEnd(app.pid);
+  const cleanMs = Number(/ms=(\d+)/.exec(clean)?.[1]);
+  if (!/nothing unsaved, so the page isn't asked/.test(fs.readFileSync(path.join(profile, 'startup.log'), 'utf8')))
+    errors.push('startup.log has no "nothing unsaved, so the page isn\'t asked"');
+  if (!(cleanMs < 1000)) errors.push(`a session end with nothing unsaved took ${cleanMs} ms`);
+  // A note being typed is on disk a moment after a pause, and goes in at the next start
+  // although Chronus was ended without a chance to save it.
+  const typed = 'Typed before the power cut';
+  await app.run(
+    `(async () => { await selectSlots(localDateKey(), 6, 6); openNoteEditor('cell'); const box = document.querySelector('#note-text'); box.value = ${JSON.stringify(typed)}; box.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`,
+  );
+  await wait(1200);
+  const draftFile = path.join(profile, 'note-draft.json');
+  if (!fs.existsSync(draftFile)) errors.push('the open note was not written to note-draft.json');
   errors.push(...app.consoleErrors.filter(Boolean));
-  await app.stop();
+  await app.stop(); // ended by force: nothing more is saved
+  const again = await launch(profile, 9333);
+  await wait(2500);
+  const restored = JSON.parse(fs.readFileSync(tracker, 'utf8')).days.find(d => d.date === date)?.notes?.[6];
+  if (restored !== typed) errors.push(`the note was not put back at the next start (${restored})`);
+  if (fs.existsSync(draftFile)) errors.push('note-draft.json was left after the note was put back');
+  errors.push(...again.consoleErrors.filter(Boolean));
+  await again.stop();
   return {
     phase: 'sessionend',
     passed: !errors.length,
     whileLocked,
     sent,
     saved,
+    clean,
+    restored,
     log: log.split('\n').filter(l => /session/.test(l)),
     errors,
     profile,

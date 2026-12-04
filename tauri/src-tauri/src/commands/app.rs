@@ -158,6 +158,54 @@ pub fn cli_pending(app: Shared<'_>) -> Vec<String> {
     std::mem::take(&mut *app.cli_pending.lock_ok())
 }
 
+/// The page has something not on disk yet, or no longer has (audit 2026-12-03, E-02). With
+/// nothing unsaved, a Windows shutdown doesn't wait for the page; if one is waiting already,
+/// this is its answer. Async, so it runs while the main thread waits for the page.
+#[tauri::command]
+pub async fn page_unsaved(app: Shared<'_>, unsaved: bool) -> Res<()> {
+    app.page_unsaved.store(unsaved, Ordering::SeqCst);
+    if !unsaved {
+        crate::session_end::final_save_done(&app);
+    }
+    Ok(())
+}
+
+/// Where the note being written is kept while its editor is open (E-02).
+fn note_draft_path(app: &App) -> std::path::PathBuf {
+    app.data_dir.join("note-draft.json")
+}
+
+/// The note being written, kept as it is typed so a shutdown, crash or power cut doesn't
+/// lose it (E-02); the page puts it in at the next start. `None` removes it.
+#[tauri::command]
+pub async fn note_draft_keep(app: Shared<'_>, draft: Option<Value>) -> Res<()> {
+    let path = note_draft_path(&app);
+    blocking(move || match draft.filter(|d| !d.is_null()) {
+        Some(draft) => {
+            let bytes = serde_json::to_vec(&draft).map_err(|e| e.to_string())?;
+            if bytes.len() > 1024 * 1024 {
+                return Err("The note is too long to keep as a draft.".to_string().into());
+            }
+            crate::integrity::write_file_atomic(&path, &bytes).map_err(Into::into)
+        }
+        None => match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string().into()),
+            _ => Ok(()),
+        },
+    })
+    .await
+}
+
+/// The note that was being written when Chronus last closed, or null.
+#[tauri::command]
+pub async fn note_draft_load(app: Shared<'_>) -> Res<Value> {
+    let path = note_draft_path(&app);
+    blocking(move || {
+        Ok(fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).unwrap_or(Value::Null))
+    })
+    .await
+}
+
 /// The last stretch the PC slept or was off (three hours or more), taken once.
 #[tauri::command]
 pub fn power_last_gap(app: Shared<'_>) -> Value {

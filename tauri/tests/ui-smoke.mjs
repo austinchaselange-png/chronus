@@ -270,6 +270,12 @@ await step(
   `const today = localDateKey(); dayByDate(today).tags = ['travel']; await switchView('dashboard'); await new Promise(r => setTimeout(r, 200)); const select = document.getElementById('overview-tag'); if (!select) return 'no filter'; select.value = 'travel'; select.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 200)); const chosen = document.getElementById('overview-tag')?.value; const back = document.getElementById('overview-tag'); back.value = ''; back.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 100)); delete dayByDate(today).tags; save(); return [chosen, document.getElementById('overview-tag')?.value].join('|')`,
   v => v === 'travel|',
 );
+// E-01 (2026-12-03): a tracker saved without its empty future days still shows every date.
+await step(
+  'the timeline shows every date when the saved tracker has gaps',
+  `await switchView('tracker'); const today = localDateKey(); const ahead = n => { const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() + n); return localDateKey(d); }; const copy = JSON.parse(JSON.stringify(state)); copy.days = copy.days.filter(d => !(d.date > ahead(0) && d.date < ahead(4))); const plan = copy.days.find(d => d.date === ahead(4)); if (plan) { plan.slots[20] = state.categories.find(c => c.active && c.code !== 'X').code; plan.planned[20] = true; } state = Core.normalize(copy); render(); await new Promise(r => setTimeout(r, 300)); const rows = [1, 2, 3].map(n => !!document.querySelector('[data-grid-date="' + ahead(n) + '"]')); if (plan) { const p = dayByDate(ahead(4)); p.slots[20] = null; p.planned[20] = false; } return rows.join('|')`,
+  v => v === 'true|true|true',
+);
 await step(
   'recurring block shows',
   `await switchView('tracker'); const c = state.categories.find(x => x.active && x.code !== 'X').code; state.recurring.push({ id: 'rtest', code: c, days: [0,1,2,3,4,5,6], from: 46, to: 47, start: null, end: null, paused: false, skip: [] }); window.ChronoRecurring.refresh(); await new Promise(r => setTimeout(r, 300)); const n = document.querySelectorAll('.rec-pill').length; state.recurring = state.recurring.filter(r => r.id !== 'rtest'); return n`,

@@ -48,10 +48,25 @@ pub(crate) fn unanswered(app: &App) -> bool {
     app.session_ending.load(Ordering::SeqCst) && !app.session_done.load(Ordering::SeqCst)
 }
 
+/// Whether the page has to be asked to save as Windows ends the session: only when it has
+/// said it has something unsaved (audit 2026-12-03, E-02). At the 2026-11-30, 12-01 and
+/// 12-03 shutdowns the page never ran (not even its first step, which it logs at once), so
+/// waiting for it achieved nothing and every shutdown was logged as unanswered. The page
+/// reports as it goes instead: an edit is unsaved for the 180 ms before its save, and an open
+/// note's text is on disk as a draft a moment after each pause in typing.
+pub(crate) fn needs_page(app: &App) -> bool {
+    app.page_ready.load(Ordering::SeqCst)
+        && !app.close_approved.load(Ordering::SeqCst)
+        && app.page_unsaved.load(Ordering::SeqCst)
+}
+
 /// Asks the page to save everything now, the way Quit does, but with no questions
 /// (nobody is there to answer them). Returns false when there is nothing to ask.
 pub fn begin(handle: &AppHandle, app: &Arc<App>, reason: &str) -> bool {
-    if !app.page_ready.load(Ordering::SeqCst) || app.close_approved.load(Ordering::SeqCst) {
+    if !needs_page(app) {
+        if app.page_ready.load(Ordering::SeqCst) && !app.close_approved.load(Ordering::SeqCst) {
+            app.log(&format!("{reason}: nothing unsaved, so the page isn't asked"));
+        }
         return false;
     }
     if app.session_ending.swap(true, Ordering::SeqCst) {
@@ -238,6 +253,19 @@ mod tests {
         assert!(!wait(&app, Duration::from_millis(60), || {}));
         assert!(started.elapsed() >= Duration::from_millis(60));
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_page_is_asked_only_when_it_has_something_unsaved() {
+        // E-02: everything on disk, so Windows doesn't wait and the exit is clean.
+        let app = App::for_tests();
+        app.page_ready.store(true, Ordering::SeqCst);
+        assert!(!needs_page(&app));
+        app.page_unsaved.store(true, Ordering::SeqCst);
+        assert!(needs_page(&app));
+        app.close_approved.store(true, Ordering::SeqCst);
+        assert!(!needs_page(&app), "already closing: the close handshake saved");
+        assert_eq!(session_end_line(false, true), format!("{} (windows session ending)", crate::CLEAN_EXIT));
     }
 
     #[test]
