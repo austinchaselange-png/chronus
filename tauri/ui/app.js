@@ -950,6 +950,8 @@ async function persistPendingSave(version, metadata = {}) {
       if (result?.metadata) state._chrono = result.metadata;
       savePending = false;
       setSaveState(`Saved ${Core.timeText(new Date(result?.savedAt || snapshot.updatedAt))}`);
+      // On disk now: for what keeps a copy in step (the summary for a ChatGPT dot).
+      window.dispatchEvent(new CustomEvent('chrono:saved'));
       if (currentView === 'settings') scheduleRecoveryPanelRefresh();
       scheduleDriveSync();
     }

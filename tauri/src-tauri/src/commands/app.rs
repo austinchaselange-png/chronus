@@ -206,6 +206,113 @@ pub async fn note_draft_load(app: Shared<'_>) -> Res<Value> {
     .await
 }
 
+// ---------- Link with ChatGPT dot (1.2.1, Settings › Beta › New features) ----------
+// A ChatGPT dot allowed to use this PC can read files and run programs, so Chronus keeps what
+// it needs in `assistant` in the data folder: summary.md and README.md (written by the page,
+// assistant-link.js) and receipts.md, a line for each `Chrono.exe --log`. Nothing is sent
+// anywhere; switching the feature off removes the folder.
+
+fn assistant_dir(app: &App) -> std::path::PathBuf {
+    app.data_dir.join("assistant")
+}
+
+/// The files the page may write in the assistant folder (receipts.md has its own command).
+pub(crate) fn assistant_file_allowed(name: &str) -> bool {
+    matches!(name, "summary.md" | "README.md")
+}
+
+const RECEIPTS_FILE: &str = "receipts.md";
+const RECEIPTS_KEPT: usize = 40;
+const RECEIPTS_HEAD: &str = "# Chronus log receipts\n\nOne line for each `Chrono.exe --log` that Chronus handled, newest last: when, what it was given, and what it logged or why it didn't.\n\n";
+
+/// receipts.md with `line` added at the end, keeping the newest RECEIPTS_KEPT lines.
+pub(crate) fn receipts_with(existing: &str, line: &str) -> String {
+    let line: String = line.chars().filter(|c| !c.is_control()).take(600).collect();
+    let entry = format!("- {}", line.trim());
+    let mut lines: Vec<&str> = existing.lines().filter(|l| l.starts_with("- ")).collect();
+    lines.push(&entry);
+    let mut out = String::from(RECEIPTS_HEAD);
+    for l in &lines[lines.len().saturating_sub(RECEIPTS_KEPT)..] {
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
+/// A path as people and other programs write it: without the `\\?\` that Windows' long-path
+/// form puts in front (the data folder can come back that way), which looks broken in the
+/// instructions and trips some tools.
+pub(crate) fn plain_path(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        text.into_owned()
+    }
+}
+
+/// Where the assistant folder is, this Chrono.exe and the PC's name, for the guide and the
+/// instructions the page writes.
+#[tauri::command]
+pub fn assistant_info(app: Shared<'_>) -> Value {
+    json!({
+        "folder": plain_path(&assistant_dir(&app)),
+        "exe": std::env::current_exe().map(|p| plain_path(&p)).unwrap_or_default(),
+        "computer": std::env::var("COMPUTERNAME").unwrap_or_default(),
+    })
+}
+
+/// Writes summary.md or README.md in the assistant folder.
+#[tauri::command]
+pub async fn assistant_write(app: Shared<'_>, name: String, text: String) -> Res<()> {
+    if !assistant_file_allowed(&name) {
+        return Err(format!("Chronus doesn't write {name} for an assistant.").into());
+    }
+    if text.len() > 512 * 1024 {
+        return Err("The summary is too long to write.".to_string().into());
+    }
+    let dir = assistant_dir(&app);
+    blocking(move || {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        crate::integrity::write_file_atomic(&dir.join(&name), text.as_bytes()).map_err(Into::into)
+    })
+    .await
+}
+
+/// Adds a line to receipts.md (what a `Chrono.exe --log` did).
+#[tauri::command]
+pub async fn assistant_receipt(app: Shared<'_>, line: String) -> Res<()> {
+    let dir = assistant_dir(&app);
+    blocking(move || {
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(RECEIPTS_FILE);
+        let text = receipts_with(&fs::read_to_string(&path).unwrap_or_default(), &line);
+        crate::integrity::write_file_atomic(&path, text.as_bytes()).map_err(Into::into)
+    })
+    .await
+}
+
+/// Removes the assistant folder (the feature switched off).
+#[tauri::command]
+pub async fn assistant_clear(app: Shared<'_>) -> Res<()> {
+    let dir = assistant_dir(&app);
+    blocking(move || match fs::remove_dir_all(&dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string().into()),
+        _ => Ok(()),
+    })
+    .await
+}
+
+/// Opens the assistant folder in Explorer: "" or an error message.
+#[tauri::command]
+pub async fn assistant_open_folder(app: Shared<'_>) -> Res<String> {
+    let dir = assistant_dir(&app);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(platform::open_path(&dir).err().unwrap_or_default())
+}
+
 /// The last stretch the PC slept or was off (three hours or more), taken once.
 #[tauri::command]
 pub fn power_last_gap(app: Shared<'_>) -> Value {
@@ -409,9 +516,45 @@ pub fn set_quick_log_hotkey(handle: AppHandle, app: Shared<'_>, enabled: bool) -
 
 #[cfg(test)]
 mod tests {
-    use super::with_clipboard;
+    use super::{assistant_file_allowed, plain_path, receipts_with, with_clipboard, RECEIPTS_KEPT};
+    use std::path::Path;
+
+    #[test]
+    fn paths_for_the_assistant_drop_the_long_path_prefix() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\Users\Win 11\AppData\Roaming\Chrono\assistant")),
+            r"C:\Users\Win 11\AppData\Roaming\Chrono\assistant"
+        );
+        assert_eq!(plain_path(Path::new(r"\\?\UNC\server\share\Chrono")), r"\\server\share\Chrono");
+        assert_eq!(plain_path(Path::new(r"C:\Apps\Chrono.exe")), r"C:\Apps\Chrono.exe");
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn receipts_keep_the_newest_lines_under_a_header() {
+        let mut text = String::new();
+        for n in 0..RECEIPTS_KEPT + 5 {
+            text = receipts_with(&text, &format!("2026-12-04 2:00 PM · \"{n}\" · Logged Study"));
+        }
+        assert!(text.starts_with("# Chronus log receipts\n"));
+        let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
+        assert_eq!(lines.len(), RECEIPTS_KEPT);
+        assert!(lines[0].contains("\"5\""), "the oldest five went: {}", lines[0]);
+        assert!(lines.last().unwrap().contains(&format!("\"{}\"", RECEIPTS_KEPT + 4)));
+        // A line can't add lines of its own or break the list.
+        let text = receipts_with("", "one\n- two\r\nthree");
+        assert_eq!(text.lines().filter(|l| l.starts_with("- ")).count(), 1);
+    }
+
+    #[test]
+    fn the_page_writes_only_the_summary_and_the_guide() {
+        assert!(assistant_file_allowed("summary.md"));
+        assert!(assistant_file_allowed("README.md"));
+        for name in ["receipts.md", "../time-tracker.json", "summary.md/../x", "", "SUMMARY.MD"] {
+            assert!(!assistant_file_allowed(name), "{name}");
+        }
+    }
 
     #[test]
     fn clipboard_turns_never_overlap() {

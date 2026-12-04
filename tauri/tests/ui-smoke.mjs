@@ -269,7 +269,7 @@ await step(
 await step(
   'Settings › Beta lists the new features, and switching one off hides it',
   `await openSettings('beta'); await new Promise(r => setTimeout(r, 200)); const boxes = document.querySelectorAll('#features-card [data-feature]').length; const box = document.querySelector('#features-card [data-feature="dayTags"]'); box.checked = false; box.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 100)); const today = localDateKey(); dayByDate(today).tags = ['sick']; const off = Core.excludedDates(state).size === 0 && !window.ChronoFeatures.on('dayTags'); const again = document.querySelector('#features-card [data-feature="dayTags"]'); again.checked = true; again.dispatchEvent(new Event('change', { bubbles: true })); const on = Core.excludedDates(state).has(today); delete dayByDate(today).tags; save(); return [boxes, off, on].join('|')`,
-  v => v === '12|true|true',
+  v => v === '13|true|true',
 );
 await step(
   'Weekly Review shows goal history for each goal',

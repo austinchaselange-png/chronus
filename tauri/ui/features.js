@@ -66,6 +66,12 @@
       detail: 'Saves straight away when Chronus goes to the tray or loses focus, so less is left to save at shutdown.',
     },
     {
+      key: 'assistantLink',
+      name: 'Link with ChatGPT dot',
+      detail:
+        'Keeps a short summary of your time, and a receipt for each Chrono.exe --log, in a folder that a ChatGPT dot (or another assistant) allowed to use this PC can read. Settings › Accounts copies the instructions for your dot. Off removes the folder.',
+    },
+    {
       key: 'reliability',
       name: 'Reliability panel',
       detail: 'Settings › About shows how the last shutdowns and syncs went, from Chronus’s own logs.',

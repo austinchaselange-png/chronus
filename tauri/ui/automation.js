@@ -54,22 +54,29 @@
   }
 
   function handle(text) {
+    // Each outcome also goes to receipts.md for a ChatGPT dot, which can't see notifications
+    // (assistant-link.js; nothing when that feature is off).
+    const receipt = outcome => root.ChronoAssistant?.receipt?.(text, outcome);
     if (root.ChronoFeatures?.on('commandLine') === false) {
       notify('Chronus didn’t log that', 'Command-line logging is off (Settings › Beta › New features).');
+      receipt({ reason: 'command-line logging is off (Settings › Beta › New features).' });
       return;
     }
     const categories = state.categories.filter(c => c.active && c.code !== 'X');
     const { entries, errors } = entriesFor(text, categories);
     if (errors.length) {
       notify('Chronus didn’t log that', errors.join(' '));
+      receipt({ reason: errors.join(' ') });
       return;
     }
     const changes = root.ChronoNL.applyEntries(entries, 'Command line');
     if (!changes) {
       notify('Chronus didn’t log that', 'Those days aren’t in your tracker.');
+      receipt({ reason: 'those days aren’t in the tracker.' });
       return;
     }
     notify('Logged in Chronus', `${entries.map(e => e.name).join(', ')} (${changes.length / 2} h)`);
+    receipt({ entries });
   }
 
   async function take() {
