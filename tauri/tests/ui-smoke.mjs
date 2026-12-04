@@ -130,7 +130,18 @@ await send('Page.enable');
 await send('Runtime.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await send('Page.navigate', { url: `http://localhost:${port}/` });
-await sleep(2500);
+// Wait for the app to load its data, not a fixed time: on a slow CI runner 2.5 s wasn't enough,
+// and the first steps (dark appearance and views) found no state yet (2026-12-04).
+let loaded = false;
+for (let i = 0; i < 150 && !loaded; i++) {
+  await sleep(200);
+  loaded = await run(
+    'load',
+    `try { return typeof state !== 'undefined' && !!state?.days && document.querySelector('#app')?.children.length > 0; } catch { return false; }`,
+  );
+}
+if (!loaded) problems.push('the app did not load within 30 s');
+await sleep(500); // let the first render settle
 console.log(`Browser: ${await run('browser', 'return navigator.userAgent')}`);
 const checks = [];
 const step = async (label, expr, expect) => {
