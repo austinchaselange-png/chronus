@@ -53,6 +53,8 @@
     }
   }
 
+  api.notify = notify;
+
   function handle(text) {
     // Each outcome also goes to receipts.md for a ChatGPT dot, which can't see notifications
     // (assistant-link.js; nothing when that feature is off).
@@ -81,13 +83,17 @@
 
   async function take() {
     if (!tauri || typeof state === 'undefined' || !state?.days) return;
-    let texts = [];
+    let requests = [];
     try {
-      texts = await tauri.core.invoke('cli_pending');
+      requests = await tauri.core.invoke('cli_pending');
     } catch {
       return;
     }
-    for (const text of texts) handle(text);
+    // { kind: 'log' | 'things', text }: `--things` is for a ChatGPT dot (things-link.js).
+    for (const request of requests) {
+      if (request?.kind === 'things') await root.ChronoThingsLink?.run?.(request.text);
+      else handle(typeof request === 'string' ? request : request.text);
+    }
   }
 
   if (tauri?.event) tauri.event.listen('cli:log', take);

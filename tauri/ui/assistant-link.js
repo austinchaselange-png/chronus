@@ -257,7 +257,8 @@ Chronus is the time tracker on this PC${info.computer ? ` (${info.computer})` : 
 ## The files
 
 - summary.md: today and yesterday in order, this week, goals, the last 14 days, what's coming up, and the activities with their codes. Read it before answering anything about my time, goals or schedule. Its first line says when it was written. Chronus rewrites it after every change and every 10 minutes while it's open, so if it's hours old, Chronus is probably closed and newer logging may be missing.
-- receipts.md: one line for each \`--log\` Chronus handled, newest last.
+- things.md: my Things 3 to-dos (Today, This Evening, Upcoming, the Inbox and open projects), each with its id. See "Things 3" below.
+- receipts.md: one line for each \`--log\` or \`--things\` Chronus handled, newest last.
 - README.md: this guide.
 
 ## Logging time
@@ -278,6 +279,27 @@ Chronus reads the text like its quick log. For example:
 
 Use the activity names or codes listed in summary.md. Then wait about 5 seconds (15 if Chronus was closed, since the command starts it) and read the last line of receipts.md. It starts "Logged" with the activity, day, times and hours, or "Not logged:" with the reason. Tell me which.
 
+## Things 3
+
+things.md has my Things 3 to-dos as Chronus last synced them from Things Cloud. Read it before answering anything about my to-dos; to get the latest first, run the refresh command below.
+
+To change Things, run this on this PC:
+
+    "${exe}" --things "<command>"
+
+The commands. An id is the one at the end of a to-do in things.md; its first 6 characters are enough.
+
+- \`add Buy milk\`: a new to-do, in the Inbox. Options go after " | ": \`when\` (today, evening, tomorrow, a weekday, YYYY-MM-DD, anytime, someday or inbox), \`deadline\` (a date) and \`notes\`, as in \`add Buy milk | when today | deadline fri | notes 2% milk\`
+- \`done <id>\`, \`reopen <id>\` and \`cancel <id>\`
+- \`when <id> tomorrow\`: moves it, with the same days as add
+- \`deadline <id> fri\`, or \`deadline <id> none\` to remove it
+- \`rename <id> New title\`
+- \`note <id> Text\`: adds a line to its notes
+- \`checklist <id> Item\`: adds a checklist item
+- \`refresh\`: gets the latest from Things Cloud and rewrites things.md
+
+Then read the last line of receipts.md, as for logging. It says what changed, or "Not done:" and why. Chronus can't delete to-dos; cancel one instead.
+
 ## Rules
 
 - Log only what I've said I did, or asked you to log. If the time or the activity is unclear, ask me first.
@@ -296,6 +318,7 @@ Use the activity names or codes listed in summary.md. Then wait about 5 seconds 
       '- When I tell you what I did, or ask you to log something, log it by running this on that PC, with my words in place of 2-4pm study:',
       `  "${exe}" --log "2-4pm study"`,
       `  Then wait about 5 seconds, read the last line of ${folder}\\receipts.md, and tell me what Chronus logged or why it didn't.`,
+      `- My Things 3 to-dos are in ${folder}\\things.md. To change them, run "${exe}" --things "add Buy milk | when today" (done <id>, when <id> tomorrow and the other commands are in README.md), then read the receipt the same way. Only change what I've asked for.`,
       "- Only log what I've told you, and ask me if the time or activity is unclear. Don't edit Chronus's files.",
       `- The full guide is ${folder}\\README.md.`,
     ].join('\n');
@@ -370,7 +393,7 @@ Use the activity names or codes listed in summary.md. Then wait about 5 seconds 
   function cardHTML() {
     return `<div class="settings-group" id="assistant-card"><h2>ChatGPT dot</h2><div class="form-group">${settingsRow(
       'Summary for your dot',
-      'Chronus keeps a short summary of your time, a guide and a receipt for each logging command in one folder, for a ChatGPT dot (or another assistant) that’s allowed to use this PC. Chronus sends nothing anywhere: your dot reads the files.',
+      'Chronus keeps a short summary of your time, your Things lists, a guide and a receipt for each command in one folder, for a ChatGPT dot (or another assistant) that’s allowed to use this PC. Chronus sends nothing anywhere: your dot reads the files.',
       '<button class="button" id="assistant-open">Open Folder</button>',
     )}${settingsRow(
       'Instructions for your dot',

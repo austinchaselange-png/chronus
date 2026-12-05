@@ -69,7 +69,7 @@
       key: 'assistantLink',
       name: 'Link with ChatGPT dot',
       detail:
-        'Keeps a short summary of your time, and a receipt for each Chrono.exe --log, in a folder that a ChatGPT dot (or another assistant) allowed to use this PC can read. Settings › Accounts copies the instructions for your dot. Off removes the folder.',
+        'Keeps a short summary of your time and your Things lists, and a receipt for each Chrono.exe --log or --things, in a folder that a ChatGPT dot (or another assistant) allowed to use this PC can read. Settings › Accounts copies the instructions for your dot. Off removes the folder.',
     },
     {
       key: 'reliability',

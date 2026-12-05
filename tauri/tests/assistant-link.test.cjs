@@ -133,7 +133,9 @@ test('the guide and the instructions name the folder, the exe and only examples 
     { code: 'R', name: 'Reading', group: 'Leisure', active: true },
     { code: 'L', name: 'Lecture', group: 'School', active: true },
   ];
-  const examples = [...guide.matchAll(/^- `([^`]+)`/gm)].map(m => m[1]).filter(t => t !== 'Work');
+  // The quick-log examples (the Things commands further down are checked in things-link.test.cjs).
+  const logging = guide.split('## Logging time')[1].split('\n## ')[0];
+  const examples = [...logging.matchAll(/^- `([^`]+)`/gm)].map(m => m[1]).filter(t => t !== 'Work');
   assert.ok(examples.length >= 6);
   for (const text of examples) {
     const parsed = NL.parse(text, { categories, now, today: '2026-12-04' });
@@ -151,7 +153,11 @@ test('every --log outcome leaves a receipt, and the pieces are wired up', () => 
   const handle = functionSource(read('automation.js'), 'handle');
   assert.equal((handle.match(/receipt\(\{/g) || []).length, 4, 'off, not understood, no such days, logged');
   assert.ok(Features.FEATURES.some(f => f.key === 'assistantLink'));
-  assert.match(read('index.html'), /<script src="assistant-link\.js"><\/script>\s*<script src="automation\.js">/);
+  // Before automation.js, which hands them the --log and --things requests (things-link.js between).
+  assert.match(
+    read('index.html'),
+    /<script src="assistant-link\.js"><\/script>\s*<script src="things-link\.js"><\/script>\s*<script src="automation\.js">/,
+  );
   assert.match(
     functionSource(read('app.js'), 'persistPendingSave'),
     /dispatchEvent\(new CustomEvent\('chrono:saved'\)\)/,

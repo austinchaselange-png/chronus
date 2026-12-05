@@ -152,9 +152,9 @@ pub async fn app_update_install(handle: AppHandle, app: Shared<'_>, endpoint: Op
 
 // ---------- Command line, PC sleep and reliability (1.2.1) ----------
 
-/// The `--log` texts waiting for the page (command-line logging), taken once.
+/// The `--log` and `--things` requests waiting for the page, taken once: { kind, text }.
 #[tauri::command]
-pub fn cli_pending(app: Shared<'_>) -> Vec<String> {
+pub fn cli_pending(app: Shared<'_>) -> Vec<crate::CliRequest> {
     std::mem::take(&mut *app.cli_pending.lock_ok())
 }
 
@@ -218,7 +218,7 @@ fn assistant_dir(app: &App) -> std::path::PathBuf {
 
 /// The files the page may write in the assistant folder (receipts.md has its own command).
 pub(crate) fn assistant_file_allowed(name: &str) -> bool {
-    matches!(name, "summary.md" | "README.md")
+    matches!(name, "summary.md" | "README.md" | "things.md")
 }
 
 const RECEIPTS_FILE: &str = "receipts.md";
@@ -551,6 +551,7 @@ mod tests {
     fn the_page_writes_only_the_summary_and_the_guide() {
         assert!(assistant_file_allowed("summary.md"));
         assert!(assistant_file_allowed("README.md"));
+        assert!(assistant_file_allowed("things.md"));
         for name in ["receipts.md", "../time-tracker.json", "summary.md/../x", "", "SUMMARY.MD"] {
             assert!(!assistant_file_allowed(name), "{name}");
         }

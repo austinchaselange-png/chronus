@@ -1531,6 +1531,10 @@
   window.addEventListener('focus', () => {
     if (Date.now() - lastTick > 20000) tick();
   });
+  // A ChatGPT dot changed a to-do through Chrono.exe --things (things-link.js): show it now.
+  window.addEventListener('chrono:things-changed', () => {
+    if (tauri) load();
+  });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && Date.now() - lastTick > 20000) tick();
   });

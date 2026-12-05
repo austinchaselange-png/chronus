@@ -95,12 +95,32 @@ impl ReplacedBy {
     }
 }
 
-/// The text after `--log` in a command line, if any: `Chrono.exe --log "2-4pm study"`.
-pub(crate) fn cli_log_text(args: &[String]) -> Option<String> {
-    let at = args.iter().position(|a| a == "--log")?;
+/// The text after `flag` in a command line, if any: `Chrono.exe --log "2-4pm study"`.
+fn cli_text(args: &[String], flag: &str) -> Option<String> {
+    let at = args.iter().position(|a| a == flag)?;
     let text = args[at + 1..].iter().take_while(|a| !a.starts_with("--")).cloned().collect::<Vec<_>>().join(" ");
     let text: String = text.chars().filter(|c| !c.is_control()).take(500).collect();
     (!text.trim().is_empty()).then(|| text.trim().to_string())
+}
+
+/// The text after `--log` in a command line, if any: `Chrono.exe --log "2-4pm study"`.
+pub(crate) fn cli_log_text(args: &[String]) -> Option<String> {
+    cli_text(args, "--log")
+}
+
+/// What a command line asks the page to do: `--log "2-4pm study"` (command-line logging, 1.2.1)
+/// or `--things "add Buy milk"` (Things for a ChatGPT dot, things-link.js).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub(crate) struct CliRequest {
+    pub kind: &'static str,
+    pub text: String,
+}
+
+pub(crate) fn cli_request(args: &[String]) -> Option<CliRequest> {
+    if let Some(text) = cli_log_text(args) {
+        return Some(CliRequest { kind: "log", text });
+    }
+    cli_text(args, "--things").map(|text| CliRequest { kind: "things", text })
 }
 
 /// The last line's timestamp in a log, for "the PC was off since".
@@ -112,10 +132,11 @@ fn last_logged_at(text: &str) -> Option<String> {
 }
 
 impl App {
-    /// Command-line logging (1.2.1): keeps the text for the page, and tells it if it's ready.
-    pub(crate) fn queue_cli_log(&self, handle: &AppHandle, text: String) {
-        self.log(&format!("command line: --log ({} characters)", text.chars().count()));
-        self.cli_pending.lock_ok().push(text);
+    /// Command-line logging (1.2.1) and Things commands: keeps the request for the page, and
+    /// tells it if it's ready.
+    pub(crate) fn queue_cli(&self, handle: &AppHandle, request: CliRequest) {
+        self.log(&format!("command line: --{} ({} characters)", request.kind, request.text.chars().count()));
+        self.cli_pending.lock_ok().push(request);
         if self.page_ready.load(Ordering::SeqCst) {
             let _ = handle.emit_to("main", "cli:log", ());
         }
@@ -227,7 +248,7 @@ pub struct App {
     page_unsaved: AtomicBool,
     log_path: PathBuf,
     /// `Chrono.exe --log "…"` texts the page hasn't taken yet (command-line logging, 1.2.1).
-    cli_pending: Mutex<Vec<String>>,
+    cli_pending: Mutex<Vec<CliRequest>>,
     /// The last stretch the PC slept, or was off, long enough to offer as Sleep (1.2.1):
     /// { from, to, kind }.
     last_gap: Mutex<Option<Value>>,
@@ -582,9 +603,9 @@ pub fn run() {
                 request_quit(handle);
                 return;
             }
-            if let Some(text) = cli_log_text(&args) {
+            if let Some(request) = cli_request(&args) {
                 if let Some(app) = handle.try_state::<Arc<App>>() {
-                    app.queue_cli_log(handle, text);
+                    app.queue_cli(handle, request);
                 }
                 return;
             }
@@ -632,8 +653,8 @@ pub fn run() {
             }
             let previous_end = trim_log_to_launch(&app.log_path, std::process::id());
             app.log("instance lock acquired");
-            if let Some(text) = cli_log_text(&std::env::args().collect::<Vec<_>>()) {
-                app.cli_pending.lock_ok().push(text);
+            if let Some(request) = cli_request(&std::env::args().collect::<Vec<_>>()) {
+                app.cli_pending.lock_ok().push(request);
             }
             // Off (or the app closed) since the previous run's last line: offered as Sleep if it
             // was overnight (power.js decides; 1.2.1).
@@ -1094,6 +1115,17 @@ mod replaced_tests {
         );
         assert_eq!(cli_log_text(&args(&["Chrono.exe", "--log"])), None);
         assert_eq!(cli_log_text(&args(&["Chrono.exe"])), None);
+        // Things commands for a ChatGPT dot go through the same queue, marked as such.
+        assert_eq!(
+            cli_request(&args(&["Chrono.exe", "--things", "add Buy milk | when today"])),
+            Some(CliRequest { kind: "things", text: "add Buy milk | when today".into() })
+        );
+        assert_eq!(
+            cli_request(&args(&["Chrono.exe", "--log", "2-4pm study"])),
+            Some(CliRequest { kind: "log", text: "2-4pm study".into() })
+        );
+        assert_eq!(cli_request(&args(&["Chrono.exe", "--things"])), None);
+        assert_eq!(cli_request(&args(&["Chrono.exe", "--quit"])), None);
         assert_eq!(
             last_logged_at("2026-12-01T08:00:00.000Z a\n2026-12-01T09:00:00.000Z b\n\n").as_deref(),
             Some("2026-12-01T09:00:00.000Z")
