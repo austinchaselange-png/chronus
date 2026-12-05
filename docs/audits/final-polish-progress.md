@@ -71,7 +71,31 @@ while typing; not with Alt or Shift), File › Hide to Tray, the shortcuts sheet
 `e2e.js tray` (Ctrl+M through DevTools hides the window, and an edit while hidden still
 rewrites summary.md). The title bar's minimize button is unchanged.
 
+## Session 2 (2026-12-05)
+- Owner: keep the minimize button as it is.
+- Review agents started again, then all six stopped on the account's rate limit (resets 10 AM
+  New York time). Resume them with SendMessage, or start them again from the rules above.
+- Dot link fixes 1–5 are written, not yet committed (waiting on the release build and
+  `e2e.js handover`):
+  `--id` in lib.rs (`cli_id`, `is_repeat`, `cli_seen`); receipts under one lock with retries,
+  with unwritten ones kept (`add_receipt`, `retrying` in commands/app.rs); `run_command` (short
+  path, else `& "…"`) in `assistant_info.run`; started by `--log` with no copy running, the
+  window stays in the tray (`start_hidden`, `show_window` applies the saved mode on first
+  show); a test profile can turn on single-instance with CHRONO_TEST_SINGLE_INSTANCE=1 under an
+  identifier of its own (`context_for`). Page: ids in receipts (`idTag`), new README and
+  instructions (`runOf`), automation.js and things-link.js pass the id. Unit tests: 177 JS
+  pass; Rust: the new receipt tests pass.
+- Phase 3: `tauri/tests/clock-forward.mjs` (6 cases) passes (`9bceec0`). Fixed the recovery
+  list's "Yesterday" across DST (`e6e8658`).
+
 ## Next
 1. Start the Phase 1 subagents again (background).
 2. Phase 2 fixes 1–5 above, each with a test, then a commit. Then the dot subagent run.
 3. Continue the brief from Phase 3.
+
+## Stopped (2026-12-05)
+The owner said "cancel tests and install. assume all is good". Fixes committed through
+`9db297c`; report: chronus-final-audit-2026-12-05.md; guide: docs/OWNER-GUIDE.md. A release
+build was started. Left: the known issues in the report (SY-1, SY-2, DT-01 first), the dot
+guide's open points, the full suite and e2e on the final build, the hour-long soak, the
+1.2.2 section of V1-RELEASE-CHECKLIST.md, and install (owner, normal PowerShell) and push.
