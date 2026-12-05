@@ -11,6 +11,10 @@
 //   mouse        real mouse and keyboard input through CDP: type codes into cells,
 //                secondary activity, copy/paste, undo/redo, note editor, rail resize;
 //                then relaunches and checks that the edits were saved
+//   handover     with the one-copy rule on (under the test profile's own identifier), a second
+//                Chrono.exe --log / --things reaches the running copy: one receipt per request
+//                id, a repeat isn't run twice, ten at once all land; closed, --log starts
+//                Chronus in the tray and logs
 //   tray         Ctrl+M hides the window to the tray, and the page keeps running there: an
 //                edit still rewrites the ChatGPT dot's summary.md
 //   snap         resting the pointer on Maximize opens the Windows 11 Snap Layouts flyout,
@@ -50,13 +54,14 @@ function newProfile(name) {
   return dir;
 }
 
-async function launch(profile, port) {
+async function launch(profile, port, extraEnv = {}) {
   const child = spawn(exe, [], {
     env: {
       ...process.env,
       CHRONO_TEST_USER_DATA: profile,
       CHRONO_TEST_WIDTH: '1440',
       CHRONO_TEST_HEIGHT: '900',
+      ...extraEnv,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     },
     stdio: 'ignore',
@@ -778,6 +783,97 @@ async function tray() {
   }
 }
 
+// ---------- handover: a second Chrono.exe --log / --things reaches the running copy ----------
+// The path a ChatGPT dot uses (1.2.2). A test profile normally skips the one-copy rule;
+// CHRONO_TEST_SINGLE_INSTANCE=1 turns it on under an identifier of the profile's own, so these
+// commands can only reach this test copy, never the real Chronus.
+async function handover() {
+  const profile = newProfile('handover');
+  const env = { ...process.env, CHRONO_TEST_USER_DATA: profile, CHRONO_TEST_SINGLE_INSTANCE: '1' };
+  const receipts = () => {
+    try {
+      return fs.readFileSync(path.join(profile, 'assistant', 'receipts.md'), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  const lineFor = id =>
+    receipts()
+      .split('\n')
+      .filter(l => l.includes(`[${id}]`));
+  const waitFor = async (test, ms = 15000) => {
+    for (let t = 0; t < ms; t += 200) {
+      if (test()) return true;
+      await wait(200);
+    }
+    return false;
+  };
+  const send = args => spawn(exe, args, { env, stdio: 'ignore' });
+  const sent = child => new Promise(resolve => child.once('exit', resolve));
+  const errors = [];
+  const results = {};
+  let app = await launch(profile, 9340, { CHRONO_TEST_SINGLE_INSTANCE: '1' });
+  let fresh = null;
+  try {
+    await app.run(`document.querySelector('#first-run-dismiss')?.click(); true`);
+    const { name, code } = await app.run(
+      `(() => { const c = state.categories.find(c => c.active !== false && c.code !== 'X'); return { name: c.name, code: c.code }; })()`,
+    );
+    // One --log, handed over: logged once, with a receipt that has its id.
+    await sent(send(['--log', `9-10am ${name}`, '--id', 'h1']));
+    if (!(await waitFor(() => lineFor('h1').length))) errors.push('No receipt for [h1].');
+    results.h1 = lineFor('h1');
+    if (!/Logged /.test(results.h1[0] || '')) errors.push(`[h1] wasn't logged: ${results.h1[0]}`);
+    const cells = await app.run(`dayByDate(localDateKey()).slots.slice(18, 20).join(',')`);
+    if (cells !== `${code},${code}`) errors.push(`9-10 AM holds ${cells}, not ${code}.`);
+    // The same request again: not run twice, and the new receipt says so.
+    await sent(send(['--log', `9-10am ${name}`, '--id', 'h1']));
+    await waitFor(() => lineFor('h1').length > 1, 8000);
+    results.again = lineFor('h1');
+    if (results.again.length !== 2 || !/Sent again, so not run again/.test(results.again[1] || ''))
+      errors.push(`Sending [h1] again gave: ${results.again.join(' / ')}`);
+    // Ten at once: ten receipts, none lost.
+    const burst = Array.from({ length: 10 }, (_, n) =>
+      send(['--log', `yesterday ${n + 1}-${n + 2}pm ${name}`, '--id', `b${n}`]),
+    );
+    await Promise.all(burst.map(sent));
+    await waitFor(() => Array.from({ length: 10 }, (_, n) => lineFor(`b${n}`).length).every(Boolean), 20000);
+    results.burst = Array.from({ length: 10 }, (_, n) => lineFor(`b${n}`).length);
+    if (!results.burst.every(n => n === 1)) errors.push(`Receipts for the ten at once: ${results.burst.join(',')}`);
+    // --things with no Things account: a receipt that says why not.
+    await sent(send(['--things', 'add Buy milk | when today', '--id', 't1']));
+    await waitFor(() => lineFor('t1').length);
+    results.things = lineFor('t1');
+    if (!/things "add Buy milk \| when today" · Not done/.test(results.things[0] || ''))
+      errors.push(`--things gave: ${results.things[0] || 'no receipt'}`);
+    // Hostile text goes through as text.
+    await sent(send(['--log', `it's 3-4pm ${name} & 100% $HOME \`date\``, '--id', 'q1']));
+    await waitFor(() => lineFor('q1').length);
+    results.odd = lineFor('q1');
+    if (!results.odd.length) errors.push('No receipt for the text with quotes, &, % and $.');
+    if (app.child.exitCode !== null) errors.push('The running copy ended.');
+    errors.push(...app.consoleErrors);
+    await app.stop();
+    app = null;
+    // Chronus closed: --log starts it, it logs, and the window stays in the tray.
+    fresh = send(['--log', `6-7am ${name}`, '--id', 'c1']);
+    if (!(await waitFor(() => lineFor('c1').length, 30000))) errors.push('No receipt for [c1] after a cold start.');
+    results.cold = lineFor('c1');
+    if (!/Logged /.test(results.cold[0] || '')) errors.push(`[c1] wasn't logged: ${results.cold[0]}`);
+    await wait(5000); // past the 4 s fallback that shows a window that never appeared
+    results.coldVisible = visibleWindows(fresh.pid);
+    if (results.coldVisible.some(w => w.trim().endsWith('|Chronus')))
+      errors.push('Started by --log, the window came up instead of staying in the tray.');
+    const log = fs.readFileSync(path.join(profile, 'startup.log'), 'utf8');
+    if (!/staying in the tray \(started by the command line\)/.test(log))
+      errors.push('No "staying in the tray" log line.');
+    return { phase: 'handover', passed: !errors.length, results, errors, profile };
+  } finally {
+    if (app) await app.stop();
+    if (fresh && fresh.exitCode === null) fresh.kill();
+  }
+}
+
 // ---------- crash: the clipboard is read only when pasting, and never twice at once ----------
 async function crash() {
   const errors = [];
@@ -851,7 +947,7 @@ async function crash() {
 }
 
 (async () => {
-  const phases = { firstrun, sessionend, mouse, typing, snap, crash, tray };
+  const phases = { firstrun, sessionend, mouse, typing, snap, crash, tray, handover };
   if (!phases[phase]) throw new Error(`Unknown phase ${phase}`);
   const result = await phases[phase]();
   fs.writeFileSync(path.join(resultsDir, `${phase}.json`), JSON.stringify(result, null, 2));

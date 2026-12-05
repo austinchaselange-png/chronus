@@ -208,9 +208,10 @@
     );
   }
 
-  /** One line for receipts.md. */
-  function receiptLine(text, message, { Core, now = new Date() }) {
-    return `${keyOf(now)} ${Core.clockText(now.getHours() * 60 + now.getMinutes())} · things "${oneLine(text, 200)}" · ${message}`;
+  /** One line for receipts.md, with the request id an assistant gave with --id (1.2.2). */
+  function receiptLine(text, message, { Core, now = new Date(), id = null }) {
+    const tag = root.ChronoAssistant?.idTag?.(id) ?? (id ? ` · [${id}]` : '');
+    return `${keyOf(now)} ${Core.clockText(now.getHours() * 60 + now.getMinutes())}${tag} · things "${oneLine(text, 200)}" · ${message}`;
   }
 
   /** Where `add` and `when` put a to-do, in words. */
@@ -352,7 +353,7 @@
   setInterval(() => write(fromCloud), 10 * 60 * 1000);
 
   /** A --things request from the command line (automation.js). */
-  api.run = async text => {
+  api.run = async (text, id = null) => {
     const notify =
       root.ChronoAutomation?.notify || ((title, body) => typeof toast === 'function' && toast(`${title}: ${body}`));
     if (!linked()) {
@@ -361,9 +362,9 @@
     }
     const now = new Date();
     const { message, view } = await execute(text, { call, today: keyOf(now) });
-    await call('assistant_receipt', { line: receiptLine(text, message, { Core: root.TimeTrackerCore, now }) }).catch(
-      () => {},
-    );
+    await call('assistant_receipt', {
+      line: receiptLine(text, message, { Core: root.TimeTrackerCore, now, id }),
+    }).catch(() => {});
     if (view) await write(view);
     if (!message.startsWith('Not done') && !message.startsWith('Refreshed')) {
       notify('Things changed by your assistant', message);
