@@ -273,3 +273,43 @@ test('Insights compares mood on tagged days with the rest', () => {
   assert.ok(found, 'a finding about sick days');
   assert.match(found.text, /^Mood is clearly lower \(−\d\.\d\) on days tagged Sick\.$/);
 });
+
+// Final audit 2026-12-05, DS1: the older history went through normalize without the tracker's
+// day tags, so it fell back to the built-in set and every tag made in Settings came off the
+// older days (and their "-id" entries too). DS2: normalize kept 20 entries per day, though 30
+// tags are allowed, and dropped "-id" for a 64-character id.
+test('older history keeps the tags made in Settings, and a day keeps all its tags', () => {
+  const { functionSource, read } = require('./source.cjs');
+  const merge = functionSource(read('app.js'), 'loadOlderHistory');
+  assert.match(merge, /Core\.normalize\(\{[\s\S]*dayTags: JSON\.parse\(JSON\.stringify\(state\.dayTags/);
+  const mine = { id: 'tabc1234', name: 'Exam week', color: '#bf5af2', exclude: false, weekdays: [1] };
+  const dayTags = [...Core.DEFAULT_DAY_TAGS, mine];
+  const older = [day('2026-08-03', null, { tags: ['tabc1234'] }), day('2026-08-10', null, { tags: ['-tabc1234'] })];
+  const normalized = Core.normalize({
+    schemaVersion: 7,
+    year: 2026,
+    categories,
+    dayTags,
+    preferences: { dayTagSet: 2 },
+    days: older,
+  }).days;
+  assert.deepEqual(
+    normalized.filter(d => d.tags).map(d => [d.date, d.tags]),
+    [
+      ['2026-08-03', ['tabc1234']],
+      ['2026-08-10', ['-tabc1234']],
+    ],
+  );
+  const many = Array.from({ length: 30 }, (_, n) => ({
+    id: `t${String(n).padStart(63, '0')}`,
+    name: `T${n}`,
+    color: '#8e8e93',
+  }));
+  const ids = many.map(t => t.id);
+  const s = tracker(
+    [day('2026-11-02', null, { tags: ids }), day('2026-11-03', null, { tags: ids.map(id => `-${id}`) })],
+    { dayTags: many },
+  );
+  assert.equal(s.days[0].tags.length, 30);
+  assert.equal(s.days[1].tags.length, 30);
+});

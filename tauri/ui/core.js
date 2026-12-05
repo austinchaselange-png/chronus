@@ -318,7 +318,9 @@
             Array.from({ length: SLOT_COUNT }, (_, i) => cleanWith(slots[i], arr(d.withSlots)[i], validCodes)),
           ),
           ...(tags => (tags.length ? { tags } : {}))(
-            [...new Set(arr(d.tags).filter(t => typeof t === 'string' && t && t.length <= 64))].slice(0, 20),
+            // Up to 30 tags (ids of 64 characters at most), each as "id" or "-id"; integrity.rs
+            // allows 64 entries of 65 (final audit 2026-12-05, DS2: 20 here dropped the rest).
+            [...new Set(arr(d.tags).filter(t => typeof t === 'string' && t && t.length <= 65))].slice(0, 64),
           ),
         };
       });

@@ -526,10 +526,14 @@ function loadOlderHistory() {
       // The tracker was replaced meanwhile (Drive pull, restore): that reload loads its own history.
       if (!history || state !== base) return false;
       const held = new Set(state.days.map(d => d.date));
+      // With the tracker's day tags: without them normalize took the built-in set, and every tag
+      // made in Settings came off the older days (final audit 2026-12-05, DS1).
       const older = Core.normalize({
         schemaVersion: state.schemaVersion,
         year: state.year,
         categories: JSON.parse(JSON.stringify(state.categories)),
+        dayTags: JSON.parse(JSON.stringify(state.dayTags || [])),
+        preferences: { dayTagSet: 2 },
         days: history.days.filter(d => d && !held.has(d.date)),
       }).days;
       if (older.length) {
