@@ -109,12 +109,15 @@ flowchart LR
   time. It opens on recent days and loads older history in the background, so start-up
   stays near 1.5 s with five years of data.
 - **Tests:**
-  - 150 JavaScript unit tests and 170 Rust tests, plus ESLint, Prettier, rustfmt, clippy,
+  - 177 JavaScript unit tests and 180 Rust tests, plus ESLint, Prettier, rustfmt, clippy,
     `npm audit` and `cargo audit` (failing on unmaintained crates too)
   - a headless smoke test that visits every page and Settings tab in both themes and checks
     accessible names and Windows High Contrast
-  - end-to-end checks that drive the real app with mouse and keyboard and simulate a
-    Windows sign-out
+  - end-to-end checks that drive the real app with mouse and keyboard, simulate a
+    Windows sign-out, and hand `Chrono.exe --log` and `--things` to a running copy as a
+    ChatGPT dot does
+  - the clock run forward across New Year and both 2027 clock changes, and an hour-long
+    soak run of a release build
 
 | Path | What it is |
 |---|---|
@@ -148,9 +151,10 @@ checks and how releases are made, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Status
 
-**1.2.1** (December 2026) is in development on the `chronus-1.2` branch: every finding of the
-[2026-12-01 audits](docs/audits/chronus-full-audit-2026-12-01.md) ([second pass](docs/audits/chronus-audit-2-2026-12-01.md))
-fixed, plus the features above. 1.1.3 is the release in daily use by its author. Chronus is not yet ready for public
+**1.2.2** (December 2026), on the `chronus-1.2` branch, is a bug-fix release from the
+[final audit](docs/audits/chronus-final-audit-2026-12-05.md), with a sturdier link for a
+ChatGPT dot and Ctrl+M to hide Chronus to the tray. 1.2.1 is the release in daily use by its
+author. For running it without a developer, see the [owner's guide](docs/OWNER-GUIDE.md). Chronus is not yet ready for public
 distribution: the installer is unsigned, Google sync needs your own Google OAuth client,
 published (in "Testing", Google ends its sign-ins after 7 days), and in-app updates need
 a public releases repository (`build-installer.ps1 -Publish` fills it). See the [release checklist](docs/audits/V1-RELEASE-CHECKLIST.md).
