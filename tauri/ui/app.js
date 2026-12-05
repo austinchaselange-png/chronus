@@ -6120,8 +6120,11 @@ function recoveryPanelHTML(revisions, dataPath) {
     const d = new Date(r.timestamp);
     return Number.isNaN(d.getTime()) ? '' : localDateKey(d);
   };
+  // By the calendar, not 24 hours back: the day after the clock springs forward has 23.
+  const before = new Date();
+  before.setDate(before.getDate() - 1);
   const today = localDateKey(),
-    yesterday = localDateKey(new Date(Date.now() - 86400000));
+    yesterday = localDateKey(before);
   const dayLabel = key =>
     key === today
       ? 'Today'
