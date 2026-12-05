@@ -208,6 +208,10 @@ pub struct Validation {
     pub summary: Summary,
 }
 
+/// The most entries a day's tag list may hold: 30 tags (core.js), each as "id" or "-id", with
+/// room to spare.
+const MAX_DAY_TAG_ENTRIES: usize = 64;
+
 pub fn validate_payload(payload: &Value) -> Validation {
     let mut errors: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
@@ -327,12 +331,15 @@ pub fn validate_payload(payload: &Value) -> Validation {
                 Some(_) => errors.push(format!("{label} has an invalid {key} list.")),
             }
         }
-        // Day tags (1.2): a short list of tag ids, such as ["sick"].
+        // Day tags (1.2): a short list of tag ids, such as ["sick"], and "-id" for a tag repeating
+        // on that weekday which the day turned off (1.2.1). The page allows 30 tags with ids of
+        // up to 64 characters, so a day can hold 30 entries of up to 65; 20 and 64 refused every
+        // save of a tracker with a day tagged 21 times (final audit 2026-12-05, F-06).
         match day_map.get("tags") {
             None => {}
             Some(Value::Array(tags))
-                if tags.len() <= 20
-                    && tags.iter().all(|t| t.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 64)) => {}
+                if tags.len() <= MAX_DAY_TAG_ENTRIES
+                    && tags.iter().all(|t| t.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 65)) => {}
             Some(_) => errors.push(format!("{label} has an invalid tag list.")),
         }
         let list = |key: &str| match day_map.get(key) {
@@ -1379,5 +1386,36 @@ mod durable_file_tests {
             fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         left.sort();
         assert_eq!(left, ["chronus-tracker.json", "notes.txt", "other.json.tmp-3-c"]);
+    }
+}
+
+#[cfg(test)]
+mod day_tag_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tracker_with_tags(tags: Value) -> Value {
+        json!({
+            "schemaVersion": 7,
+            "categories": [{ "code": "W", "name": "Work", "group": "Work", "color": "#336699", "active": true }],
+            "days": [{ "date": "2026-12-05", "slots": [], "tags": tags }],
+        })
+    }
+
+    // Final audit 2026-12-05, F-06: the page allows 30 day tags and writes "-id" for a repeating
+    // tag a day turned off, but a day with more than 20 entries, or a 64-character id's "-id",
+    // made every save fail.
+    #[test]
+    fn a_day_can_hold_every_tag_the_page_allows() {
+        let all: Vec<String> = (0..30).map(|n| format!("t{n:063}")).collect();
+        assert_eq!(all[0].len(), 64);
+        let with_minus: Vec<String> = all.iter().map(|id| format!("-{id}")).collect();
+        assert!(validate_payload(&tracker_with_tags(json!(all))).errors.is_empty());
+        assert!(validate_payload(&tracker_with_tags(json!(with_minus))).errors.is_empty());
+        // Still refused: something that isn't a short list of short ids.
+        let too_many: Vec<String> = (0..65).map(|n| format!("t{n}")).collect();
+        for bad in [json!(too_many), json!(["x".repeat(66)]), json!([""]), json!([3]), json!("sick")] {
+            assert!(!validate_payload(&tracker_with_tags(bad.clone())).errors.is_empty(), "{bad}");
+        }
     }
 }

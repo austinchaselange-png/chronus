@@ -130,13 +130,38 @@
   const hourCycle = () => ({ hour12: !uses24h() });
   /** A Date's time of day, in the chosen format. */
   const timeText = date => date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', ...hourCycle() });
-  // Day tags (1.2): sick, travel and vacation days can be left out of averages, goals and
-  // streaks. A tracker without any gets these three; each can be renamed, recoloured or removed.
+  // Day tags (1.2): what kind of day it was. Each tag says how its days count (1.2.1):
+  // as usual (exclude false), with goals and streaks taking the day off (skipGoals), or left
+  // out of averages, goals and streaks (exclude true). A tag can also repeat on weekdays
+  // (weekdays: 0 = Sunday … 6 = Saturday), and a day can turn a repeating tag off ("-id" in
+  // its tags). A tracker without any gets these; each can be renamed, recoloured, reordered or
+  // removed, and more added.
   const DEFAULT_DAY_TAGS = [
+    { id: 'workday', name: 'Workday', color: '#5e5ce6', exclude: false },
+    { id: 'rest', name: 'Rest day', color: '#ff9f0a', exclude: false, skipGoals: true },
+    { id: 'vacation', name: 'Vacation', color: '#30d158', exclude: true },
+    { id: 'sick', name: 'Sick', color: '#ff6482', exclude: true },
+    { id: 'travel', name: 'Travel', color: '#64d2ff', exclude: true },
+  ];
+  // The 1.2.0 set. A tracker that still has it exactly as it came gets the set above once
+  // (preferences.dayTagSet); Sick, Travel and Vacation keep their ids, so tagged days stay.
+  const DAY_TAGS_120 = [
     { id: 'sick', name: 'Sick', color: '#ff6482', exclude: true },
     { id: 'travel', name: 'Travel', color: '#64d2ff', exclude: true },
     { id: 'vacation', name: 'Vacation', color: '#30d158', exclude: true },
   ];
+  const weekdayOf = date => new Date(`${date}T12:00:00`).getDay();
+  /**
+   * The tag ids a day has, in the order of state.dayTags: its own, and those repeating on its
+   * weekday that it hasn't turned off. `day` may be missing (a date with no row yet).
+   */
+  function dayTagIds(state, day, date = day?.date) {
+    const own = day?.tags || [];
+    const weekday = date ? weekdayOf(date) : -1;
+    return (state?.dayTags || [])
+      .filter(t => own.includes(t.id) || (t.weekdays?.includes(weekday) && !own.includes(`-${t.id}`)))
+      .map(t => t.id);
+  }
   // Goals (1.2) can be per day, week, month or year; a goal's target for any span of days is
   // its rate per day times the days counted.
   const GOAL_PERIOD_DAYS = { day: 1, week: 7, month: 365.25 / 12, year: 365.25 };
@@ -293,7 +318,9 @@
             Array.from({ length: SLOT_COUNT }, (_, i) => cleanWith(slots[i], arr(d.withSlots)[i], validCodes)),
           ),
           ...(tags => (tags.length ? { tags } : {}))(
-            [...new Set(arr(d.tags).filter(t => typeof t === 'string' && t && t.length <= 64))].slice(0, 20),
+            // Up to 30 tags (ids of 64 characters at most), each as "id" or "-id"; integrity.rs
+            // allows 64 entries of 65 (final audit 2026-12-05, DS2: 20 here dropped the rest).
+            [...new Set(arr(d.tags).filter(t => typeof t === 'string' && t && t.length <= 65))].slice(0, 64),
           ),
         };
       });
@@ -407,22 +434,37 @@
     s.calendarRules = Array.isArray(s.calendarRules)
       ? s.calendarRules.filter(r => r && typeof r === 'object' && typeof r.match === 'string')
       : [];
+    if (
+      s.preferences.dayTagSet !== 2 &&
+      Array.isArray(s.dayTags) &&
+      JSON.stringify(s.dayTags) === JSON.stringify(DAY_TAGS_120)
+    )
+      s.dayTags = DEFAULT_DAY_TAGS;
+    s.preferences.dayTagSet = 2;
     s.dayTags = (Array.isArray(s.dayTags) ? s.dayTags : DEFAULT_DAY_TAGS)
-      .filter(t => t && typeof t === 'object' && typeof t.id === 'string' && t.id && t.id.length <= 64)
-      .map(t => ({
-        id: t.id,
-        name: String(t.name || t.id).slice(0, 40),
-        color: HEX_COLOR.test(String(t.color)) ? t.color : '#8e8e93',
-        exclude: t.exclude !== false,
-      }))
+      .filter(t => t && typeof t === 'object' && typeof t.id === 'string' && /^[^-]/.test(t.id) && t.id.length <= 64)
+      .map(t => {
+        const weekdays = [...new Set(arr(t.weekdays).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort(
+          (a, b) => a - b,
+        );
+        return {
+          id: t.id,
+          name: String(t.name || t.id).slice(0, 40),
+          color: HEX_COLOR.test(String(t.color)) ? t.color : '#8e8e93',
+          exclude: t.exclude !== false,
+          ...(t.exclude === false && t.skipGoals === true ? { skipGoals: true } : {}),
+          ...(weekdays.length ? { weekdays } : {}),
+        };
+      })
       .filter((t, i, all) => all.findIndex(o => o.id === t.id) === i)
       .slice(0, 30);
     {
-      // A tag no longer defined comes off the days that had it.
+      // A tag no longer defined comes off the days that had it (and so does "-id", a day
+      // turning off a repeating tag).
       const known = new Set(s.dayTags.map(t => t.id));
       for (const d of s.days)
         if (d.tags) {
-          d.tags = d.tags.filter(id => known.has(id));
+          d.tags = d.tags.filter(id => known.has(id.replace(/^-/, '')));
           if (!d.tags.length) delete d.tags;
         }
     }
@@ -855,19 +897,32 @@
     return Array.from({ length: right - left + 1 }, (_, i) => `${date}|${left + i}`);
   }
   const sessionKeySet = sessionKeys;
-  /** Dates whose tags say to leave them out of averages, goals and streaks (1.2). */
-  function excludedDates(state) {
-    if (state?.preferences?.beta?.features?.dayTags === false) return new Set();
-    const excluding = new Set((state?.dayTags || []).filter(t => t.exclude).map(t => t.id));
+  /**
+   * Dates a day tag leaves out (1.2). `scope` 'all': of averages, goals and streaks (tags set
+   * to leave days out). 'goals': of goals and streaks, which also take the day off for tags
+   * set that way (a rest day, 1.2.1). Iterating gives the dates with rows; `has` also answers
+   * for dates with no row yet, which a tag repeating on their weekday covers.
+   */
+  function excludedDates(state, scope = 'all') {
     const out = new Set();
-    if (!excluding.size) return out;
-    for (const day of state.days || []) if (day.tags?.some(id => excluding.has(id))) out.add(day.date);
+    if (state?.preferences?.beta?.features?.dayTags === false) return out;
+    const leaving = (state?.dayTags || []).filter(t => t.exclude || (scope === 'goals' && t.skipGoals));
+    if (!leaving.length) return out;
+    const sub = { dayTags: leaving },
+      rows = new Set();
+    for (const day of state.days || []) {
+      rows.add(day.date);
+      if (dayTagIds(sub, day).length) out.add(day.date);
+    }
+    if (!leaving.some(t => t.weekdays?.length)) return out;
+    const has = out.has.bind(out);
+    out.has = date => has(date) || (!rows.has(date) && dayTagIds(sub, null, date).length > 0);
     return out;
   }
-  /** `days` without the ones a day tag leaves out. */
-  function withoutExcluded(state, days) {
-    const skip = excludedDates(state);
-    return skip.size ? days.filter(day => !skip.has(day.date)) : days;
+  /** `days` without the ones a day tag leaves out (of goals too, with scope 'goals'). */
+  function withoutExcluded(state, days, scope = 'all') {
+    const skip = excludedDates(state, scope);
+    return days.filter(day => !skip.has(day.date));
   }
   // A day left out by a tag (excluded) neither breaks a streak nor counts toward it.
   function longestCompleteStreak(days, excluded = new Set()) {
@@ -943,6 +998,7 @@
     longestCompleteStreak,
     fillDayGaps,
     DEFAULT_DAY_TAGS,
+    dayTagIds,
     GOAL_PERIOD_DAYS,
     goalSpec,
     activityGoal,

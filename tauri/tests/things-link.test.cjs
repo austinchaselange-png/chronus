@@ -250,8 +250,12 @@ test('receipts, the guide and the wiring', () => {
     Link.receiptLine('done Aq7x', 'Done: "Buy milk".', { Core, now }),
     '2026-12-04 6:10 PM · things "done Aq7x" · Done: "Buy milk".',
   );
+  assert.equal(
+    Link.receiptLine('done Aq7x', 'Done: "Buy milk".', { Core, now, id: 'q9' }),
+    '2026-12-04 6:10 PM · [q9] · things "done Aq7x" · Done: "Buy milk".',
+  );
   const guide = Assistant.readmeMarkdown({ exe: 'C:\\Apps\\Chrono.exe' });
-  assert.match(guide, /## Things 3[\s\S]*"C:\\Apps\\Chrono\.exe" --things "<command>"/);
+  assert.match(guide, /## Things 3[\s\S]*C:\\Apps\\Chrono\.exe --things "<command>" --id <request id>/);
   // Every command the guide shows parses.
   const shown = [
     ...guide

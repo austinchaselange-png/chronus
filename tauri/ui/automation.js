@@ -55,10 +55,10 @@
 
   api.notify = notify;
 
-  function handle(text) {
+  function handle(text, id = null) {
     // Each outcome also goes to receipts.md for a ChatGPT dot, which can't see notifications
-    // (assistant-link.js; nothing when that feature is off).
-    const receipt = outcome => root.ChronoAssistant?.receipt?.(text, outcome);
+    // (assistant-link.js; nothing when that feature is off), with the dot's request id.
+    const receipt = outcome => root.ChronoAssistant?.receipt?.(text, outcome, id);
     if (root.ChronoFeatures?.on('commandLine') === false) {
       notify('Chronus didn’t log that', 'Command-line logging is off (Settings › Beta › New features).');
       receipt({ reason: 'command-line logging is off (Settings › Beta › New features).' });
@@ -89,10 +89,12 @@
     } catch {
       return;
     }
-    // { kind: 'log' | 'things', text }: `--things` is for a ChatGPT dot (things-link.js).
+    // { kind: 'log' | 'things', text, id? }: `--things` is for a ChatGPT dot (things-link.js),
+    // and `id` is the request id it gave with --id (1.2.2).
     for (const request of requests) {
-      if (request?.kind === 'things') await root.ChronoThingsLink?.run?.(request.text);
-      else handle(typeof request === 'string' ? request : request.text);
+      if (request?.kind === 'things') await root.ChronoThingsLink?.run?.(request.text, request.id ?? null);
+      else if (typeof request === 'string') handle(request);
+      else handle(request.text, request.id ?? null);
     }
   }
 

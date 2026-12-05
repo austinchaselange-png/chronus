@@ -370,8 +370,9 @@ impl Things {
         if let Some(engine) = inner.engine.as_mut() {
             match engine.sync() {
                 Ok(_) => {
+                    let lost = settle_lost_writes(engine);
                     inner.last_sync_at = Some(now_ms());
-                    inner.last_error = None;
+                    inner.last_error = lost;
                 }
                 Err(e) => {
                     inner.last_error = Some(match &e {
@@ -400,7 +401,11 @@ impl Things {
         let mut inner = self.lock();
         let engine = inner.engine.as_mut().ok_or_else(|| err("noAccount", "Connect Things first."))?;
         let m = Mutation::SetStatus { id, base_rev, status: if done { StatusArg::Completed } else { StatusArg::Open } };
+        let lost = settle_lost_writes(engine);
         engine.apply(&m, false, &ctx()).map_err(|e| err("write", e.to_string()))?;
+        if lost.is_some() {
+            inner.last_error = lost;
+        }
         Ok(self.view_of(&inner))
     }
 
@@ -506,7 +511,11 @@ impl Things {
     fn write(&self, m: Mutation) -> Res<ThingsView> {
         let mut inner = self.lock();
         let engine = inner.engine.as_mut().ok_or_else(|| err("noAccount", "Connect Things first."))?;
+        let lost = settle_lost_writes(engine);
         engine.apply(&m, false, &ctx()).map_err(|e| err("write", e.to_string()))?;
+        if lost.is_some() {
+            inner.last_error = lost;
+        }
         Ok(self.view_of(&inner))
     }
 
@@ -636,6 +645,82 @@ fn lists(snap: &Snapshot, today: Date) -> (Vec<ThingsItem>, Vec<ThingsItem>, Vec
     inbox.sort_by(|a, b| a.index.cmp(&b.index).then_with(|| a.id.cmp(&b.id)));
     let inbox = inbox.iter().map(|t| item(t)).collect();
     (day, evening, upcoming, later, inbox)
+}
+
+/// A change whose outcome was unknown (Things Cloud timed out, or Chronus closed while sending)
+/// and that a full sync then didn't find was never saved. The engine keeps it open, which
+/// refuses every later change until it's dismissed, and nothing in Chronus dismissed it: one
+/// lost change stopped every edit from the panel and the dot for good (final audit 2026-12-05,
+/// IS1). An unknown outcome is first settled by a sync (found: saved; not found: missing);
+/// missing ones are then dismissed. Returns what to tell the owner, or None.
+fn settle_lost_writes(engine: &mut Engine) -> Option<String> {
+    use things_sync::cache::JournalStatus;
+    let open = engine.issues().ok()?;
+    if open.is_empty() {
+        return None;
+    }
+    if open.iter().any(|e| e.status != JournalStatus::Missing) {
+        engine.sync().ok()?;
+    }
+    let lost: Vec<String> = engine
+        .issues()
+        .ok()?
+        .into_iter()
+        .filter(|e| e.status == JournalStatus::Missing)
+        .filter(|e| engine.dismiss_issue(e.id).is_ok())
+        .map(|e| e.summary)
+        .collect();
+    (!lost.is_empty()).then(|| {
+        format!("Didn't reach Things Cloud, so not saved: {}. Do it again if you still want it.", lost.join("; "))
+    })
+}
+
+#[cfg(test)]
+mod lost_write_tests {
+    use super::*;
+    use things_cloud::fake::{FailMode, FakeCloud};
+    use things_cloud::{id, Item};
+
+    // IS1: a tick that timed out and never reached Things Cloud blocked every later change.
+    #[test]
+    fn a_change_that_never_reached_things_cloud_doesnt_block_the_next() {
+        let dir = std::env::temp_dir().join(format!("chrono-things-lost-{}", id::new_id()));
+        let (a, b) = (id::new_id(), id::new_id());
+        let items = vec![
+            Item::new(&a, "Task6", 0, json!({ "tt": "Buy milk", "st": 1 })),
+            Item::new(&b, "Task6", 0, json!({ "tt": "Call mum", "st": 1 })),
+        ];
+        let fake = std::sync::Arc::new(FakeCloud::persistent(dir.join("history.json"), move || vec![items]));
+        let cache = Cache::open(&dir.join("c.sqlite")).unwrap();
+        let mut engine =
+            Engine::open(fake.clone(), fake.history_key(), cache, WritePolicy { writes: true, destructive: false })
+                .unwrap();
+        engine.sync().unwrap();
+        let things = Things {
+            dir: dir.clone(),
+            account_path: dir.join("synthetic-account.dat"),
+            inner: Mutex::new(Inner {
+                engine: Some(engine),
+                email: Some("synthetic@example.test".into()),
+                last_sync_at: None,
+                last_error: None,
+            }),
+            last_view: Mutex::new(None),
+        };
+        fake.fail_next_commit(FailMode::UncertainNotApplied);
+        assert!(things.set_done(a.clone(), true, None).is_err(), "the timed-out tick reports an error");
+        // Before the fix every later change failed here: "An earlier change has an unknown outcome."
+        things.set_done(b.clone(), true, None).expect("the next change goes through");
+        let inner = things.lock();
+        let message = inner.last_error.clone().unwrap_or_default();
+        assert!(message.starts_with("Didn't reach Things Cloud, so not saved:"), "{message}");
+        let snap = inner.engine.as_ref().unwrap().snapshot();
+        let status = |id: &str| snap.tasks.iter().find(|t| t.id == id).map(|t| t.status);
+        assert_eq!(status(&b), Some(Status::Completed));
+        assert_eq!(status(&a), Some(Status::Open), "the lost tick wasn't saved");
+        drop(inner);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 #[cfg(test)]

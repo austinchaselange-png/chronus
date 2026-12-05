@@ -526,10 +526,14 @@ function loadOlderHistory() {
       // The tracker was replaced meanwhile (Drive pull, restore): that reload loads its own history.
       if (!history || state !== base) return false;
       const held = new Set(state.days.map(d => d.date));
+      // With the tracker's day tags: without them normalize took the built-in set, and every tag
+      // made in Settings came off the older days (final audit 2026-12-05, DS1).
       const older = Core.normalize({
         schemaVersion: state.schemaVersion,
         year: state.year,
         categories: JSON.parse(JSON.stringify(state.categories)),
+        dayTags: JSON.parse(JSON.stringify(state.dayTags || [])),
+        preferences: { dayTagSet: 2 },
         days: history.days.filter(d => d && !held.has(d.date)),
       }).days;
       if (older.length) {
@@ -4011,16 +4015,16 @@ function renderDashboardV3() {
   const onlyTag = window.ChronoDayTags?.viewTag?.() || null;
   const report = Analysis.dashboard(
     Core,
-    onlyTag ? viewDays().filter(d => d.tags?.includes(onlyTag)) : viewDays(),
+    onlyTag ? viewDays().filter(d => Core.dayTagIds(state, d).includes(onlyTag)) : viewDays(),
     state.categories,
     state.goals,
     state.preferences.accent,
     undefined,
     onlyTag ? new Set() : Core.excludedDates(state),
+    onlyTag ? new Set() : Core.excludedDates(state, 'goals'),
   );
   const {
     days,
-    counts,
     hours,
     loggedDays,
     completeDays,
@@ -4293,8 +4297,8 @@ function renderDashboardV3() {
     ' day' +
     (days.length === 1 ? '' : 's') +
     '</span></div>' +
-    groupGoalRows(counts, days) +
-    activityGoalRows(counts, days) +
+    groupGoalRows(report.goalCounts, report.goalDays) +
+    activityGoalRows(report.goalCounts, report.goalDays) +
     '</section>' +
     moodPanel +
     '</div></div>'
@@ -4571,8 +4575,9 @@ function renderRangeV3() {
     preset = state.preferences.rangePreset,
     today = localDateKey(),
     maxDate = addMonthsKey(today, 12);
+  // Up to today, as the footer counts (final audit 2026-12-05, DT-07).
   const label = rangePresetLabel() || rangePillLabel(start, end),
-    hours = Core.realizedHours(days);
+    hours = Core.realizedHours(days.filter(d => d.date <= today));
   const controls = `<div class="toolbar-title"><h1>Range</h1></div><div class="range-controls"><button type="button" class="range-pill" id="range-pill" aria-haspopup="dialog" aria-expanded="false" title="Change the dates">${esc(label)}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button><span class="toolbar-meta">${rangePresetLabel() ? `${rangePillLabel(start, end)} · ` : ''}${(Math.round(hours * 2) / 2).toLocaleString()} h logged</span><div class="range-pop" id="range-pop" role="dialog" aria-label="Range dates" hidden><div class="range-presets">${RANGE_PRESETS.map(([id, text]) => `<button type="button" data-range-preset="${id}" aria-pressed="${preset === id}">${text}</button>`).join('')}</div><div class="range-custom"><div class="range-custom-label">Custom</div><input id="range-start" type="hidden" value="${esc(start)}"><input id="range-end" type="hidden" value="${esc(end)}"><div class="rp" id="range-picker" data-min="${state.days[0]?.date || ''}" data-max="${maxDate}"></div></div></div></div>`;
   if (!days.length)
     return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${controls}</div></div><div class="empty-state"><div class="empty-glyph">${icon('clock', 28)}</div><strong>No days in this range</strong><span>Choose a start date on or before the end date, up to a year from today.</span></div></section></div>`;
@@ -5680,10 +5685,14 @@ function bindSettingsControls() {
     setPreference('quickLogHotkey', e.target.checked);
     window.ChronoQuickLog?.syncHotkey();
   });
-  $('#gap-nudge')?.addEventListener('change', e => {
-    setPreference('gapNudge', e.target.checked);
+  // The nudge has a switch in General and one in Beta, both on the page at once: each
+  // keeps the other in step (final audit 2026-12-05, SP-5).
+  const setNudge = on => {
+    setPreference('gapNudge', on);
+    for (const id of ['gap-nudge', 'beta-nudge']) if ($('#' + id)) $('#' + id).checked = on;
     window.ChronoGlance?.refresh();
-  });
+  };
+  $('#gap-nudge')?.addEventListener('change', e => setNudge(e.target.checked));
   const setBeta = (k, v) => {
     state.preferences.beta = { ...(state.preferences.beta || {}), [k]: v };
     save();
@@ -5696,10 +5705,7 @@ function bindSettingsControls() {
     ['beta-idle', 'idle'],
   ].forEach(([id, k]) => $('#' + id)?.addEventListener('change', e => setBeta(k, e.target.checked)));
   $('#beta-idle-min')?.addEventListener('change', e => setBeta('idleMinutes', Number(e.target.value)));
-  $('#beta-nudge')?.addEventListener('change', e => {
-    setPreference('gapNudge', e.target.checked);
-    window.ChronoGlance?.refresh();
-  });
+  $('#beta-nudge')?.addEventListener('change', e => setNudge(e.target.checked));
   $('#reminder-hours')?.addEventListener('change', e => setPreference('reminderHours', Number(e.target.value)));
   $('#calendar-on-timeline')?.addEventListener('change', e => {
     setPreference('calendarOnTimeline', e.target.checked);
@@ -5814,7 +5820,8 @@ async function saveSettingsV3() {
   state.preferences.layoutProfile = $('#layout-profile')?.value || state.preferences.layoutProfile;
   state.preferences.startView = $('#start-view').value;
   state.preferences.showCodes = $('#show-codes').checked;
-  state.preferences.compactNav = $('#compact-nav').checked;
+  // Not compactNav: its switch saves as it changes, and Ctrl+\ changes it without redrawing
+  // Settings, so the switch could be stale and Save undid Ctrl+\ (final audit 2026-12-05, SP-1).
   // A group renamed in this save: every activity that was in it moved to one new name.
   const newGroups = new Set(draft.map(c => c.group)),
     movedTo = new Map();
@@ -6120,8 +6127,11 @@ function recoveryPanelHTML(revisions, dataPath) {
     const d = new Date(r.timestamp);
     return Number.isNaN(d.getTime()) ? '' : localDateKey(d);
   };
+  // By the calendar, not 24 hours back: the day after the clock springs forward has 23.
+  const before = new Date();
+  before.setDate(before.getDate() - 1);
   const today = localDateKey(),
-    yesterday = localDateKey(new Date(Date.now() - 86400000));
+    yesterday = localDateKey(before);
   const dayLabel = key =>
     key === today
       ? 'Today'
@@ -6352,6 +6362,7 @@ const SHORTCUTS = [
     [
       ['F11', 'Full screen'],
       ['Ctrl+Alt+P', 'Keep on top'],
+      ['Mod+M', 'Hide to the tray (keeps running)'],
       ['Mod+= · Mod+-', 'Larger · smaller text'],
       ['Mod+0', 'Actual text size'],
     ],

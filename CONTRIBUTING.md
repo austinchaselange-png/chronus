@@ -40,6 +40,18 @@ node tauri/tests/e2e.js sessionend   # a pending save is flushed when Windows si
 node tauri/tests/e2e.js mouse        # mouse and keyboard input through DevTools, relaunch, edits kept
 node tauri/tests/e2e.js snap         # resting on Maximize opens Snap Layouts (Windows 11)
 node tauri/tests/e2e.js crash        # clipboard read only on paste; the 1.1.0 crash workloads survive
+node tauri/tests/e2e.js tray         # Ctrl+M hides to the tray, and the page keeps working there
+node tauri/tests/e2e.js handover     # a second Chrono.exe --log / --things reaches the running copy
+```
+
+`handover` turns on the one-copy rule for its test profile (`CHRONO_TEST_SINGLE_INSTANCE=1`)
+under an identifier of the profile's own, so its commands can never reach the real Chronus.
+
+Two more, for a release candidate:
+
+```powershell
+node tauri/tests/clock-forward.mjs   # New Year, both 2027 clock changes and 90 days open, in the page
+node tauri/tests/soak.cjs <profile folder> --minutes 60   # an hour of --log and --things, memory, receipts
 ```
 
 The reliability suite (killed mid-save, locked file, damaged file, hostile text, five years

@@ -26,6 +26,23 @@ pub fn window_control(window: WebviewWindow, action: String) {
         "minimize" => {
             let _ = window.minimize();
         }
+        // Ctrl+M or File › Hide to Tray: Chronus keeps running in the background (reminders,
+        // sync, `Chrono.exe --log` for a ChatGPT dot) with no taskbar button. The tray icon
+        // brings it back. Without a tray icon it only minimizes, so it can still be found.
+        "tray" => {
+            let app = window.app_handle().try_state::<Arc<App>>();
+            if app.as_ref().is_some_and(|app| app.tray_ok.load(Ordering::SeqCst)) {
+                if let Some(ws) = ws {
+                    ws.capture_and_write(&window);
+                }
+                let hidden = window.hide();
+                if let Some(app) = app {
+                    app.log(&format!("window hidden to the tray (Ctrl+M) ({hidden:?})"));
+                }
+                return;
+            }
+            let _ = window.minimize();
+        }
         "zoom" => {
             if window.is_fullscreen().unwrap_or(false) {
                 window_state::exit_fullscreen(ws, &window);

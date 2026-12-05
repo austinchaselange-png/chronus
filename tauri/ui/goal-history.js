@@ -77,7 +77,7 @@
     if (root.ChronoFeatures?.on('goalHistory') === false || typeof state === 'undefined') return '';
     const s = state,
       today = localDateKey(),
-      excluded = Core.excludedDates(s);
+      excluded = Core.excludedDates(s, 'goals');
     const goals = [
       ...(s.goals?.groupTargets || []).map(g => ({
         name: g.group,

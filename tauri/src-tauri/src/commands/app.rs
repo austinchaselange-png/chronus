@@ -53,6 +53,12 @@ pub async fn clipboard_write(text: String) -> Res<bool> {
 #[tauri::command]
 pub fn app_ready(window: WebviewWindow, app: Shared<'_>) {
     app.page_ready.store(true, Ordering::SeqCst);
+    // Started by `--log` or `--things` (1.2.2): it stays in the tray. Maximized or full screen
+    // is applied when it's first shown (show_window).
+    if app.start_hidden.load(Ordering::SeqCst) {
+        app.log("page ready; staying in the tray (started by the command line)");
+        return;
+    }
     if !window.is_visible().unwrap_or(true) {
         app.log("showing window: page ready");
         let _ = window.show();
@@ -212,7 +218,7 @@ pub async fn note_draft_load(app: Shared<'_>) -> Res<Value> {
 // assistant-link.js) and receipts.md, a line for each `Chrono.exe --log`. Nothing is sent
 // anywhere; switching the feature off removes the folder.
 
-fn assistant_dir(app: &App) -> std::path::PathBuf {
+pub(crate) fn assistant_dir(app: &App) -> std::path::PathBuf {
     app.data_dir.join("assistant")
 }
 
@@ -223,7 +229,7 @@ pub(crate) fn assistant_file_allowed(name: &str) -> bool {
 
 const RECEIPTS_FILE: &str = "receipts.md";
 const RECEIPTS_KEPT: usize = 40;
-const RECEIPTS_HEAD: &str = "# Chronus log receipts\n\nOne line for each `Chrono.exe --log` that Chronus handled, newest last: when, what it was given, and what it logged or why it didn't.\n\n";
+const RECEIPTS_HEAD: &str = "# Chronus receipts\n\nOne line for each `Chrono.exe --log` or `--things` that Chronus handled, newest last: when, the request's [id] if it was given one, what it was given, and what Chronus did or why it didn't.\n\n";
 
 /// receipts.md with `line` added at the end, keeping the newest RECEIPTS_KEPT lines.
 pub(crate) fn receipts_with(existing: &str, line: &str) -> String {
@@ -237,6 +243,52 @@ pub(crate) fn receipts_with(existing: &str, line: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+/// One writer at a time for the assistant folder (1.2.2): two receipts at once each read
+/// receipts.md, add their line and write it back, so one was lost.
+static ASSISTANT_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Receipts that couldn't be written yet; they go in with the next one.
+static UNWRITTEN_RECEIPTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Runs `step` until it works, for about 5 s. An assistant reading a file holds it open, and
+/// Windows then refuses to replace or read it for that moment (1.2.2).
+fn retrying<T>(mut step: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    let mut tries = 0;
+    loop {
+        match step() {
+            Ok(value) => return Ok(value),
+            Err(e) if tries >= 25 => return Err(e),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+    }
+}
+
+/// Writes a file in the assistant folder, waiting out an assistant that has it open.
+fn write_assistant_file(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    retrying(|| crate::integrity::write_file_atomic(path, bytes))
+}
+
+/// Adds `line` to receipts.md in `dir`. A receipts.md that's there but can't be read isn't
+/// overwritten (that would drop the receipts before it); the line waits for the next write.
+pub(crate) fn add_receipt(dir: &std::path::Path, line: &str) -> Result<(), String> {
+    let _one_at_a_time = ASSISTANT_FILES.lock_ok();
+    let mut waiting = UNWRITTEN_RECEIPTS.lock_ok();
+    waiting.push(line.to_string());
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = dir.join(RECEIPTS_FILE);
+    let existing = retrying(|| match fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.to_string()),
+    })?;
+    let text = waiting.iter().fold(existing, |text, line| receipts_with(&text, line));
+    write_assistant_file(&path, text.as_bytes())?;
+    waiting.clear();
+    Ok(())
 }
 
 /// A path as people and other programs write it: without the `\\?\` that Windows' long-path
@@ -257,11 +309,44 @@ pub(crate) fn plain_path(path: &std::path::Path) -> String {
 /// instructions the page writes.
 #[tauri::command]
 pub fn assistant_info(app: Shared<'_>) -> Value {
+    let exe = std::env::current_exe().ok();
     json!({
         "folder": plain_path(&assistant_dir(&app)),
-        "exe": std::env::current_exe().map(|p| plain_path(&p)).unwrap_or_default(),
+        "exe": exe.as_deref().map(plain_path).unwrap_or_default(),
+        "run": exe.as_deref().map(run_command).unwrap_or_default(),
         "computer": std::env::var("COMPUTERNAME").unwrap_or_default(),
     })
+}
+
+/// How an assistant should start this exe (1.2.2). A quoted path with a space in it, such as
+/// "C:\Users\Win 11\…\Chrono.exe" --log …, runs in cmd but is a parse error in PowerShell, which
+/// needs & in front; cmd refuses the &. Windows' short form of the path has no spaces, so it
+/// runs unquoted in both. Without one (short names off on that drive), the PowerShell form.
+pub(crate) fn run_command(exe: &std::path::Path) -> String {
+    let long = plain_path(exe);
+    if !long.contains(' ') {
+        return long;
+    }
+    match short_path(exe).map(|p| plain_path(std::path::Path::new(&p))) {
+        Some(short) if !short.contains(' ') && !short.is_empty() => short,
+        _ => format!("& \"{long}\""),
+    }
+}
+
+#[cfg(windows)]
+fn short_path(path: &std::path::Path) -> Option<String> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut buffer = vec![0u16; 1024];
+    // SAFETY: a NUL-terminated path, and a buffer whose length is passed with it.
+    let n = unsafe { GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    (n > 0 && n < buffer.len()).then(|| std::ffi::OsString::from_wide(&buffer[..n]).to_string_lossy().into_owned())
+}
+
+#[cfg(not(windows))]
+fn short_path(_path: &std::path::Path) -> Option<String> {
+    None
 }
 
 /// Writes summary.md or README.md in the assistant folder.
@@ -275,8 +360,9 @@ pub async fn assistant_write(app: Shared<'_>, name: String, text: String) -> Res
     }
     let dir = assistant_dir(&app);
     blocking(move || {
+        let _one_at_a_time = ASSISTANT_FILES.lock_ok();
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        crate::integrity::write_file_atomic(&dir.join(&name), text.as_bytes()).map_err(Into::into)
+        write_assistant_file(&dir.join(&name), text.as_bytes()).map_err(Into::into)
     })
     .await
 }
@@ -285,13 +371,7 @@ pub async fn assistant_write(app: Shared<'_>, name: String, text: String) -> Res
 #[tauri::command]
 pub async fn assistant_receipt(app: Shared<'_>, line: String) -> Res<()> {
     let dir = assistant_dir(&app);
-    blocking(move || {
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let path = dir.join(RECEIPTS_FILE);
-        let text = receipts_with(&fs::read_to_string(&path).unwrap_or_default(), &line);
-        crate::integrity::write_file_atomic(&path, text.as_bytes()).map_err(Into::into)
-    })
-    .await
+    blocking(move || add_receipt(&dir, &line).map_err(Into::into)).await
 }
 
 /// Removes the assistant folder (the feature switched off).
@@ -516,7 +596,84 @@ pub fn set_quick_log_hotkey(handle: AppHandle, app: Shared<'_>, enabled: bool) -
 
 #[cfg(test)]
 mod tests {
-    use super::{assistant_file_allowed, plain_path, receipts_with, with_clipboard, RECEIPTS_KEPT};
+    use super::{
+        add_receipt, assistant_file_allowed, plain_path, receipts_with, run_command, with_clipboard, RECEIPTS_KEPT,
+    };
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("chronus-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    // 1.2.2: the command an assistant is given runs in PowerShell and in cmd: no spaces, so no
+    // quotes (short path), or else the PowerShell form.
+    #[cfg(windows)]
+    #[test]
+    fn the_command_for_an_assistant_has_no_spaces_to_quote() {
+        let dir = temp_dir("run command");
+        let exe = dir.join("Chrono.exe");
+        std::fs::write(&exe, b"").unwrap();
+        let run = run_command(&exe);
+        assert!(!run.contains(' ') || run.starts_with("& \""), "{run}");
+        assert!(run.ends_with("Chrono.exe") || run.ends_with("Chrono.exe\""), "{run}");
+        assert_eq!(run_command(std::path::Path::new(r"C:\Apps\Chrono.exe")), r"C:\Apps\Chrono.exe");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // 1.2.2: two receipts at once each read the file and wrote it back, so one was lost.
+    #[test]
+    fn receipts_written_at_once_are_all_kept() {
+        let dir = temp_dir("receipts");
+        let threads: Vec<_> = (0..16)
+            .map(|n| {
+                let dir = dir.clone();
+                std::thread::spawn(move || add_receipt(&dir, &format!("[r{n}] · receipt {n}")).unwrap())
+            })
+            .collect();
+        threads.into_iter().for_each(|t| t.join().unwrap());
+        let text = std::fs::read_to_string(dir.join("receipts.md")).unwrap();
+        for n in 0..16 {
+            assert!(
+                text.contains(&format!(
+                    "- [r{n}] · receipt {n}
+"
+                )),
+                "receipt {n} is missing:
+{text}"
+            );
+        }
+        assert!(text.starts_with("# Chronus receipts"), "{text}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    // 1.2.2: an assistant reading receipts.md holds it open without letting it be replaced, and
+    // the receipt written in that moment was lost. It now waits for the file.
+    #[cfg(windows)]
+    #[test]
+    fn a_receipt_waits_for_an_assistant_reading_the_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir("receipts-busy");
+        add_receipt(&dir, "first").unwrap();
+        // FILE_SHARE_READ only, as .NET's File.ReadAllText and many readers open a file.
+        let reader = std::fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("receipts.md")).unwrap();
+        let held = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            drop(reader);
+        });
+        add_receipt(&dir, "second").unwrap();
+        held.join().unwrap();
+        let text = std::fs::read_to_string(dir.join("receipts.md")).unwrap();
+        assert!(
+            text.contains(
+                "- first
+- second
+"
+            ),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
     use std::path::Path;
 
     #[test]
@@ -537,7 +694,7 @@ mod tests {
         for n in 0..RECEIPTS_KEPT + 5 {
             text = receipts_with(&text, &format!("2026-12-04 2:00 PM · \"{n}\" · Logged Study"));
         }
-        assert!(text.starts_with("# Chronus log receipts\n"));
+        assert!(text.starts_with("# Chronus receipts\n\nOne line for each `Chrono.exe --log` or `--things`"));
         let lines: Vec<&str> = text.lines().filter(|l| l.starts_with("- ")).collect();
         assert_eq!(lines.len(), RECEIPTS_KEPT);
         assert!(lines[0].contains("\"5\""), "the oldest five went: {}", lines[0]);

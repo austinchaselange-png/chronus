@@ -114,13 +114,26 @@ pub(crate) fn cli_log_text(args: &[String]) -> Option<String> {
 pub(crate) struct CliRequest {
     pub kind: &'static str,
     pub text: String,
+    /// `--id <word>` (1.2.2): the assistant's name for this request. Its receipt repeats it,
+    /// so the assistant finds its own receipt, and a request sent again isn't run twice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+}
+
+/// The word after `--id`: letters, digits, `-` and `_`, at most 40 (anything else is dropped).
+fn cli_id(args: &[String]) -> Option<String> {
+    let at = args.iter().position(|a| a == "--id")?;
+    let id: String =
+        args.get(at + 1)?.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(40).collect();
+    (!id.is_empty()).then_some(id)
 }
 
 pub(crate) fn cli_request(args: &[String]) -> Option<CliRequest> {
+    let id = cli_id(args);
     if let Some(text) = cli_log_text(args) {
-        return Some(CliRequest { kind: "log", text });
+        return Some(CliRequest { kind: "log", text, id });
     }
-    cli_text(args, "--things").map(|text| CliRequest { kind: "things", text })
+    cli_text(args, "--things").map(|text| CliRequest { kind: "things", text, id })
 }
 
 /// The last line's timestamp in a log, for "the PC was off since".
@@ -136,10 +149,43 @@ impl App {
     /// tells it if it's ready.
     pub(crate) fn queue_cli(&self, handle: &AppHandle, request: CliRequest) {
         self.log(&format!("command line: --{} ({} characters)", request.kind, request.text.chars().count()));
+        if self.is_repeat(&request) {
+            return;
+        }
         self.cli_pending.lock_ok().push(request);
         if self.page_ready.load(Ordering::SeqCst) {
             let _ = handle.emit_to("main", "cli:log", ());
         }
+    }
+
+    /// Whether `request` has an id seen before (1.2.2): an assistant sent it again, after a
+    /// timeout, say. It isn't run twice (a second `--things add` would add a second to-do). If
+    /// the first one's receipt is in receipts.md, a new receipt repeats it; if it's still being
+    /// handled, its receipt is still to come.
+    fn is_repeat(&self, request: &CliRequest) -> bool {
+        let Some(id) = request.id.as_deref() else { return false };
+        let mut seen = self.cli_seen.lock_ok();
+        let dir = commands::app::assistant_dir(self);
+        let earlier = fs::read_to_string(dir.join("receipts.md")).ok().and_then(|text| {
+            let tag = format!("[{id}]");
+            text.lines().rev().find(|l| l.contains(&tag)).map(|l| l.trim_start_matches("- ").to_string())
+        });
+        if let Some(earlier) = earlier {
+            self.log(&format!("command line: --id {id} was handled already, so not run again"));
+            // Off the main thread: the write may wait for an assistant reading the file.
+            let line = format!("[{id}] · Sent again, so not run again. Its receipt: {earlier}");
+            std::thread::spawn(move || commands::app::add_receipt(&dir, &line));
+            return true;
+        }
+        if seen.iter().any(|s| s == id) {
+            self.log(&format!("command line: --id {id} again while it's being handled; not run twice"));
+            return true;
+        }
+        seen.push_back(id.to_string());
+        if seen.len() > 200 {
+            seen.pop_front();
+        }
+        false
     }
 
     /// A stretch the PC slept or was off (from, to: RFC 3339). Three hours or more only.
@@ -249,6 +295,11 @@ pub struct App {
     log_path: PathBuf,
     /// `Chrono.exe --log "…"` texts the page hasn't taken yet (command-line logging, 1.2.1).
     cli_pending: Mutex<Vec<CliRequest>>,
+    /// The ids of the last 200 command-line requests (1.2.2), so one sent again isn't run twice.
+    cli_seen: Mutex<std::collections::VecDeque<String>>,
+    /// Started by `Chrono.exe --log` or `--things` with no copy running (1.2.2): the window
+    /// stays in the tray, since whoever ran it (an assistant, a script) didn't ask for it.
+    start_hidden: AtomicBool,
     /// The last stretch the PC slept, or was off, long enough to offer as Sleep (1.2.1):
     /// { from, to, kind }.
     last_gap: Mutex<Option<Value>>,
@@ -279,6 +330,8 @@ impl App {
             session_done: AtomicBool::new(false),
             page_unsaved: AtomicBool::new(false),
             cli_pending: Mutex::new(Vec::new()),
+            cli_seen: Mutex::new(std::collections::VecDeque::new()),
+            start_hidden: AtomicBool::new(false),
             last_gap: Mutex::new(None),
             log_path: dir.join("startup.log"),
         }
@@ -305,6 +358,21 @@ type Res<T> = Result<T, error::Error>;
 
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
+}
+
+/// Brings the main window up (tray, a second launch, Ctrl+Alt+L). A window that started in the
+/// tray (1.2.2) gets its maximized or full-screen mode now, once.
+pub(crate) fn show_window(handle: &AppHandle) -> Option<WebviewWindow> {
+    let window = main_window(handle)?;
+    if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+    if let Some(ws) = handle.try_state::<Arc<window_state::WindowState>>() {
+        ws.apply_mode(&window);
+    }
+    Some(window)
 }
 
 fn hwnd(window: Option<&WebviewWindow>) -> isize {
@@ -339,6 +407,21 @@ fn initial_payload() -> Res<Value> {
 /// behaves like the real app (one copy at a time, tray, `--quit`), which is what the
 /// installer has to work with. Release builds never set it; the build script checks.
 const TEST_PROFILE: Option<&str> = option_env!("CHRONUS_TEST_PROFILE");
+
+/// The app's context. A test profile gets an identifier of its own, from its folder, so
+/// nothing keyed on the identifier (the one-copy rule's window and mutex) is shared with the
+/// real Chronus (1.2.2).
+fn context_for(app: &App) -> tauri::Context<tauri::Wry> {
+    let mut context = tauri::generate_context!();
+    if app.isolated {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        app.data_dir.hash(&mut hasher);
+        let identifier = format!("{}.test-{:016x}", context.config().identifier, hasher.finish());
+        context.config_mut().identifier = identifier;
+    }
+    context
+}
 
 fn data_dir() -> (PathBuf, bool) {
     if let Ok(dir) = std::env::var("CHRONO_TEST_USER_DATA") {
@@ -525,7 +608,7 @@ fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWin
     let log = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(4));
-        if !fallback.is_visible().unwrap_or(true) {
+        if !fallback.is_visible().unwrap_or(true) && !log.start_hidden.load(Ordering::SeqCst) {
             log.log("showing window: timeout fallback");
             let _ = fallback.show();
         }
@@ -559,6 +642,8 @@ pub fn run() {
         session_done: AtomicBool::new(false),
         page_unsaved: AtomicBool::new(false),
         cli_pending: Mutex::new(Vec::new()),
+        cli_seen: Mutex::new(std::collections::VecDeque::new()),
+        start_hidden: AtomicBool::new(false),
         last_gap: Mutex::new(None),
         log_path,
     });
@@ -594,9 +679,13 @@ pub fn run() {
 
     let setup_app = app.clone();
     let event_app = app.clone();
-    // A test profile (CHRONO_TEST_USER_DATA) runs beside the real Chronus, so it skips the one-copy rule.
+    // A test profile (CHRONO_TEST_USER_DATA) runs beside the real Chronus, so it skips the one-copy rule,
+    // unless CHRONO_TEST_SINGLE_INSTANCE=1 asks for it to test the hand-over of `--log` to a running
+    // copy (1.2.2). It then has an identifier of its own (below), so it can never reach the real one.
+    let test_single_instance =
+        app.isolated && std::env::var("CHRONO_TEST_SINGLE_INSTANCE").is_ok_and(|value| value == "1");
     let mut builder = tauri::Builder::default();
-    if !app.isolated {
+    if !app.isolated || test_single_instance {
         builder = builder.plugin(tauri_plugin_single_instance::init(|handle, args, _cwd| {
             // `Chrono.exe --quit` (install.ps1) asks the running copy to save and quit.
             if args.iter().any(|arg| arg == "--quit") {
@@ -609,13 +698,7 @@ pub fn run() {
                 }
                 return;
             }
-            if let Some(window) = main_window(handle) {
-                if window.is_minimized().unwrap_or(false) {
-                    let _ = window.unminimize();
-                }
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            show_window(handle);
         }));
     }
     let result = builder
@@ -630,10 +713,7 @@ pub fn run() {
                 // Eager registration aborts startup if another app owns the key.
                 .with_handler(|handle, _shortcut, event| {
                     if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        if let Some(window) = main_window(handle) {
-                            let _ = window.unminimize();
-                            let _ = window.show();
-                            let _ = window.set_focus();
+                        if let Some(window) = show_window(handle) {
                             let _ = window.emit("chrono:quick-log", ());
                         }
                     }
@@ -653,9 +733,7 @@ pub fn run() {
             }
             let previous_end = trim_log_to_launch(&app.log_path, std::process::id());
             app.log("instance lock acquired");
-            if let Some(request) = cli_request(&std::env::args().collect::<Vec<_>>()) {
-                app.cli_pending.lock_ok().push(request);
-            }
+            let started_by_cli = cli_request(&std::env::args().collect::<Vec<_>>());
             // Off (or the app closed) since the previous run's last line: offered as Sleep if it
             // was overnight (power.js decides; 1.2.1).
             if let Some(since) = fs::read_to_string(app.log_path.with_file_name("startup.prev.log"))
@@ -676,6 +754,16 @@ pub fn run() {
             match tray::create(tauri_app.handle()) {
                 Ok(()) => app.tray_ok.store(true, Ordering::SeqCst),
                 Err(e) => app.log(&format!("tray icon unavailable, so closing the window quits: {e}")),
+            }
+            if let Some(request) = started_by_cli {
+                // Only with a tray icon: without one, a hidden window couldn't be found again.
+                if app.tray_ok.load(Ordering::SeqCst) {
+                    app.start_hidden.store(true, Ordering::SeqCst);
+                    app.log("started by the command line, so the window stays in the tray");
+                }
+                if !app.is_repeat(&request) {
+                    app.cli_pending.lock_ok().push(request);
+                }
             }
             let host = Arc::new(DriveHost {
                 handle: tauri_app.handle().clone(),
@@ -936,7 +1024,7 @@ pub fn run() {
             commands::app::app_update_install,
             commands::files::save_png,
         ])
-        .build(tauri::generate_context!());
+        .build(context_for(&app));
     let tauri_app = match result {
         Ok(tauri_app) => tauri_app,
         Err(error) => {
@@ -1118,12 +1206,23 @@ mod replaced_tests {
         // Things commands for a ChatGPT dot go through the same queue, marked as such.
         assert_eq!(
             cli_request(&args(&["Chrono.exe", "--things", "add Buy milk | when today"])),
-            Some(CliRequest { kind: "things", text: "add Buy milk | when today".into() })
+            Some(CliRequest { kind: "things", text: "add Buy milk | when today".into(), id: None })
         );
         assert_eq!(
             cli_request(&args(&["Chrono.exe", "--log", "2-4pm study"])),
-            Some(CliRequest { kind: "log", text: "2-4pm study".into() })
+            Some(CliRequest { kind: "log", text: "2-4pm study".into(), id: None })
         );
+        // An assistant's request id (1.2.2) ends the text, like any `--` word, and is cleaned.
+        assert_eq!(
+            cli_request(&args(&["Chrono.exe", "--log", "2-4pm study", "--id", "k7f2"])),
+            Some(CliRequest { kind: "log", text: "2-4pm study".into(), id: Some("k7f2".into()) })
+        );
+        assert_eq!(
+            cli_request(&args(&["Chrono.exe", "--things", "done ab12", "--id", "a b;c\"rm"])).and_then(|r| r.id),
+            Some("abcrm".into())
+        );
+        assert_eq!(cli_request(&args(&["Chrono.exe", "--log", "work", "--id", "!!"])).and_then(|r| r.id), None);
+        assert_eq!(cli_request(&args(&["Chrono.exe", "--log", "work", "--id"])).and_then(|r| r.id), None);
         assert_eq!(cli_request(&args(&["Chrono.exe", "--things"])), None);
         assert_eq!(cli_request(&args(&["Chrono.exe", "--quit"])), None);
         assert_eq!(

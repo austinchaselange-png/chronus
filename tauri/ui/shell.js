@@ -301,7 +301,8 @@
     const daysBefore = Math.round((new Date(`${today}T12:00:00`) - new Date(`${start}T12:00:00`)) / 86400000);
     const weekElapsed = daysBefore * 24 + elapsedToday;
     // Days a tag leaves out (sick, travel…) neither break a streak nor count toward it (1.2).
-    const excluded = Core.excludedDates ? Core.excludedDates(s) : new Set();
+    // …and days a tag gives goals and streaks off (a rest day, 1.2.1).
+    const excluded = Core.excludedDates ? Core.excludedDates(s, 'goals') : new Set();
     let streak = 0;
     const cursor = new Date(`${today}T12:00:00`);
     if (!(byDate.get(today) && Core.completion(byDate.get(today)).ratio === 1)) cursor.setDate(cursor.getDate() - 1);
@@ -558,7 +559,8 @@
                   s.days.filter(d => d.date >= from && d.date <= today),
                   now,
                 );
-          const left = [...excluded].filter(date => date >= from && date <= to).length;
+          // By date: a tag repeating on a weekday covers days with no row yet.
+          const left = Array.from({ length }, (_, i) => addDays(from, i)).filter(date => excluded.has(date)).length;
           const codes = days.filter(d => !excluded.has(d.date)).flatMap(d => loggedSlots(d));
           const byGroup = new Map();
           for (const code of codes) {
