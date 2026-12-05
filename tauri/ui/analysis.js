@@ -152,10 +152,22 @@
   }
 
   // `excluded`: dates a day tag leaves out of averages, goals and streaks (Core.excludedDates).
-  function dashboard(core, inputDays, categories, goals, accent, now = new Date(), excluded = new Set()) {
+  // `goalExcluded`: those and the days goals and streaks take off (a rest day, 1.2.1).
+  function dashboard(
+    core,
+    inputDays,
+    categories,
+    goals,
+    accent,
+    now = new Date(),
+    excluded = new Set(),
+    goalExcluded = excluded,
+  ) {
     const today = core.localDateKey(now);
     const days = core.realizedDays(inputDays, now).filter(day => day.date <= today && !excluded.has(day.date));
     const left = inputDays.filter(day => day.date <= today && excluded.has(day.date));
+    const goalDays = goalExcluded === excluded ? days : days.filter(day => !goalExcluded.has(day.date));
+    const goalCounts = goalDays === days ? null : core.counts(goalDays);
     const counts = core.counts(days);
     const hours = core.hours(days);
     const loggedDays = days.filter(day => core.completion(day).slots > 0);
@@ -230,7 +242,7 @@
       focus,
       sleepHours,
       sleepHoursPerLoggedDay: sleepHours / (loggedDays.length || 1),
-      longestCompleteStreak: core.longestCompleteStreak(days, excluded),
+      longestCompleteStreak: core.longestCompleteStreak(goalDays, goalExcluded),
       excludedDays: left.map(day => ({ date: day.date, tags: day.tags || [] })),
       averageMood,
       averageEnergy,
@@ -240,7 +252,10 @@
       groups,
       dailyPoints: loggedDays.slice(-31).map(day => ({ date: day.date, value: core.hours([day]) })),
       moodPoints: moods.slice(-18).map(day => ({ date: day.date, value: day.mood })),
-      goalProgress: groupGoalProgress(categories, goals, counts, days.length),
+      goalProgress: groupGoalProgress(categories, goals, goalCounts || counts, goalDays.length),
+      // What goals count: the days above less those goals take off, and their activity.
+      goalDays,
+      goalCounts: goalCounts || counts,
       participation: participationSummary,
       concurrentHours: participationSummary.concurrentHours,
     };

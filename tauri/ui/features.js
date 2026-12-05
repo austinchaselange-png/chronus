@@ -10,7 +10,7 @@
       key: 'dayTags',
       name: 'Day tags',
       detail:
-        'Tag days Sick, Travel, Vacation or your own (right-click a half-hour, or a day in Month). Tagged days can stay out of averages, goals and streaks, and Overview can show only days with a tag.',
+        'Tag what kind of day it was: Workday, Rest day, Vacation or your own (right-click a half-hour, or a day in Month), or have a tag repeat on weekdays. A tag can give goals the day off or leave its days out of averages, and Overview can show only days with a tag. Set them up in Settings › Activities.',
     },
     {
       key: 'syncHealth',

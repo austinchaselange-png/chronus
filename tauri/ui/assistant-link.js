@@ -68,7 +68,7 @@
     const clock = minutes => Core.clockText(minutes);
     const nowSlot = Math.floor((now.getHours() * 60 + now.getMinutes()) / 30);
     const tagNames = new Map((s.dayTags || []).map(t => [t.id, t.name]));
-    const tagsOf = day => (day?.tags || []).map(id => tagNames.get(id)).filter(Boolean);
+    const tagsOf = (day, date = day?.date) => Core.dayTagIds(s, day, date).map(id => tagNames.get(id));
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const partial = start =>
       historyFrom && historyFrom > start ? ` (from ${dayLabel(historyFrom)} only: older days were still loading)` : '';
@@ -148,7 +148,7 @@
     const so = { day: 'Today', week: 'This week', month: 'This month', year: 'This year' };
     const goalLine = (label, hours, period, pick) => {
       const start = periodStart(period);
-      const done = sum(tally(Core.withoutExcluded(s, inRange(start, today)), Core, now, pick));
+      const done = sum(tally(Core.withoutExcluded(s, inRange(start, today), 'goals'), Core, now, pick));
       return `- ${label}: ${hoursText(hours)} a ${period}. ${so[period] || 'This week'} so far: ${hoursText(done)} (${Math.round((done / hours) * 100)}%)${partial(start)}.`;
     };
     const goals = [
@@ -162,14 +162,15 @@
         .filter(({ spec }) => spec.hours > 0)
         .map(({ g, spec }) => goalLine(name(g.code), spec.hours, spec.period, c => c === g.code)),
     ];
-    if (goals.length) lines.push('## Goals', "Days tagged to be left out don't count.", ...goals, '');
+    if (goals.length)
+      lines.push('## Goals', "Days a tag leaves out, or gives goals the day off, don't count.", ...goals, '');
 
     lines.push('## Last 14 days');
     for (let n = 0; n < 14; n++) {
       const date = addDays(today, -n),
         day = byDate.get(date);
       const top = day ? tally([day], Core, now).slice(0, 3) : [];
-      const tags = tagsOf(day);
+      const tags = tagsOf(day, date);
       lines.push(
         `- ${dayLabel(date)}: ${day ? hoursText(Core.realizedHours([day], now)) : 'no row'}${n === 0 ? ' so far' : ''}${top.length ? ` (${top.map(([c, h]) => `${name(c)} ${hoursText(h)}`).join(', ')})` : ''}${tags.length ? ` · tagged ${tags.join(', ')}` : ''}`,
       );

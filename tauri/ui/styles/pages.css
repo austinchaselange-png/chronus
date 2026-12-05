@@ -2435,7 +2435,7 @@ select:not([multiple]):not([size]) {
 }
 
 /* Day tags (1.2): a dot per tag beside the Timeline's date, the swatch in the cell menu, and
-   the rows of Settings › Goals › Day tags. The dots are placed against the date cell, which is
+   the rows of Settings › Activities › Day tags. The dots are placed against the date cell, which is
    already position: sticky (base.css). Making it relative here turned its left: var(--day-col)
    into a shift onto the 12:30 AM cells (audit 3, E-08).
    The dots stand in a column in the space left of the date number, which is right-aligned:
@@ -2462,18 +2462,63 @@ select:not([multiple]):not([size]) {
   width: 10px;
   height: 10px;
 }
+/* A tag in Settings: colour, name, how its days count and the tools; under them the weekdays it
+   repeats on (1.2.1). */
+.settings-v2 .form-row.day-tag-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-content: stretch;
+  gap: 8px;
+  align-items: stretch;
+}
 .day-tag-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
 }
-.day-tag-exclude {
+.day-tag-tools {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
+}
+.day-tag-repeat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-left: 28px;
   font-size: 12px;
-  color: var(--label-2, inherit);
+  color: var(--label-2);
+}
+.day-tag-days {
+  display: inline-flex;
+  gap: 3px;
+}
+.day-tag-day {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--sep);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label-2);
+  font: 600 11px/1 var(--font);
+}
+.day-tag-day:hover {
+  color: var(--label);
+}
+/* A weekday the tag repeats on, in the tag's colour (light enough to read the letter on). */
+.day-tag-day[aria-pressed='true'] {
+  border-color: var(--tag, var(--accent));
+  background: color-mix(in srgb, var(--tag, var(--accent)) 32%, transparent);
+  color: var(--label);
+}
+.day-tag-row [data-day-tag-field='counts'] {
+  width: 200px;
+}
+.day-tag-repeat-note {
+  color: var(--label-3, var(--label-2));
 }
 .cell-menu-check {
   margin-left: auto;
@@ -2484,6 +2529,10 @@ select:not([multiple]):not([size]) {
   .day-tag-swatch {
     forced-color-adjust: none;
     background: CanvasText;
+  }
+  .day-tag-day[aria-pressed='true'] {
+    background: Highlight;
+    color: HighlightText;
   }
 }
 

@@ -588,7 +588,7 @@ function activityGoalsEditorHTML() {
     icon('plus', 14) +
     ' Add Goal</button></div><div class="form-group" id="ag-list">' +
     (rows || '<div class="rv-empty">No activity goals yet. Add one to track, say, 2 h of Reading a day.</div>') +
-    '</div><p class="section-foot">Saved as you change them. They show in Overview, Weekly Review and the Goals tile. Days tagged Sick, Travel or Vacation (or any tag set to leave days out) don’t count against a goal.</p></div>'
+    '</div><p class="section-foot">Saved as you change them. They show in Overview, Weekly Review and the Goals tile. Days with a tag that gives goals the day off, such as Rest day, or leaves them out, such as Vacation, don’t count against a goal.</p></div>'
   );
 }
 function saveActivityGoals(list, rerenderList = true) {
@@ -836,7 +836,7 @@ function renderSettingsV3() {
       card(
         'Group goals',
         goals || settingsRow('No activity groups', '', ''),
-        'Hours across every activity in a group, per week, month or year. Use 0 to hide a goal. Save these with the bar at the bottom. Days a tag leaves out don’t count against a goal.',
+        'Hours across every activity in a group, per week, month or year. Use 0 to hide a goal. Save these with the bar at the bottom. Days a tag leaves out or gives goals off (Settings › Activities › Day tags) don’t count against a goal.',
       ) + activityGoalsEditorHTML(),
     ),
     pane(

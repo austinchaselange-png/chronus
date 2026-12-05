@@ -16,9 +16,11 @@ shows you where the time went. Your data stays on your PC in one file that's nev
   changes from the period before and from the same period last year, and Insights.
   Insights shows when in the day each activity happens, and which of your days go with
   better mood or energy. It only reports a pattern that passes a significance check.
-- **Day tags.** Tag a day Sick, Travel, Vacation or your own tag (right-click any
-  half-hour). Tagged days can stay out of averages, goals and streaks, and Insights
-  compares your mood on them with the rest.
+- **Day tags.** Tag what kind of day it was: Workday, Rest day, Vacation, Sick, Travel or
+  your own (right-click any half-hour), or have a tag repeat on weekdays. Each tag says how
+  its days count: as usual, with goals and streaks taking the day off, or left out of
+  averages too. Insights compares your mood on tagged days with the rest. Set them up in
+  Settings › Activities.
 - **Plan ahead.** Upcoming events with countdowns, recurring blocks, and goals per day,
   week, month or year.
 - **Do it from the keyboard.** Ctrl+K finds pages, notes and events, and runs actions: log

@@ -442,7 +442,11 @@ function renderReviewV3() {
     state.preferences.accent,
     undefined,
     Core.excludedDates(state),
+    Core.excludedDates(state, 'goals'),
   );
+  // The week's goal targets are for its 7 days less those a tag takes off goals (1.2.1).
+  const goalOff = Core.excludedDates(state, 'goals'),
+    goalWeek = dates.filter(date => !goalOff.has(date));
   const moods = days.filter(d => typeof d.mood === 'number');
   // Coverage and mood share one compact card; Goals runs from the top beside them.
   const cov = elapsed ? Math.round(Math.min(1, total / elapsed) * 100) : 0;
@@ -523,8 +527,8 @@ function renderReviewV3() {
     '<div class="rv-right">' +
     pair +
     '<section class="panel rv-goals"><div class="panel-head"><h2>Goals</h2><span class="panel-meta">this week</span></div>' +
-    groupGoalRows(report.counts, days.length ? [...days, ...Array(7 - days.length).fill(days[0])] : days) +
-    activityGoalRows(report.counts, Array(7).fill(0)) +
+    groupGoalRows(report.goalCounts, goalWeek) +
+    activityGoalRows(report.goalCounts, goalWeek) +
     reviewGoalsHint() +
     '</section>' +
     (window.ChronoGoalHistory?.panel?.() || '') +

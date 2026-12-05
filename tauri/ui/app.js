@@ -4011,16 +4011,16 @@ function renderDashboardV3() {
   const onlyTag = window.ChronoDayTags?.viewTag?.() || null;
   const report = Analysis.dashboard(
     Core,
-    onlyTag ? viewDays().filter(d => d.tags?.includes(onlyTag)) : viewDays(),
+    onlyTag ? viewDays().filter(d => Core.dayTagIds(state, d).includes(onlyTag)) : viewDays(),
     state.categories,
     state.goals,
     state.preferences.accent,
     undefined,
     onlyTag ? new Set() : Core.excludedDates(state),
+    onlyTag ? new Set() : Core.excludedDates(state, 'goals'),
   );
   const {
     days,
-    counts,
     hours,
     loggedDays,
     completeDays,
@@ -4293,8 +4293,8 @@ function renderDashboardV3() {
     ' day' +
     (days.length === 1 ? '' : 's') +
     '</span></div>' +
-    groupGoalRows(counts, days) +
-    activityGoalRows(counts, days) +
+    groupGoalRows(report.goalCounts, report.goalDays) +
+    activityGoalRows(report.goalCounts, report.goalDays) +
     '</section>' +
     moodPanel +
     '</div></div>'
