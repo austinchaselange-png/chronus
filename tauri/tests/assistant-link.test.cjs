@@ -96,7 +96,7 @@ test('the summary shows yesterday, the week, goals, 14 days, what is coming up a
     /## This week, Mon Nov 30 – Sun Dec 6\nLogged so far: 30\.5 h\.\n- Sleep: 23 h\n- Coursework: 7 h\n- Hygiene: 0\.5 h\n/,
   );
   // Goals leave out the day tagged Sick (a "Leave out" tag by default): 3 + 1 h of School.
-  assert.match(md, /- School \(all its activities\): 10 h a week\. This week so far: 4 h \(40%\)\./);
+  assert.match(md, /- School \(all its activities\): 10 h a week \(8\.6 h with 1 day off by a tag\)\. This week so far: 4 h \(47%\)\./);
   assert.match(md, /- Sleep: 8 h a day\. Today so far: 8 h \(100%\)\./);
   assert.match(md, /- Fri Dec 4: 9\.5 h so far \(Sleep 8 h, Coursework 1 h, Hygiene 0\.5 h\)/);
   assert.match(md, /- Thu Dec 3: 10 h \(Sleep 7 h, Coursework 3 h\) · tagged Sick/);

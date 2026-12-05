@@ -327,7 +327,9 @@
       .then(async () => {
         if (!linked()) return;
         const view = typeof viewOrFetch === 'function' ? await viewOrFetch() : viewOrFetch;
-        if (!view) return;
+        // Again after the wait: the link may have been switched off meanwhile, and writing
+        // would make the folder again (final audit 2026-12-05, SP-4).
+        if (!view || !linked()) return;
         await call('assistant_write', {
           name: 'things.md',
           text: thingsMarkdown(view, { Core: root.TimeTrackerCore, now: new Date() }),

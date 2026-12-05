@@ -4575,8 +4575,9 @@ function renderRangeV3() {
     preset = state.preferences.rangePreset,
     today = localDateKey(),
     maxDate = addMonthsKey(today, 12);
+  // Up to today, as the footer counts (final audit 2026-12-05, DT-07).
   const label = rangePresetLabel() || rangePillLabel(start, end),
-    hours = Core.realizedHours(days);
+    hours = Core.realizedHours(days.filter(d => d.date <= today));
   const controls = `<div class="toolbar-title"><h1>Range</h1></div><div class="range-controls"><button type="button" class="range-pill" id="range-pill" aria-haspopup="dialog" aria-expanded="false" title="Change the dates">${esc(label)}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button><span class="toolbar-meta">${rangePresetLabel() ? `${rangePillLabel(start, end)} · ` : ''}${(Math.round(hours * 2) / 2).toLocaleString()} h logged</span><div class="range-pop" id="range-pop" role="dialog" aria-label="Range dates" hidden><div class="range-presets">${RANGE_PRESETS.map(([id, text]) => `<button type="button" data-range-preset="${id}" aria-pressed="${preset === id}">${text}</button>`).join('')}</div><div class="range-custom"><div class="range-custom-label">Custom</div><input id="range-start" type="hidden" value="${esc(start)}"><input id="range-end" type="hidden" value="${esc(end)}"><div class="rp" id="range-picker" data-min="${state.days[0]?.date || ''}" data-max="${maxDate}"></div></div></div></div>`;
   if (!days.length)
     return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${controls}</div></div><div class="empty-state"><div class="empty-glyph">${icon('clock', 28)}</div><strong>No days in this range</strong><span>Choose a start date on or before the end date, up to a year from today.</span></div></section></div>`;
@@ -5684,10 +5685,14 @@ function bindSettingsControls() {
     setPreference('quickLogHotkey', e.target.checked);
     window.ChronoQuickLog?.syncHotkey();
   });
-  $('#gap-nudge')?.addEventListener('change', e => {
-    setPreference('gapNudge', e.target.checked);
+  // The nudge has a switch in General and one in Beta, both on the page at once: each
+  // keeps the other in step (final audit 2026-12-05, SP-5).
+  const setNudge = on => {
+    setPreference('gapNudge', on);
+    for (const id of ['gap-nudge', 'beta-nudge']) if ($('#' + id)) $('#' + id).checked = on;
     window.ChronoGlance?.refresh();
-  });
+  };
+  $('#gap-nudge')?.addEventListener('change', e => setNudge(e.target.checked));
   const setBeta = (k, v) => {
     state.preferences.beta = { ...(state.preferences.beta || {}), [k]: v };
     save();
@@ -5700,10 +5705,7 @@ function bindSettingsControls() {
     ['beta-idle', 'idle'],
   ].forEach(([id, k]) => $('#' + id)?.addEventListener('change', e => setBeta(k, e.target.checked)));
   $('#beta-idle-min')?.addEventListener('change', e => setBeta('idleMinutes', Number(e.target.value)));
-  $('#beta-nudge')?.addEventListener('change', e => {
-    setPreference('gapNudge', e.target.checked);
-    window.ChronoGlance?.refresh();
-  });
+  $('#beta-nudge')?.addEventListener('change', e => setNudge(e.target.checked));
   $('#reminder-hours')?.addEventListener('change', e => setPreference('reminderHours', Number(e.target.value)));
   $('#calendar-on-timeline')?.addEventListener('change', e => {
     setPreference('calendarOnTimeline', e.target.checked);
@@ -5818,7 +5820,8 @@ async function saveSettingsV3() {
   state.preferences.layoutProfile = $('#layout-profile')?.value || state.preferences.layoutProfile;
   state.preferences.startView = $('#start-view').value;
   state.preferences.showCodes = $('#show-codes').checked;
-  state.preferences.compactNav = $('#compact-nav').checked;
+  // Not compactNav: its switch saves as it changes, and Ctrl+\ changes it without redrawing
+  // Settings, so the switch could be stale and Save undid Ctrl+\ (final audit 2026-12-05, SP-1).
   // A group renamed in this save: every activity that was in it moved to one new name.
   const newGroups = new Set(draft.map(c => c.group)),
     movedTo = new Map();

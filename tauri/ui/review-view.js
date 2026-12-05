@@ -92,7 +92,9 @@ function renderPeriodReview() {
   const n = days.length,
     sameDays = reviewOffset === 0 ? prev.days.filter(d => prev.dates.indexOf(d.date) < n) : prev.days;
   // Days a tag leaves out count like they do in Overview (audit 2026-12-01 #2, D-07).
-  const counts = reviewCounts(Core.withoutExcluded(state, days)),
+  // The bars, complete days and per day too (final audit 2026-12-05, DT-03).
+  const counted = Core.withoutExcluded(state, days);
+  const counts = reviewCounts(counted),
     before = reviewCounts(Core.withoutExcluded(state, sameDays));
   const sum = m => [...m.values()].reduce((a, h) => a + h, 0);
   const total = sum(counts),
@@ -191,7 +193,7 @@ function renderPeriodReview() {
       });
   const filled = buckets.map(b => {
     const set = new Set(b.dates);
-    return { ...b, counts: reviewCounts(days.filter(d => set.has(d.date))) };
+    return { ...b, counts: reviewCounts(counted.filter(d => set.has(d.date))) };
   });
   const maxB = Math.max(1, ...filled.map(b => sum(b.counts)));
   const chart =
@@ -242,7 +244,7 @@ function renderPeriodReview() {
       );
     })
     .join('');
-  const complete = days.filter(d => Core.completion(d).ratio === 1).length;
+  const complete = counted.filter(d => Core.completion(d).ratio === 1).length;
   const moods = days.filter(d => typeof d.mood === 'number');
   const card = (l, v, u, f) =>
     '<div class="ov-card"><div class="ov-label">' +
@@ -255,8 +257,8 @@ function renderPeriodReview() {
     '</div></div>';
   const cards =
     '<div class="rv-cards">' +
-    card('Per day', (n ? total / n : 0).toFixed(1), 'h', 'tracked on average') +
-    card('Complete days', complete, '', 'of ' + n + ' so far') +
+    card('Per day', (counted.length ? total / counted.length : 0).toFixed(1), 'h', 'tracked on average') +
+    card('Complete days', complete, '', 'of ' + counted.length + ' so far') +
     card(
       'Mood',
       moods.length ? signalText(Number((moods.reduce((a, d) => a + d.mood, 0) / moods.length).toFixed(1))) : '—',
@@ -572,8 +574,9 @@ function bindReview() {
 }
 // A summary card drawn on a canvas: title, total, the week bar and top activities.
 async function exportReviewPNG() {
+  // As on the page: without the days a tag leaves out (final audit 2026-12-05, DT-02).
   const { dates, days } = reviewWeek(),
-    counts = reviewCounts(days),
+    counts = reviewCounts(Core.withoutExcluded(state, days)),
     rows = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
   const total = rows.length ? [...counts.values()].reduce((n, h) => n + h, 0) : 0;
   const W = 1200,

@@ -68,7 +68,9 @@
     const clock = minutes => Core.clockText(minutes);
     const nowSlot = Math.floor((now.getHours() * 60 + now.getMinutes()) / 30);
     const tagNames = new Map((s.dayTags || []).map(t => [t.id, t.name]));
-    const tagsOf = (day, date = day?.date) => Core.dayTagIds(s, day, date).map(id => tagNames.get(id));
+    // None while Day tags is switched off, as on every page (final audit 2026-12-05, SP-3).
+    const tagsOn = s.preferences?.beta?.features?.dayTags !== false;
+    const tagsOf = (day, date = day?.date) => (tagsOn ? Core.dayTagIds(s, day, date).map(id => tagNames.get(id)) : []);
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const partial = start =>
       historyFrom && historyFrom > start ? ` (from ${dayLabel(historyFrom)} only: older days were still loading)` : '';
@@ -146,10 +148,32 @@
       return weekStart;
     };
     const so = { day: 'Today', week: 'This week', month: 'This month', year: 'This year' };
+    const periodEnd = period => {
+      const d = dateOf(today);
+      if (period === 'day') return today;
+      if (period === 'month') return keyOf(new Date(d.getFullYear(), d.getMonth() + 1, 0));
+      if (period === 'year') return `${d.getFullYear()}-12-31`;
+      return addDays(weekStart, 6);
+    };
+    // Days a tag takes off goals shrink the target by their share of the period, as the
+    // sidebar's Goals tile does (final audit 2026-12-05, DT-06): it said 86% where the app said met.
+    const goalOff = Core.excludedDates(s, 'goals');
     const goalLine = (label, hours, period, pick) => {
-      const start = periodStart(period);
+      const start = periodStart(period),
+        end = periodEnd(period);
       const done = sum(tally(Core.withoutExcluded(s, inRange(start, today), 'goals'), Core, now, pick));
-      return `- ${label}: ${hoursText(hours)} a ${period}. ${so[period] || 'This week'} so far: ${hoursText(done)} (${Math.round((done / hours) * 100)}%)${partial(start)}.`;
+      let length = 0,
+        off = 0;
+      for (let date = start; date <= end; date = addDays(date, 1)) {
+        length++;
+        if (goalOff.has(date)) off++;
+      }
+      const target = (hours * Math.max(0, length - off)) / (length || 1);
+      const shrunk = off
+        ? ` (${hoursText(Math.round(target * 10) / 10)} with ${off} day${off === 1 ? '' : 's'} off by a tag)`
+        : '';
+      const pct = target ? Math.round((done / target) * 100) : 100;
+      return `- ${label}: ${hoursText(hours)} a ${period}${shrunk}. ${so[period] || 'This week'} so far: ${hoursText(done)} (${pct}%)${partial(start)}.`;
     };
     const goals = [
       ...(s.goals?.groupTargets || [])
@@ -163,7 +187,12 @@
         .map(({ g, spec }) => goalLine(name(g.code), spec.hours, spec.period, c => c === g.code)),
     ];
     if (goals.length)
-      lines.push('## Goals', "Days a tag leaves out, or gives goals the day off, don't count.", ...goals, '');
+      lines.push(
+        '## Goals',
+        "Days a tag leaves out, or gives goals the day off, don't count, and the goal shrinks to match (the hours in brackets).",
+        ...goals,
+        '',
+      );
 
     lines.push('## Last 14 days');
     for (let n = 0; n < 14; n++) {

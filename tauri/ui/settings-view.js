@@ -530,9 +530,10 @@ function activityGoalRows(counts, days) {
           '"></span>' +
           esc(c.name) +
           '<small> · ' +
-          g.hours +
+          // What the goal asks for ("40 h a month"), not its stored weekly share (DT-08).
+          Core.goalSpec(g).hours +
           ' h a ' +
-          (g.period === 'day' ? 'day' : 'week') +
+          Core.goalSpec(g).period +
           '</small></span><span class="goal-figures"><strong>' +
           actual.toFixed(1) +
           '</strong> of ' +
