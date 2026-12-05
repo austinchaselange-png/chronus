@@ -14,9 +14,12 @@ pub const SLOT_COUNT: usize = 48;
 /// The page starts with recent days only, so it opens fast; the older days follow
 /// a moment later (`store_load_history`). Recent means from the first day of the
 /// previous month, which always covers the current week and month.
-pub fn load_from(today: chrono::NaiveDate) -> String {
-    use chrono::Datelike;
-    let (year, month) = if today.month() == 1 { (today.year() - 1, 12) } else { (today.year(), today.month() - 1) };
+pub fn load_from(today: crate::time::Date) -> String {
+    let (year, month) = if today.month() == 1 {
+        (i32::from(today.year()) - 1, 12)
+    } else {
+        (i32::from(today.year()), i32::from(today.month()) - 1)
+    };
     format!("{year:04}-{month:02}-01")
 }
 
@@ -57,6 +60,34 @@ pub fn fill_missing_days(stored: &Value, payload: &mut Value) {
     days.sort_by(|a, b| day_date(a).cmp(day_date(b)));
 }
 
+/// Nothing in it: null, false, "", or a list or object of only those. A number (a mood of 0,
+/// say) is something.
+fn is_blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bool(b) => !b,
+        Value::String(s) => s.is_empty(),
+        Value::Array(items) => items.iter().all(is_blank),
+        Value::Object(map) => map.values().all(is_blank),
+        Value::Number(_) => false,
+    }
+}
+
+/// Removes the days after `today` that hold nothing (every field but the date is blank) and
+/// returns how many went. The page adds empty days ahead of today as it needs them (the
+/// Timeline 40 days, Range up to a year), and saving them made the tracker mostly padding
+/// (audit 2026-11-27, B-03). A missing day reads as an empty one everywhere, so nothing changes.
+pub fn drop_empty_days_after(payload: &mut Value, today: &str) -> usize {
+    let Some(Value::Array(days)) = payload.get_mut("days") else { return 0 };
+    let before = days.len();
+    days.retain(|day| {
+        let Value::Object(map) = day else { return true };
+        let future = matches!(map.get("date"), Some(Value::String(date)) if date.as_str() > today);
+        !(future && map.iter().all(|(key, value)| key == "date" || is_blank(value)))
+    });
+    before - days.len()
+}
+
 fn valid_color(value: &Value) -> bool {
     let s = js_string(value);
     s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
@@ -74,7 +105,7 @@ pub fn valid_date(value: Option<&Value>) -> bool {
     }
     let (y, m, d) =
         (s[0..4].parse::<i32>().unwrap(), s[5..7].parse::<u32>().unwrap(), s[8..10].parse::<u32>().unwrap());
-    chrono::NaiveDate::from_ymd_opt(y, m, d).is_some()
+    crate::time::ymd_valid(y, m, d)
 }
 
 fn valid_time(value: &Value) -> bool {
@@ -177,6 +208,10 @@ pub struct Validation {
     pub summary: Summary,
 }
 
+/// The most entries a day's tag list may hold: 30 tags (core.js), each as "id" or "-id", with
+/// room to spare.
+const MAX_DAY_TAG_ENTRIES: usize = 64;
+
 pub fn validate_payload(payload: &Value) -> Validation {
     let mut errors: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
@@ -252,6 +287,21 @@ pub fn validate_payload(payload: &Value) -> Validation {
         }
     }
 
+    // Day tag definitions (1.2): each needs an id; a tag's name and colour are only text.
+    match root.get("dayTags") {
+        None => {}
+        Some(Value::Array(tags)) => {
+            for (i, tag) in tags.iter().enumerate() {
+                if !tag.get("id").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s.len() <= 64) {
+                    errors.push(format!("Day tag {} has no valid id.", i + 1));
+                }
+                if matches!(tag.get("color"), Some(v) if !valid_color(v)) {
+                    errors.push(format!("Day tag {} has an invalid color.", i + 1));
+                }
+            }
+        }
+        Some(_) => errors.push("The day tag list is invalid.".into()),
+    }
     let mut dates: HashSet<String> = HashSet::new();
     for (day_index, day) in days.into_iter().flatten().enumerate() {
         let date = day.get("date");
@@ -280,6 +330,17 @@ pub fn validate_payload(payload: &Value) -> Validation {
                 Some(Value::Array(_)) => {}
                 Some(_) => errors.push(format!("{label} has an invalid {key} list.")),
             }
+        }
+        // Day tags (1.2): a short list of tag ids, such as ["sick"], and "-id" for a tag repeating
+        // on that weekday which the day turned off (1.2.1). The page allows 30 tags with ids of
+        // up to 64 characters, so a day can hold 30 entries of up to 65; 20 and 64 refused every
+        // save of a tracker with a day tagged 21 times (final audit 2026-12-05, F-06).
+        match day_map.get("tags") {
+            None => {}
+            Some(Value::Array(tags))
+                if tags.len() <= MAX_DAY_TAG_ENTRIES
+                    && tags.iter().all(|t| t.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 65)) => {}
+            Some(_) => errors.push(format!("{label} has an invalid tag list.")),
         }
         let list = |key: &str| match day_map.get(key) {
             Some(Value::Array(items)) => items.as_slice(),
@@ -797,7 +858,7 @@ pub struct RevisionTime<'a> {
 }
 
 pub fn parse_timestamp_ms(value: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(value).ok().map(|d| d.timestamp_millis())
+    crate::time::parse_rfc3339(value).map(|t| t.as_millisecond())
 }
 
 /// `retainedRevisionIds`: everything from the last hour, then the newest point
@@ -884,11 +945,61 @@ pub fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Renames `from` over `to` and returns only once the rename itself is on disk. A plain
+/// `fs::rename` isn't flushed on Windows, so a power cut seconds after a save could bring
+/// back the previous file (audit 2026-11-27, B-05). MOVEFILE_WRITE_THROUGH waits for it.
+#[cfg(windows)]
+pub fn rename_durable(from: &Path, to: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (from_w, to_w) = (wide(from), wide(to));
+    // SAFETY: two NUL-terminated wide strings that live for the call.
+    let ok = unsafe { MoveFileExW(from_w.as_ptr(), to_w.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(())
+}
+
+/// [`rename_durable`] elsewhere: rename, then flush the folder that holds the name.
+#[cfg(not(windows))]
+pub fn rename_durable(from: &Path, to: &Path) -> Result<(), String> {
+    fs::rename(from, to).map_err(|e| e.to_string())?;
+    if let Some(dir) = to.parent() {
+        fs::File::open(dir).and_then(|d| d.sync_all()).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Removes `<name>.tmp-*` files in `dir` older than `max_age`: temp files a write cut short
+/// left behind. Folder sync writes its temp file inside the synced folder, where Drive for
+/// desktop could upload it and nothing else would remove it (audit 2026-11-27, B-08).
+pub fn remove_stale_temps(dir: &Path, name: &str, max_age: std::time::Duration) -> usize {
+    let prefix = format!("{name}.tmp-");
+    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    let now = std::time::SystemTime::now();
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(|f| f.starts_with(&prefix)))
+        .filter(|entry| {
+            entry
+                .metadata()
+                .ok()
+                .filter(|m| m.is_file())
+                .and_then(|m| m.modified().ok())
+                .and_then(|modified| now.duration_since(modified).ok())
+                .is_some_and(|age| age >= max_age)
+        })
+        .filter(|entry| fs::remove_file(entry.path()).is_ok())
+        .count()
+}
+
 /// Writes a file so a crash or power cut leaves either the old file or the new
 /// one, never a half-written file: a unique temp file, flushed to disk, then renamed.
 pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let temporary = temp_path(path);
-    let result = write_durable(&temporary, bytes).and_then(|_| fs::rename(&temporary, path).map_err(|e| e.to_string()));
+    let result = write_durable(&temporary, bytes).and_then(|_| rename_durable(&temporary, path));
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
     }
@@ -944,15 +1055,32 @@ pub struct WriteResult {
 }
 
 pub fn now_iso() -> String {
-    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+    crate::time::now_iso()
+}
+
+/// The tracker as Chronus writes it: compact, as `JSON.stringify` writes it (audit
+/// 2026-11-27, B-03). Pretty-printing put each of a day's 192 values on its own line and
+/// made the file 2.6 times bigger. Exports and conflict copies stay pretty, for people to read.
+pub fn compact_bytes(value: &Value) -> Vec<u8> {
+    let mut text = jsjson::stringify(value);
+    text.push('\n');
+    text.into_bytes()
 }
 
 /// Validates, writes to a temporary file, verifies the bytes on disk, renames
-/// over the target and verifies again.
+/// over the target and verifies again. The tracker itself is written compact.
 pub fn atomic_write_verified(path: &Path, payload: &Value) -> Result<WriteResult, String> {
+    write_verified(path, compact_bytes(payload))
+}
+
+/// [`atomic_write_verified`], pretty-printed: for exports and kept copies people may open.
+pub fn atomic_write_verified_pretty(path: &Path, payload: &Value) -> Result<WriteResult, String> {
+    write_verified(path, pretty_bytes(payload))
+}
+
+fn write_verified(path: &Path, bytes: Vec<u8>) -> Result<WriteResult, String> {
     // Validated once, on the bytes that will be written (a JSON round trip of a valid
     // tracker is the same tracker, so checking the payload first as well only cost time).
-    let bytes = pretty_bytes(payload);
     let reparsed: Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("Serialized tracker data failed validation: {e}"))?;
     let serialized_validation = validate_payload(&reparsed);
@@ -969,7 +1097,7 @@ pub fn atomic_write_verified(path: &Path, payload: &Value) -> Result<WriteResult
         if jsjson::sha256_hex(&fs::read(&temporary).map_err(|e| e.to_string())?) != expected {
             return Err("Temporary tracker verification failed.".into());
         }
-        fs::rename(&temporary, path).map_err(|e| e.to_string())?;
+        rename_durable(&temporary, path)?;
         if jsjson::sha256_hex(&fs::read(path).map_err(|e| e.to_string())?) != expected {
             return Err("Saved tracker did not match the verified temporary file.".into());
         }
@@ -1024,8 +1152,8 @@ mod load_window_tests {
         json!({ "days": dates.iter().map(|d| json!({ "date": d, "slots": [code] })).collect::<Vec<_>>() })
     }
 
-    fn date(s: &str) -> chrono::NaiveDate {
-        chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    fn date(s: &str) -> crate::time::Date {
+        crate::time::parse_ymd(s).unwrap()
     }
 
     #[test]
@@ -1154,5 +1282,140 @@ mod secondary_change_tests {
         let c = compare_payloads(&days(Some("R"), 4), &days(None, 4));
         assert_eq!(c.secondary_removed, 8);
         assert!(!c.requires_confirmation);
+    }
+}
+
+#[cfg(test)]
+mod empty_day_tests {
+    use super::*;
+
+    fn day(date: &str) -> Value {
+        json!({ "date": date, "slots": vec![Value::Null; 48], "secondarySlots": vec![Value::Null; 48], "notes": vec![Value::Null; 48], "planned": vec![false; 48], "mood": null, "energy": null, "legacyMood": null })
+    }
+
+    fn dates(payload: &Value) -> Vec<&str> {
+        payload["days"].as_array().unwrap().iter().map(|d| d["date"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn only_empty_days_after_today_are_dropped() {
+        let mut planned = day("2026-12-03");
+        planned["planned"][20] = json!(true);
+        planned["slots"][20] = json!("S");
+        let mut neutral = day("2026-12-04");
+        neutral["mood"] = json!(0);
+        let mut unknown = day("2026-12-05");
+        unknown["futureField"] = json!("kept");
+        let mut blank_note = day("2026-12-06");
+        blank_note["notes"][3] = json!("");
+        blank_note["withSlots"] = json!(vec![Value::Null; 48]);
+        let mut payload = json!({ "days": [day("2026-11-20"), day("2026-11-28"), day("2026-11-29"), day("2026-12-01"), planned, neutral, unknown, blank_note, day("2027-10-24")] });
+        assert_eq!(drop_empty_days_after(&mut payload, "2026-11-28"), 4);
+        assert_eq!(
+            dates(&payload),
+            ["2026-11-20", "2026-11-28", "2026-12-03", "2026-12-04", "2026-12-05"],
+            "past and today's empty days stay; a plan, a mood of 0 or an unknown field keeps a day"
+        );
+    }
+
+    #[test]
+    fn dropping_the_padding_is_not_a_change() {
+        // The first save after updating removes the padding: it must not ask for confirmation
+        // or count as a bulk edit (which would protect a recovery point).
+        let categories = json!([{ "code": "S", "name": "Sleep", "group": "Sleep", "color": "#1155cc" }]);
+        let mut logged = day("2026-11-27");
+        logged["slots"][4] = json!("S");
+        let padded: Vec<Value> = std::iter::once(logged)
+            .chain((1..=300).map(|i| day(&format!("2027-{:02}-{:02}", 1 + i / 28 % 12, 1 + i % 28))))
+            .collect();
+        let before = json!({ "schemaVersion": 7, "categories": categories, "days": padded });
+        let mut after = before.clone();
+        assert!(drop_empty_days_after(&mut after, "2026-11-28") > 250);
+        let c = compare_payloads(&before, &after);
+        assert_eq!((c.changed_values, c.affected_dates, c.requires_confirmation), (0, 0, false));
+        assert!(validate_payload(&after).valid);
+    }
+
+    #[test]
+    fn the_tracker_is_written_compact_and_exports_stay_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = json!({ "schemaVersion": 7, "categories": [], "days": [day("2026-11-27")] });
+        let tracker = dir.path().join("time-tracker.json");
+        let export = dir.path().join("export.json");
+        atomic_write_verified(&tracker, &payload).unwrap();
+        atomic_write_verified_pretty(&export, &payload).unwrap();
+        let (compact, pretty) = (fs::read(&tracker).unwrap(), fs::read(&export).unwrap());
+        assert_eq!(compact, compact_bytes(&payload));
+        assert_eq!(compact.iter().filter(|b| **b == b'\n').count(), 1, "one line");
+        assert!(compact.len() * 2 < pretty.len());
+        let parsed: Value = serde_json::from_slice(&compact).unwrap();
+        assert_eq!(parsed, payload);
+    }
+}
+
+#[cfg(test)]
+mod durable_file_tests {
+    use super::*;
+
+    #[test]
+    fn a_durable_rename_replaces_the_file() {
+        // B-05: the rename itself is flushed (MoveFileExW with MOVEFILE_WRITE_THROUGH).
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("new.json"), dir.path().join("tracker.json"));
+        fs::write(&to, b"old").unwrap();
+        fs::write(&from, b"new").unwrap();
+        rename_durable(&from, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"new");
+        assert!(!from.exists());
+        assert!(rename_durable(&from, &to).is_err(), "a missing source is an error, not a panic");
+    }
+
+    #[test]
+    fn stale_temp_files_go_and_everything_else_stays() {
+        // B-08: a push cut short leaves chronus-tracker.json.tmp-* in the synced folder.
+        let dir = tempfile::tempdir().unwrap();
+        let name = "chronus-tracker.json";
+        for file in
+            [name, "chronus-tracker.json.tmp-1-a", "chronus-tracker.json.tmp-2-b", "notes.txt", "other.json.tmp-3-c"]
+        {
+            fs::write(dir.path().join(file), b"x").unwrap();
+        }
+        assert_eq!(remove_stale_temps(dir.path(), name, std::time::Duration::from_secs(3600)), 0, "too new");
+        assert_eq!(remove_stale_temps(dir.path(), name, std::time::Duration::ZERO), 2);
+        let mut left: Vec<String> =
+            fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["chronus-tracker.json", "notes.txt", "other.json.tmp-3-c"]);
+    }
+}
+
+#[cfg(test)]
+mod day_tag_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tracker_with_tags(tags: Value) -> Value {
+        json!({
+            "schemaVersion": 7,
+            "categories": [{ "code": "W", "name": "Work", "group": "Work", "color": "#336699", "active": true }],
+            "days": [{ "date": "2026-12-05", "slots": [], "tags": tags }],
+        })
+    }
+
+    // Final audit 2026-12-05, F-06: the page allows 30 day tags and writes "-id" for a repeating
+    // tag a day turned off, but a day with more than 20 entries, or a 64-character id's "-id",
+    // made every save fail.
+    #[test]
+    fn a_day_can_hold_every_tag_the_page_allows() {
+        let all: Vec<String> = (0..30).map(|n| format!("t{n:063}")).collect();
+        assert_eq!(all[0].len(), 64);
+        let with_minus: Vec<String> = all.iter().map(|id| format!("-{id}")).collect();
+        assert!(validate_payload(&tracker_with_tags(json!(all))).errors.is_empty());
+        assert!(validate_payload(&tracker_with_tags(json!(with_minus))).errors.is_empty());
+        // Still refused: something that isn't a short list of short ids.
+        let too_many: Vec<String> = (0..65).map(|n| format!("t{n}")).collect();
+        for bad in [json!(too_many), json!(["x".repeat(66)]), json!([""]), json!([3]), json!("sick")] {
+            assert!(!validate_payload(&tracker_with_tags(bad.clone())).errors.is_empty(), "{bad}");
+        }
     }
 }

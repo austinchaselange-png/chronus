@@ -190,7 +190,11 @@ impl Engine {
         self.cache.journal_recent(limit)
     }
 
-    pub fn due_reminders(&self, after: chrono::NaiveDateTime, until: chrono::NaiveDateTime) -> Vec<model::DueReminder> {
+    pub fn due_reminders(
+        &self,
+        after: things_cloud::dates::DateTime,
+        until: things_cloud::dates::DateTime,
+    ) -> Vec<model::DueReminder> {
         model::due_reminders(&self.state, after, until)
     }
 
@@ -442,13 +446,12 @@ fn field_label(key: &str) -> String {
 mod tests {
     use super::*;
     use crate::cache::Cache;
-    use chrono::NaiveDate;
     use serde_json::json;
     use things_cloud::fake::{FailMode, FakeCloud};
     use things_cloud::id;
 
     fn ctx() -> Ctx {
-        Ctx { today: NaiveDate::from_ymd_opt(2026, 2, 10).unwrap(), now: things_cloud::dates::now_ts() }
+        Ctx { today: things_cloud::dates::ymd(2026, 2, 10).unwrap(), now: things_cloud::dates::now_ts() }
     }
 
     const WRITES: WritePolicy = WritePolicy { writes: true, destructive: false };

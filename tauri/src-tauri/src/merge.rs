@@ -8,8 +8,12 @@
 //! cell changed differently on both sides is a conflict, and then nothing is
 //! merged (the caller falls back to asking which tracker to keep).
 //!
-//! Activities, goals and upcoming events merge per item the same way; preferences
-//! merge per key and a preference changed on both sides keeps this computer's.
+//! Activities, upcoming events, projects, recurring blocks and day tags merge per item (by
+//! code or id) the same way, and a day's tags as a set. Settings merge per key, all the way
+//! down: preferences (with the Beta rules inside them), goals (each target on its own) and
+//! calendar rules (as a set), so a limit added on one computer and an app rule added on the
+//! other both survive (audit 2026-12-01, C-03). A setting changed differently on both sides
+//! keeps this computer's, and is listed in `kept_local` for the log.
 
 use crate::integrity::{validate_payload, SLOT_COUNT};
 use serde_json::{Map, Value};
@@ -17,12 +21,32 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const CELL_FIELDS: [&str; 7] = ["slots", "secondarySlots", "notes", "planned", "plan", "projects", "withSlots"];
 const DAY_SCALARS: [&str; 3] = ["mood", "energy", "legacyMood"];
+/// Lists of tracker items with an identity of their own, merged item by item. A conflict here
+/// is real data changed on both sides, so it is asked about like a cell.
+/// Preferences that change with nearly every edit (the recent activities): both sides changing
+/// them is normal, so keeping this computer's isn't worth a log line (audit 2026-12-01 #2, D-12).
+const QUIET_SETTINGS: [&str; 4] = [
+    "preferences.recentActivities",
+    "preferences.recentCombinations",
+    "preferences.lastAssignment",
+    "preferences.lastActivity",
+];
+const KEYED_LISTS: [(&str, &str, &str); 5] = [
+    ("categories", "code", "activity"),
+    ("events", "id", "event"),
+    ("projects", "id", "project"),
+    ("recurring", "id", "recurring block"),
+    ("dayTags", "id", "day tag"),
+];
 
 #[derive(Debug, Default)]
 pub struct Merged {
     pub payload: Value,
     /// Cells and items that changed differently on both sides ("2026-11-03 14:00", "activity 4b").
     pub conflicts: Vec<String>,
+    /// Settings changed differently on both sides, where this computer's was kept
+    /// ("preferences.accent", "goals.activityTargets W/week").
+    pub kept_local: Vec<String>,
     /// How many values came from the other side.
     pub from_remote: usize,
     pub from_local: usize,
@@ -141,6 +165,21 @@ fn merge_day(
             Pick::Conflict => out.conflicts.push(format!("{date} {key}")),
         }
     }
+    // Day tags (sick, travel, …): a set, so a tag added on each side keeps both.
+    fn tags(d: Option<&Value>) -> &Value {
+        d.and_then(|d| d.get("tags")).unwrap_or(null())
+    }
+    if [base, local, remote].iter().any(|d| !tags(*d).is_null()) {
+        let merged = merge_set(tags(base), tags(local), tags(remote));
+        if !same_list(&merged, tags(local)) {
+            out.from_remote += 1;
+        }
+        if merged.as_array().is_some_and(Vec::is_empty) {
+            day.remove("tags");
+        } else {
+            day.insert("tags".into(), merged);
+        }
+    }
     // A secondary activity needs a primary one, different from it.
     let slots: Vec<Value> = day.get("slots").and_then(Value::as_array).cloned().unwrap_or_default();
     if let Some(Value::Array(secondary)) = day.get_mut("secondarySlots") {
@@ -163,20 +202,111 @@ fn merge_day(
     Value::Object(day)
 }
 
-/// Merges a list of objects keyed by `key` (activities by code, events by id).
-fn merge_keyed(
+/// Two lists hold the same items in the same order (an absent list is an empty one).
+fn same_list(a: &Value, b: &Value) -> bool {
+    let items = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    items(a) == items(b)
+}
+
+/// Three-way merge of a list whose items are known only by their content (calendar rules,
+/// Beta rules, a day's tags): what one side added is added, what one side removed while the
+/// other kept it goes. This computer's order first, then what only the other side added.
+fn merge_set(base: &Value, local: &Value, remote: &Value) -> Value {
+    let items = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let key = crate::jsjson::stringify;
+    let (b, l, r) = (items(base), items(local), items(remote));
+    let in_base: BTreeSet<String> = b.iter().map(key).collect();
+    let in_local: BTreeSet<String> = l.iter().map(key).collect();
+    let in_remote: BTreeSet<String> = r.iter().map(key).collect();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in &l {
+        let k = key(item);
+        let removed_there = in_base.contains(&k) && !in_remote.contains(&k);
+        if !removed_there && seen.insert(k) {
+            out.push(item.clone());
+        }
+    }
+    for item in &r {
+        let k = key(item);
+        if !in_base.contains(&k) && !in_local.contains(&k) && seen.insert(k) {
+            out.push(item.clone());
+        }
+    }
+    Value::Array(out)
+}
+
+/// Settings, merged per key all the way down: objects key by key, goal targets one by one,
+/// rule lists as sets, anything else as one value. A value both sides changed differently
+/// keeps this computer's and is noted in `kept_local`.
+fn merge_settings(path: &str, base: &Value, local: &Value, remote: &Value, out: &mut Merged) -> Value {
+    let leaf = path.rsplit('.').next().unwrap_or(path);
+    if matches!(leaf, "appRules" | "limitRules" | "calendarRules") {
+        let merged = merge_set(base, local, remote);
+        if !same_list(&merged, local) {
+            out.from_remote += 1;
+        }
+        return merged;
+    }
+    if matches!(leaf, "activityTargets" | "groupTargets") {
+        let key_of = |item: &Value| -> Option<String> {
+            if leaf == "groupTargets" {
+                return item.get("group").map(crate::jsjson::js_string);
+            }
+            let period = item.get("every").or_else(|| item.get("period")).and_then(Value::as_str).unwrap_or("week");
+            item.get("code").map(|c| format!("{}/{period}", crate::jsjson::js_string(c)))
+        };
+        let label = format!("{path} ");
+        return merge_items(&label, &key_of, Some(base), Some(local), Some(remote), true, out)
+            .unwrap_or(Value::Array(vec![]));
+    }
+    if let (Some(l), Some(r)) = (local.as_object(), remote.as_object()) {
+        let empty = Map::new();
+        let b = base.as_object().unwrap_or(&empty);
+        let mut merged = Map::new();
+        let keys: Vec<&String> = l.keys().chain(r.keys().filter(|k| !l.contains_key(*k))).collect();
+        for k in keys {
+            let (bv, lv, rv) = (b.get(k).unwrap_or(null()), l.get(k).unwrap_or(null()), r.get(k).unwrap_or(null()));
+            let value = merge_settings(&format!("{path}.{k}"), bv, lv, rv, out);
+            // Gone on one side and untouched on the other: gone.
+            let dropped = value.is_null() && (!l.contains_key(k) || !r.contains_key(k));
+            if !dropped {
+                merged.insert(k.clone(), value);
+            }
+        }
+        return Value::Object(merged);
+    }
+    match pick(base, local, remote) {
+        Pick::Local => local.clone(),
+        Pick::Remote => {
+            out.from_remote += 1;
+            remote.clone()
+        }
+        Pick::Conflict => {
+            if !QUIET_SETTINGS.contains(&path) {
+                out.kept_local.push(path.to_string());
+            }
+            local.clone()
+        }
+    }
+}
+
+/// Merges a list of objects by the key `key_of` gives each (activities by code, events by
+/// id). `settings`: a both-sides change keeps this computer's item instead of a conflict.
+fn merge_items(
     name: &str,
-    key: &str,
+    key_of: &dyn Fn(&Value) -> Option<String>,
     base: Option<&Value>,
     local: Option<&Value>,
     remote: Option<&Value>,
+    settings: bool,
     out: &mut Merged,
 ) -> Option<Value> {
     let index = |v: Option<&Value>| -> Vec<(String, Value)> {
         v.and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|item| item.get(key).map(|k| (crate::jsjson::js_string(k), item.clone())))
+            .filter_map(|item| key_of(item).map(|k| (k, item.clone())))
             .collect()
     };
     let (b, l, r) = (index(base), index(local), index(remote));
@@ -198,6 +328,10 @@ fn merge_keyed(
                 out.from_remote += 1;
                 rv
             }
+            Pick::Conflict if settings => {
+                out.kept_local.push(format!("{name}{k}"));
+                lv
+            }
             Pick::Conflict => {
                 out.conflicts.push(format!("{name} {k}"));
                 lv
@@ -207,7 +341,7 @@ fn merge_keyed(
             merged.push(chosen);
         }
     }
-    if local.is_none() && remote.is_none() {
+    if local.is_none_or(Value::is_null) && remote.is_none_or(Value::is_null) {
         return None;
     }
     Some(Value::Array(merged))
@@ -259,6 +393,16 @@ fn codes_logged(base: &Value, side: &Value) -> BTreeSet<String> {
     out
 }
 
+/// "kept this computer's preferences.accent, goals.groupTargets Sleep (and 3 more)", or None.
+pub fn kept_local_note(merged: &Merged) -> Option<String> {
+    let first: Vec<&str> = merged.kept_local.iter().take(3).map(String::as_str).collect();
+    let more = merged.kept_local.len().saturating_sub(first.len());
+    (!first.is_empty()).then(|| {
+        let tail = if more > 0 { format!(" (and {more} more)") } else { String::new() };
+        format!("changed on both sides, kept this computer's: {}{tail}", first.join(", "))
+    })
+}
+
 pub fn three_way(base: &Value, local: &Value, remote: &Value) -> Merged {
     let mut out = Merged::default();
     // One side renamed, removed or swapped an activity code while the other logged time
@@ -290,48 +434,30 @@ pub fn three_way(base: &Value, local: &Value, remote: &Value) -> Merged {
         .collect();
     root.insert("days".into(), Value::Array(days));
 
-    // Activities and events, per item.
-    for (field, key) in [("categories", "code"), ("events", "id")] {
-        if let Some(v) = merge_keyed(
-            if field == "categories" { "activity" } else { "event" },
-            key,
-            b.get(field),
-            l.get(field),
-            r.get(field),
-            &mut out,
-        ) {
+    // Activities, events, projects, recurring blocks and day tags, per item.
+    for (field, key, label) in KEYED_LISTS {
+        let key_of = |item: &Value| item.get(key).map(crate::jsjson::js_string);
+        if let Some(v) = merge_items(label, &key_of, b.get(field), l.get(field), r.get(field), false, &mut out) {
             root.insert(field.into(), v);
         }
     }
 
-    // Preferences: per key; both changed keeps this computer's (they are about this screen).
-    let empty_map = Map::new();
-    let prefs = |m: &Map<String, Value>| {
-        m.get("preferences").and_then(Value::as_object).cloned().unwrap_or_else(|| empty_map.clone())
-    };
-    let (bp, lp, rp) = (prefs(&b), prefs(&l), prefs(&r));
-    let mut merged_prefs = lp.clone();
-    for (k, rv) in &rp {
-        let bv = bp.get(k).unwrap_or(null());
-        let lv = lp.get(k).unwrap_or(null());
-        if same(lv, bv) && !same(rv, bv) {
-            merged_prefs.insert(k.clone(), rv.clone());
-            out.from_remote += 1;
+    // Settings: per key all the way down (C-03). Both sides changed one value: this computer's.
+    for field in ["preferences", "goals", "calendarRules"] {
+        let (bv, lv, rv) =
+            (b.get(field).unwrap_or(null()), l.get(field).unwrap_or(null()), r.get(field).unwrap_or(null()));
+        if lv.is_null() && rv.is_null() {
+            continue;
         }
+        let merged = merge_settings(field, bv, lv, rv, &mut out);
+        root.insert(field.into(), merged);
     }
-    // A preference the other side removed (and this side left alone) goes too.
-    for (k, bv) in &bp {
-        if !rp.contains_key(k) && lp.get(k).is_some_and(|lv| same(lv, bv)) {
-            merged_prefs.remove(k);
-            out.from_remote += 1;
-        }
-    }
-    root.insert("preferences".into(), Value::Object(merged_prefs));
 
-    // Everything else at the top (goals, calendar rules, projects, …): as a whole.
+    // Everything else at the top: as a whole.
     let keys: BTreeSet<String> = l.keys().chain(r.keys()).cloned().collect();
+    let handled = ["days", "preferences", "goals", "calendarRules", "updatedAt", "_chrono"];
     for k in keys {
-        if matches!(k.as_str(), "days" | "categories" | "events" | "preferences" | "updatedAt" | "_chrono") {
+        if handled.contains(&k.as_str()) || KEYED_LISTS.iter().any(|(field, _, _)| *field == k) {
             continue;
         }
         let (bv, lv, rv) = (b.get(&k).unwrap_or(null()), l.get(&k).unwrap_or(null()), r.get(&k).unwrap_or(null()));
@@ -519,5 +645,89 @@ mod tests {
         renamed["categories"][0]["code"] = json!("S2");
         let m = three_way(&base, &renamed, &local);
         assert!(!m.conflicts.is_empty());
+    }
+
+    #[test]
+    fn settings_changed_on_both_computers_all_survive() {
+        // C-03: a limit added on one computer and an app rule on the other used to lose one of
+        // them, silently: preferences.beta was one value, and both changed kept this computer's.
+        let mut base = tracker(json!([day("2026-11-01", &[])]));
+        base["preferences"]["beta"] = json!({ "limits": true, "limitRules": [{ "target": "group:Life", "hours": 8, "period": "week" }], "appRules": [] });
+        base["goals"] =
+            json!({ "activityTargets": [{ "code": "W", "hours": 20, "period": "week" }], "groupTargets": [] });
+        base["calendarRules"] = json!([{ "match": "Standup", "code": "W" }]);
+        let mut local = base.clone();
+        local["preferences"]["beta"]["appRules"] = json!([{ "match": "Code.exe", "code": "W" }]);
+        local["goals"]["activityTargets"][0]["hours"] = json!(25);
+        local["calendarRules"] = json!([{ "match": "Standup", "code": "W" }, { "match": "Gym", "code": "S" }]);
+        let mut remote = base.clone();
+        remote["preferences"]["beta"]["limitRules"] = json!([{ "target": "group:Life", "hours": 8, "period": "week" }, { "target": "code:S", "hours": 1, "period": "day" }]);
+        remote["preferences"]["beta"]["nlQuickLog"] = json!(true);
+        remote["goals"]["activityTargets"] =
+            json!([{ "code": "W", "hours": 20, "period": "week" }, { "code": "S", "hours": 56, "period": "week" }]);
+        remote["calendarRules"] = json!([]);
+
+        let m = three_way(&base, &local, &remote);
+        assert!(m.conflicts.is_empty(), "{:?}", m.conflicts);
+        assert!(m.kept_local.is_empty(), "{:?}", m.kept_local);
+        let beta = &m.payload["preferences"]["beta"];
+        assert_eq!(beta["appRules"], json!([{ "match": "Code.exe", "code": "W" }]), "this computer's rule");
+        assert_eq!(beta["limitRules"].as_array().unwrap().len(), 2, "the other computer's limit");
+        assert_eq!(beta["nlQuickLog"], json!(true));
+        assert_eq!(
+            m.payload["goals"]["activityTargets"],
+            json!([{ "code": "W", "hours": 25, "period": "week" }, { "code": "S", "hours": 56, "period": "week" }])
+        );
+        // The other side removed Standup; this side added Gym.
+        assert_eq!(m.payload["calendarRules"], json!([{ "match": "Gym", "code": "S" }]));
+        assert!(validate_payload(&m.payload).valid);
+    }
+
+    #[test]
+    fn a_setting_changed_differently_on_both_keeps_this_computers_and_says_so() {
+        let base = tracker(json!([day("2026-11-01", &[])]));
+        let mut local = base.clone();
+        local["preferences"]["accent"] = json!("#ff0000");
+        let mut remote = base.clone();
+        remote["preferences"]["accent"] = json!("#00ff00");
+        remote["preferences"]["weekStartsOn"] = json!("sunday");
+        let m = three_way(&base, &local, &remote);
+        assert!(m.conflicts.is_empty());
+        assert_eq!(m.payload["preferences"]["accent"], json!("#ff0000"));
+        assert_eq!(m.payload["preferences"]["weekStartsOn"], json!("sunday"));
+        assert_eq!(m.kept_local, vec!["preferences.accent".to_string()]);
+        assert!(kept_local_note(&m).unwrap().contains("preferences.accent"));
+        // A preference removed on one side and untouched on the other goes.
+        let mut removed = base.clone();
+        removed["preferences"].as_object_mut().unwrap().remove("accent");
+        let m = three_way(&base, &base, &removed);
+        assert!(m.payload["preferences"].get("accent").is_none());
+    }
+
+    #[test]
+    fn projects_recurring_blocks_and_day_tags_merge_per_item() {
+        let mut base = tracker(json!([day("2026-11-01", &[])]));
+        base["projects"] = json!([{ "id": "p1", "name": "Thesis", "color": "#0a84ff" }]);
+        base["recurring"] = json!([]);
+        base["dayTags"] = json!([{ "id": "sick", "name": "Sick", "color": "#ff375f", "exclude": true }]);
+        let mut local = base.clone();
+        local["projects"][0]["name"] = json!("Thesis (final)");
+        local["recurring"] = json!([{ "id": "r1", "code": "W", "days": [1], "from": 18, "to": 20 }]);
+        local["days"][0]["tags"] = json!(["sick"]);
+        let mut remote = base.clone();
+        remote["projects"] = json!([{ "id": "p1", "name": "Thesis", "color": "#0a84ff" }, { "id": "p2", "name": "Move", "color": "#30d158" }]);
+        remote["dayTags"] = json!([{ "id": "sick", "name": "Sick", "color": "#ff375f", "exclude": true }, { "id": "travel", "name": "Travel", "color": "#64d2ff", "exclude": false }]);
+        remote["days"][0]["tags"] = json!(["travel"]);
+        let m = three_way(&base, &local, &remote);
+        assert!(m.conflicts.is_empty(), "{:?}", m.conflicts);
+        assert_eq!(m.payload["projects"].as_array().unwrap().len(), 2);
+        assert_eq!(m.payload["projects"][0]["name"], json!("Thesis (final)"));
+        assert_eq!(m.payload["recurring"].as_array().unwrap().len(), 1);
+        assert_eq!(m.payload["dayTags"].as_array().unwrap().len(), 2);
+        assert_eq!(m.payload["days"][0]["tags"], json!(["sick", "travel"]), "a tag from each side");
+        // The same project renamed differently on both sides is a real conflict.
+        let mut other = base.clone();
+        other["projects"][0]["name"] = json!("Dissertation");
+        assert!(!three_way(&base, &local, &other).conflicts.is_empty());
     }
 }

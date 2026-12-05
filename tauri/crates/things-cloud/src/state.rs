@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::NaiveDate;
+use crate::dates::Date;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -83,13 +83,13 @@ pub struct Task {
     pub status: Status,
     pub start: Start,
     /// `sr`: scheduled start date.
-    pub start_date: Option<NaiveDate>,
+    pub start_date: Option<Date>,
     /// `tir`: date the item shows in Today; advances for recurring instances.
-    pub today_date: Option<NaiveDate>,
+    pub today_date: Option<Date>,
     /// `sb`: 1 = This Evening.
     pub start_bucket: i64,
-    pub deadline: Option<NaiveDate>,
-    pub reminder_date: Option<NaiveDate>,
+    pub deadline: Option<Date>,
+    pub reminder_date: Option<Date>,
     /// `ato`: reminder time as seconds after local midnight.
     pub alarm_offset: Option<i64>,
     pub created: Option<f64>,
@@ -115,7 +115,7 @@ impl Task {
     }
 
     /// The date the visible occurrence is scheduled for (`tir`, else `sr`).
-    pub fn effective_start_date(&self) -> Option<NaiveDate> {
+    pub fn effective_start_date(&self) -> Option<Date> {
         self.today_date.or(self.start_date)
     }
 }
@@ -267,7 +267,7 @@ fn as_bool(v: &Value) -> bool {
     v.as_bool().unwrap_or_else(|| v.as_i64() == Some(1))
 }
 
-fn as_date(v: &Value) -> Option<NaiveDate> {
+fn as_date(v: &Value) -> Option<Date> {
     v.as_f64().and_then(dates::wire_to_date)
 }
 

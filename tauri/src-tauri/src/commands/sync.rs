@@ -100,6 +100,72 @@ pub async fn folder_sync_open_conflicts(folder: FolderState<'_>) -> Res<String> 
     Ok(platform::open_path(&path).err().unwrap_or_default())
 }
 
+// ---------- Sync health and encrypted copies (1.2) ----------
+
+/// Settings › Sync and the sidebar: whether this computer's tracker has a copy off this PC,
+/// through Google Drive or the sync folder, and when that was last confirmed.
+#[tauri::command]
+pub async fn sync_health(app: Shared<'_>, folder: FolderState<'_>) -> Res<Value> {
+    let app = app.inner().clone();
+    let folder = Arc::clone(folder.inner());
+    blocking(move || {
+        let local = lock_repo(&app.repo).current_hash()?;
+        Ok(json!({
+            "hasTracker": local.is_some(),
+            "drive": app.drive().health(local.as_deref()),
+            "folder": folder.health(local.as_deref()),
+            "unsyncedSince": app.unsynced_since(),
+        }))
+    })
+    .await
+}
+
+pub(crate) type CryptoState<'a> = tauri::State<'a, Arc<sync_crypto::SyncCrypto>>;
+
+/// Lines waiting in the sync folder's inbox.txt (logging from a phone, 1.2.1).
+#[tauri::command]
+pub async fn inbox_read(folder: FolderState<'_>) -> Res<Value> {
+    let folder = Arc::clone(folder.inner());
+    blocking(move || Ok(folder.inbox_read())).await
+}
+
+/// Removes lines that were logged or discarded from inbox.txt.
+#[tauri::command]
+pub async fn inbox_remove(folder: FolderState<'_>, lines: Vec<String>) -> Res<usize> {
+    let folder = Arc::clone(folder.inner());
+    blocking(move || folder.inbox_remove(&lines).map_err(Into::into)).await
+}
+
+#[tauri::command]
+pub async fn sync_encryption_status(crypto: CryptoState<'_>) -> Res<Value> {
+    Ok(crypto.status())
+}
+
+/// Sets the sync passphrase (or with none, forgets it) and turns encryption on or off. A new
+/// passphrase must open the copy already in the sync folder, if that one is sealed.
+#[tauri::command]
+pub async fn sync_encryption_set(
+    crypto: CryptoState<'_>,
+    folder: FolderState<'_>,
+    passphrase: Option<String>,
+    enabled: bool,
+) -> Res<Value> {
+    let (crypto, folder) = (Arc::clone(crypto.inner()), Arc::clone(folder.inner()));
+    blocking(move || {
+        let passphrase = passphrase.filter(|p| !p.is_empty());
+        if let Some(candidate) = &passphrase {
+            let trial = sync_crypto::SyncCrypto::disabled();
+            trial.set(Some(candidate.clone()), false)?;
+            folder.check_passphrase(&trial).map_err(|_| {
+                "That passphrase doesn’t open the copy in your sync folder. Use the one you set on your other PC."
+                    .to_string()
+            })?;
+        }
+        crypto.set(passphrase, enabled).map_err(Into::into)
+    })
+    .await
+}
+
 // ---------- Active-app suggestions (Beta) ----------
 
 #[tauri::command]
@@ -151,15 +217,26 @@ impl drive::Host for DriveHost {
         }
     }
     fn advance_generation(&self) -> u64 {
-        self.app.generation.fetch_add(1, Ordering::SeqCst) + 1
+        self.app.replaced(match self.remote {
+            SyncRemote::GoogleDrive => ReplacedBy::GoogleDrive,
+            SyncRemote::Folder => ReplacedBy::SyncFolder,
+        })
     }
     fn on_applied(&self, generation: u64) {
-        let _ = self.handle.emit("drive:applied", json!({ "generation": generation }));
+        // The page names the source in its message (B-07).
+        let source = match self.remote {
+            SyncRemote::GoogleDrive => "drive",
+            SyncRemote::Folder => "folder",
+        };
+        let _ = self.handle.emit("drive:applied", json!({ "generation": generation, "source": source }));
     }
     fn on_status(&self, status: Value) {
         let _ = self.handle.emit("drive:status", status);
     }
     fn log(&self, message: &str) {
         self.app.log(message);
+    }
+    fn on_synced(&self) {
+        self.app.mark_synced();
     }
 }

@@ -15,7 +15,8 @@ cli = ["http", "dep:rpassword"]
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+# Dates (chrono is unmaintained: Chronus audit 2026-11-27, B-12).
+jiff = { version = "1", features = ["serde"] }
 log = "0.4"
 getrandom = "0.3"
 sha1 = "0.10"

@@ -4,7 +4,7 @@ use crate::*;
 
 /// Today's date where the person is, for export file names.
 pub(crate) fn today_local() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
+    crate::time::today_local().to_string()
 }
 
 #[tauri::command]
@@ -29,7 +29,7 @@ pub async fn file_export(handle: AppHandle, app: Shared<'_>, payload: Value) -> 
             dialog = dialog.set_parent(&window);
         }
         let Some(path) = dialog.save_file() else { return Ok(json!({ "canceled": true })) };
-        integrity::atomic_write_verified(&path, &payload)?;
+        integrity::atomic_write_verified_pretty(&path, &payload)?;
         Ok(json!({ "canceled": false, "filePath": path.to_string_lossy() }))
     })
     .await

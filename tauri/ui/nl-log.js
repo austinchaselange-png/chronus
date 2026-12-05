@@ -50,6 +50,10 @@
     'tonight',
     'today',
     'yesterday',
+    'tomorrow',
+    'tmrw',
+    'tmr',
+    'next',
     'h',
     'hr',
     'hrs',
@@ -91,6 +95,80 @@
     if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
     return w;
   }
+  /** A word's stem, and the stem with an "e" back on: "driving" → driv, drive (to meet "drove"). */
+  function forms(word) {
+    const s = stem(word);
+    return s === word.toLowerCase() || s.endsWith('e') ? [s] : [s, s + 'e'];
+  }
+
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const MONTH =
+    '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+  /** A real calendar date as a key, or null ("feb 30" isn't one). */
+  function dateKey(y, m, d) {
+    const date = new Date(y, m - 1, d, 12);
+    return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d ? key(date) : null;
+  }
+  /** "Dec 3" with no year: the one nearest today. */
+  function nearest(m, d, today) {
+    const year = Number(today.slice(0, 4)),
+      at = k => new Date(`${k}T12:00:00`).getTime();
+    return (
+      [year - 1, year, year + 1]
+        .map(y => dateKey(y, m, d))
+        .filter(Boolean)
+        .sort((a, b) => Math.abs(at(a) - at(today)) - Math.abs(at(b) - at(today)))[0] || null
+    );
+  }
+  /** Whether this PC writes the day before the month (3/12 for 3 December). */
+  function dayFirst() {
+    try {
+      const parts = new Intl.DateTimeFormat(undefined).formatToParts(new Date(2026, 11, 3));
+      return parts.findIndex(p => p.type === 'day') < parts.findIndex(p => p.type === 'month');
+    } catch {
+      return false;
+    }
+  }
+  /**
+   * A date written out: "2026-12-03", "12/3", "12/3/26", "Dec 3", "3rd of December". A slash
+   * date follows this PC's order, day first where it writes the day first (audit 2026-12-01
+   * #2, D-09).
+   */
+  function explicitDate(text, today, dmy = dayFirst()) {
+    let m = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(text);
+    if (m) return { date: dateKey(+m[1], +m[2], +m[3]), match: m[0] };
+    m = /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?\b/.exec(text);
+    if (m) {
+      const y = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : null;
+      const [month, day] = dmy ? [+m[2], +m[1]] : [+m[1], +m[2]];
+      return { date: y ? dateKey(y, month, day) : nearest(month, day, today), match: m[0] };
+    }
+    // The number after a month is its day unless it reads as a time: "may 3 9-11" is a date,
+    // "may 3pm" isn't.
+    const notTime = '(?!\\s*(?:[-–—:]|a\\.?m\\b|p\\.?m\\b|[ap]\\b|h\\b|hrs?\\b|min))';
+    m = new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b${notTime}`).exec(text);
+    if (m) return { date: nearest(MONTHS.indexOf(m[1].slice(0, 3)) + 1, +m[2], today), match: m[0] };
+    m = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}\\b`).exec(text);
+    if (m) return { date: nearest(MONTHS.indexOf(m[2].slice(0, 3)) + 1, +m[1], today), match: m[0] };
+    return null;
+  }
+  const DAY_FORMS = [['sun'], ['mon'], ['tue', 'tues'], ['wed', 'weds'], ['thu', 'thur', 'thurs'], ['fri'], ['sat']];
+  /**
+   * A weekday in the text, with any "next", "this", "last" or "on" before it. "Sat" and "sun"
+   * are everyday words too ("sat in traffic"), so on their own they count only before a time
+   * ("sat 9-11 gym").
+   */
+  function weekdayIn(text) {
+    for (let dn = 0; dn < 7; dn++) {
+      const names = [DAY_NAMES[dn], ...DAY_FORMS[dn]].join('|');
+      const m = new RegExp(`(?:\\b(next|this|last|on)\\s+)?\\b(${names})\\b\\.?`).exec(text);
+      if (!m) continue;
+      const beforeTime = /^\s*\d/.test(text.slice(m.index + m[0].length));
+      if ((m[2] === 'sat' || m[2] === 'sun') && !m[1] && !beforeTime) continue;
+      return { dn, which: m[1] || null, match: m[0] };
+    }
+    return null;
+  }
 
   /** The activity that `text` names best, or null. */
   function matchActivity(text, categories) {
@@ -102,21 +180,21 @@
     const words = raw.split(/\s+/).filter(w => !FILLER.has(w));
     if (!words.length) return null;
     const phrase = words.join(' '),
-      stems = words.map(stem);
+      stems = words.map(stem),
+      wordForms = words.map(forms);
     let best = null;
     for (const c of categories) {
       const name = String(c.name || '').toLowerCase(),
         code = String(c.code).toLowerCase();
-      const nameStems = name
-        .split(/[\s/&+-]+/)
-        .filter(Boolean)
-        .map(stem);
+      const nameWords = name.split(/[\s/&+-]+/).filter(Boolean),
+        nameStems = nameWords.map(stem),
+        nameForms = new Set(nameWords.flatMap(forms));
       let score = 0;
       if (words.includes(code) && !/^\d+$/.test(code)) score = 100;
       if (phrase === name) score = Math.max(score, 95);
       else if (name.startsWith(phrase) && phrase.length >= 3) score = Math.max(score, 85);
       else if (phrase.includes(name) && name.length >= 3) score = Math.max(score, 80);
-      const overlap = stems.filter(s => nameStems.includes(s)).length;
+      const overlap = wordForms.filter(f => f.some(s => nameForms.has(s))).length;
       if (overlap) score = Math.max(score, 50 + (40 * overlap) / Math.max(nameStems.length, stems.length));
       if (!score && stems.some(s => s.length >= 3 && nameStems.some(n => n.startsWith(s) || s.startsWith(n))))
         score = 45;
@@ -142,15 +220,29 @@
 
   function parseSegment(segment, ctx) {
     let text = ` ${segment.toLowerCase()} `.replace(/\bnoon\b/g, ' 12pm ').replace(/\bmidnight\b/g, ' 12am ');
-    // Day
+    // Day: yesterday, today, tomorrow, a date ("Dec 3", "12/3") or a weekday. A weekday on its
+    // own is the last one (logging what happened); "next" and "this" look ahead, for planning.
     let date = null;
     if (/\byesterday\b/.test(text)) date = addDays(ctx.today, -1);
+    else if (/\b(?:tomorrow|tmrw|tmr)\b/.test(text)) date = addDays(ctx.today, 1);
     else if (/\btoday\b|\btonight\b/.test(text)) date = ctx.today;
     else {
-      const dn = DAY_NAMES.findIndex(n => new RegExp(`\\b(${n}|${n.slice(0, 3)})\\b`).test(text));
-      if (dn >= 0) {
-        const todayIdx = new Date(`${ctx.today}T12:00:00`).getDay();
-        date = addDays(ctx.today, -((todayIdx - dn + 7) % 7));
+      const written = explicitDate(text, ctx.today, ctx.dayFirst);
+      const named = written ? null : weekdayIn(text);
+      if (written) {
+        if (!written.date) return { error: `“${segment.trim()}” has a date that doesn’t exist.` };
+        date = written.date;
+        text = text.replace(written.match, ' ');
+      } else if (named) {
+        const todayIdx = new Date(`${ctx.today}T12:00:00`).getDay(),
+          ahead = (named.dn - todayIdx + 7) % 7;
+        date =
+          named.which === 'next'
+            ? addDays(ctx.today, ahead || 7)
+            : named.which === 'this'
+              ? addDays(ctx.today, ahead)
+              : addDays(ctx.today, -((todayIdx - named.dn + 7) % 7));
+        text = text.replace(named.match, ' ');
       }
     }
     // Duration
@@ -297,6 +389,7 @@
     const full = {
       categories: (ctx.categories || []).filter(c => c.code !== 'X' && c.active !== false),
       today: ctx.today || key(now),
+      dayFirst: typeof ctx.dayFirst === 'boolean' ? ctx.dayFirst : dayFirst(),
       nowMinutes: now.getHours() * 60 + now.getMinutes(),
     };
     const entries = [],
@@ -311,7 +404,7 @@
     return { entries, errors, looksLikeTimes: entries.length > 0 || errors.length > 0 };
   }
 
-  const api = { parse, matchActivity, stem };
+  const api = { parse, matchActivity, stem, explicitDate, dayFirst };
   root.ChronoNL = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
@@ -326,7 +419,9 @@
   const clock = m => {
     const mm = ((m % 1440) + 1440) % 1440,
       h = Math.floor(mm / 60);
-    return `${h % 12 || 12}:${pad(mm % 60)} ${h < 12 ? 'AM' : 'PM'}`;
+    return window.TimeTrackerCore
+      ? window.TimeTrackerCore.clockText(h * 60 + (mm % 60))
+      : `${h % 12 || 12}:${pad(mm % 60)} ${h < 12 ? 'AM' : 'PM'}`;
   };
   let current = null;
 
@@ -369,15 +464,19 @@
     search.insertAdjacentHTML('afterend', `<div class="ql-nl" role="status">${rows}${errors}${hint}</div>`);
   }
 
-  function apply() {
-    if (!current?.entries.length) return false;
+  /**
+   * Logs parsed entries as one undoable edit (times after now are planned) and returns the
+   * cells that changed, or null when none of their days is in the tracker. Quick log, the
+   * phone inbox and command-line logging all log through this (1.2.1).
+   */
+  function applyEntries(entries, label = 'Quick log') {
     const nowKey = localDateKey(),
       nowSlot = new Date().getHours() * 2 + Math.floor(new Date().getMinutes() / 30);
-    for (const e of current.entries)
+    for (const e of entries)
       for (const c of e.cells)
         if (typeof ensureDaysThrough === 'function' && c.date > nowKey) ensureDaysThrough(c.date);
     const plan = new Map();
-    for (const e of current.entries)
+    for (const e of entries)
       for (const c of e.cells)
         plan.set(`${c.date}|${c.index}`, {
           code: e.code,
@@ -385,12 +484,9 @@
           planned: c.date > nowKey || (c.date === nowKey && c.index > nowSlot),
         });
     const keys = [...plan.keys()].filter(k => dayByDate(k.split('|')[0]));
-    if (!keys.length) {
-      toast('Those days aren’t in your tracker');
-      return true;
-    }
+    if (!keys.length) return null;
     const changes = performEdit({
-      label: 'Quick log',
+      label,
       affectedKeys: keys,
       apply: items => {
         for (const { key: k, day, index } of items) {
@@ -402,13 +498,24 @@
         }
       },
     });
-    for (const e of current.entries) Core.updateRecent?.(state, e.code);
+    for (const e of entries) Core.updateRecent?.(state, e.code);
+    if (typeof render === 'function') render();
+    return changes;
+  }
+
+  function apply() {
+    if (!current?.entries.length) return false;
+    const changes = applyEntries(current.entries);
+    if (!changes) {
+      toast('Those days aren’t in your tracker');
+      return true;
+    }
     toast(
       `Logged ${current.entries.map(e => (e.with ? `${e.name} with ${withNameOf(e.with)}` : e.name)).join(', ')} (${changes.length / 2} h)`,
     );
-    if (typeof render === 'function') render();
     return true;
   }
+  root.ChronoNL.applyEntries = applyEntries;
 
   document.addEventListener('input', e => {
     const search = e.target.closest?.('.ql-modal .ql-search');
@@ -446,7 +553,7 @@
     typeof settingsRow === 'function'
       ? settingsRow(
           'Plain-English quick log',
-          'In the quick-log box (Ctrl+Alt+L), type “2–4pm study, 4:30 gym 1h, slept 11–7”. Chronus shows what it understood; Enter logs it all as one edit. Future times are planned.',
+          'In the quick-log box (Ctrl+Alt+L), type “2–4pm study, 4:30 gym 1h, slept 11–7” or plan ahead with “tomorrow 9–11 gym”, “next Mon 9–5 work” or “Dec 3 2–4pm study”. Chronus shows what it understood; Enter logs it all as one edit. Future times are planned.',
           `<input class="switch" type="checkbox" id="beta-nl" ${state.preferences.beta?.nlQuickLog ? 'checked' : ''}>`,
         )
       : '';

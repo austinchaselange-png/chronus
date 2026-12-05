@@ -13,13 +13,33 @@ shows you where the time went. Your data stays on your PC in one file that's nev
   code or click it in the list. Split a cell between two activities, or add a note to any
   half hour.
 - **See where the time went.** Month and Range grids, an Overview, a Weekly Review with
-  week-over-week changes, and Insights. Insights shows when in the day each activity
-  happens, and which of your days go with better mood or energy. It only reports a pattern
-  that passes a significance check.
-- **Plan ahead.** Upcoming events with countdowns, recurring blocks and weekly goals.
-- **Optional extras.** Google Drive or folder sync with a three-way merge, a read-only
-  Google Calendar panel, and Beta features such as plain-English quick log ("9-5 work,
-  6-8 dinner, slept 11-7").
+  changes from the period before and from the same period last year, and Insights.
+  Insights shows when in the day each activity happens, and which of your days go with
+  better mood or energy. It only reports a pattern that passes a significance check.
+- **Day tags.** Tag what kind of day it was: Workday, Rest day, Vacation, Sick, Travel or
+  your own (right-click any half-hour), or have a tag repeat on weekdays. Each tag says how
+  its days count: as usual, with goals and streaks taking the day off, or left out of
+  averages too. Insights compares your mood on tagged days with the rest. Set them up in
+  Settings › Activities.
+- **Plan ahead.** Upcoming events with countdowns, recurring blocks, and goals per day,
+  week, month or year.
+- **Do it from the keyboard.** Ctrl+K finds pages, notes and events, and runs actions: log
+  an activity now, go to a date ("dec 3", "yesterday"), start the focus timer, export,
+  sync. Reminders have buttons that log the empty hours without opening Chronus, with the
+  activity your apps point to first.
+- **Log from anywhere.** Your phone adds lines to `inbox.txt` in the sync folder ("2-4pm
+  study"), and Chronus offers them for logging. `Chrono.exe --log "2-4pm study"` logs from
+  scripts, Stream Deck or AutoHotkey. After the PC slept overnight, Chronus offers that
+  time as Sleep.
+- **See how it's going.** Weekly Review shows whether each goal was met in each of its last
+  12 periods; Overview can show only the days with one tag; Settings › About shows how the
+  last shutdowns and syncs went.
+- **Switch any of it off.** Each newer feature has its own switch in Settings › Beta › New
+  features.
+- **Optional extras.** Google Drive or folder sync with a three-way merge and optional
+  encryption, a read-only Google Calendar panel, a 12- or 24-hour clock, in-app updates,
+  and Beta features such as plain-English quick log ("9-5 work, slept 11-7",
+  "tomorrow 9-11 gym").
 
 | Overview | Insights |
 |---|---|
@@ -32,26 +52,40 @@ shows you where the time went. Your data stays on your PC in one file that's nev
 Chronus is built so that the one file holding your history is never lost or half-written.
 
 - **Atomic, verified saves.** Every save writes a temp file, flushes it to disk, renames it
-  over the tracker and reads it back to check it. Killed with `taskkill /F` at eight
-  different moments during a save, the file was whole every time and every edit shown as
-  saved was on disk ([evidence](docs/audits/V1-RELEASE-CHECKLIST.md#1-data-safety)).
+  over the tracker with a write-through rename (so a power cut can't bring back the older
+  file) and reads it back to check it. Killed with `taskkill /F` at eight different
+  moments during a save, the file was whole every time and every edit shown as saved was
+  on disk ([evidence](docs/audits/V1-RELEASE-CHECKLIST.md#1-data-safety)).
 - **A damaged file is never overwritten.** If the tracker can't be read, Chronus says so
   and leaves the file exactly as it is.
 - **No stale overwrites.** Each save carries the generation it was based on. A save made
   before a sync brought in newer data is refused instead of undoing it.
 - **Recovery points.** A checksummed copy is taken before imports, restores and activity
-  changes. Clean-up never deletes the last good copy.
+  changes. Each is stored compressed (`.json.gz`, about a hundredth of the tracker's size).
+  Clean-up never deletes the last good copy.
 - **Failed saves retry.** If Windows signs out or shuts down, pending edits are saved
   before the app exits.
+- **You know when the off-PC copy is behind.** Settings › Sync says whether your latest
+  changes are in Google Drive or the sync folder. If they have been only on this PC for a
+  day, the sidebar and a Windows notification say so.
 
 ## Privacy
 
 - No telemetry, analytics or ads.
 - The tracker is `%APPDATA%\Chrono\time-tracker.json`, with recovery points in
   `backups\` next to it.
-- Chronus only goes online when you connect an integration: Google Drive or Calendar
-  (Google's servers) or the Things panel (Things Cloud).
-- Sign-ins are encrypted with Windows DPAPI for your user account.
+- Chronus goes online only for what you turn on: Google Drive or Calendar (Google's
+  servers), the Things panel (Things Cloud), and the daily update check (the update
+  address in Settings › About › Updates, where it can be switched off).
+- **Encrypted sync copies.** With a passphrase (Settings › Sync), the copy in Google Drive or
+  the sync folder is encrypted (Argon2id and XChaCha20-Poly1305). Google and anyone with
+  the folder see only encrypted data. This PC's own files are not encrypted.
+- Sign-ins are encrypted with Windows DPAPI for your user account. That protects them from
+  other Windows users and from a copy of the files taken off this PC, not from programs
+  you run yourself. The Things panel stores your Things Cloud password itself this way,
+  because Things Cloud has no sign-in tokens.
+- Things Cloud has no public API. The Things panel uses the protocol Things for Mac uses
+  and presents itself as that app, so Cultured Code could block it or flag the account.
 - Disconnecting an integration removes its sign-in from this PC. For Google, Chronus also
   asks Google to revoke its access.
 
@@ -75,11 +109,15 @@ flowchart LR
   time. It opens on recent days and loads older history in the background, so start-up
   stays near 1.5 s with five years of data.
 - **Tests:**
-  - 123 JavaScript unit tests and 146 Rust tests, plus ESLint, Prettier, rustfmt and clippy
+  - 177 JavaScript unit tests and 180 Rust tests, plus ESLint, Prettier, rustfmt, clippy,
+    `npm audit` and `cargo audit` (failing on unmaintained crates too)
   - a headless smoke test that visits every page and Settings tab in both themes and checks
     accessible names and Windows High Contrast
-  - end-to-end checks that drive the real app with mouse and keyboard and simulate a
-    Windows sign-out
+  - end-to-end checks that drive the real app with mouse and keyboard, simulate a
+    Windows sign-out, and hand `Chrono.exe --log` and `--things` to a running copy as a
+    ChatGPT dot does
+  - the clock run forward across New Year and both 2027 clock changes, and an hour-long
+    soak run of a release build
 
 | Path | What it is |
 |---|---|
@@ -113,11 +151,13 @@ checks and how releases are made, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Status
 
-**1.1.2** (November 2026) is the current release, used daily by its author. It is not yet
-ready for public distribution: the installer is unsigned, and Google sync needs your own
-Google OAuth client, published (in "Testing", Google ends its sign-ins after 7 days). See
-the [release checklist](docs/audits/V1-RELEASE-CHECKLIST.md) and the
-[latest audit](docs/audits/chronus-full-audit-2026-11-24.md).
+**1.2.2** (December 2026), on the `chronus-1.2` branch, is a bug-fix release from the
+[final audit](docs/audits/chronus-final-audit-2026-12-05.md), with a sturdier link for a
+ChatGPT dot and Ctrl+M to hide Chronus to the tray. 1.2.1 is the release in daily use by its
+author. For running it without a developer, see the [owner's guide](docs/OWNER-GUIDE.md). Chronus is not yet ready for public
+distribution: the installer is unsigned, Google sync needs your own Google OAuth client,
+published (in "Testing", Google ends its sign-ins after 7 days), and in-app updates need
+a public releases repository (`build-installer.ps1 -Publish` fills it). See the [release checklist](docs/audits/V1-RELEASE-CHECKLIST.md).
 
 ## Licence
 

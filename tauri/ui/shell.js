@@ -150,7 +150,7 @@
     const m = Math.round((((h % 24) + 24) % 24) * 60),
       hh = Math.floor(m / 60) % 24,
       mm = m % 60;
-    return `${hh % 12 || 12}:${String(mm).padStart(2, '0')}${hh < 12 ? 'a' : 'p'}`;
+    return Core.clockText(hh * 60 + mm, { short: true });
   };
   // The main sleep of the night that starts on `date`: the longest run of sleep cells
   // (at least 2 h) between noon that day and noon the next. Hours are measured from
@@ -234,7 +234,7 @@
       ['month', 'This month', 'The month so far as one colour bar.', '#5e5ce6'],
       ['sleep', 'Last night', 'Last night’s sleep and the week of nights before it.', '#64d2ff'],
       ['streak', 'Streak', 'Complete days in a row, with the last two weeks as dots.', '#ff9f0a'],
-      ['goals', 'Weekly goals', 'Progress on your weekly goal groups.', '#bf5af2'],
+      ['goals', 'Goals', 'Progress on your goals for today, this week, month or year.', '#bf5af2'],
       ['things', 'Things', 'What’s left in your Things Today list. Click to open the Things panel.', '#0a84ff'],
       ['macro', 'MacroTrack', 'Calories left today and your protein, fat and carbs. Click to log food.', '#30d158'],
     ],
@@ -300,11 +300,18 @@
     const weekDays = realizedDays.filter(d => d.date >= start && d.date <= today);
     const daysBefore = Math.round((new Date(`${today}T12:00:00`) - new Date(`${start}T12:00:00`)) / 86400000);
     const weekElapsed = daysBefore * 24 + elapsedToday;
+    // Days a tag leaves out (sick, travel…) neither break a streak nor count toward it (1.2).
+    // …and days a tag gives goals and streaks off (a rest day, 1.2.1).
+    const excluded = Core.excludedDates ? Core.excludedDates(s, 'goals') : new Set();
     let streak = 0;
     const cursor = new Date(`${today}T12:00:00`);
     if (!(byDate.get(today) && Core.completion(byDate.get(today)).ratio === 1)) cursor.setDate(cursor.getDate() - 1);
     for (;;) {
       const key = Core.localDateKey(cursor);
+      if (excluded.has(key)) {
+        cursor.setDate(cursor.getDate() - 1);
+        continue;
+      }
       const day = key === today ? byDate.get(key) : historicalByDate.get(key);
       if (!day || Core.completion(day).ratio !== 1) break;
       streak++;
@@ -371,7 +378,11 @@
             next = i;
             break;
           }
-        const nowLabel = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+        const nowLabel = now.toLocaleTimeString(undefined, {
+          hour: 'numeric',
+          minute: '2-digit',
+          ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+        });
         const runHours = current ? elapsedToday - from / 2 : 0;
         return `
       <button type="button" class="sg-block sg-now" data-go="tracker" title="Open the timeline">
@@ -436,6 +447,7 @@
         for (let n = 60; n >= 0; n--) {
           const date = addDays(today, -n),
             day = date === today ? byDate.get(date) : historicalByDate.get(date);
+          if (excluded.has(date)) continue;
           run = day && Core.completion(day).ratio === 1 ? run + 1 : 0;
           best = Math.max(best, run);
         }
@@ -446,8 +458,11 @@
           prevDate = null;
         for (const d of [...(state.days || [])].sort((x, y) => (x.date < y.date ? -1 : 1))) {
           if (d.date > today) break;
+          if (excluded.has(d.date)) continue;
           const ok = Core.completion(d).ratio === 1;
-          r2 = ok ? (prevDate && addDays(prevDate, 1) === d.date ? r2 + 1 : 1) : 0;
+          let after = prevDate && addDays(prevDate, 1);
+          while (after && excluded.has(after)) after = addDays(after, 1);
+          r2 = ok ? (prevDate && after === d.date ? r2 + 1 : 1) : 0;
           prevDate = ok ? d.date : null;
           ever = Math.max(ever, r2);
         }
@@ -518,14 +533,47 @@
       </button>`;
       },
       goals: () => {
-        const targets = (s.goals?.groupTargets || []).filter(g => g.weeklyHours > 0);
+        const goalHours = g => Number(g.hours ?? g.weeklyHours) || 0;
+        const targets = (s.goals?.groupTargets || []).filter(g => goalHours(g) > 0);
         const actGoals = (s.goals?.activityTargets || []).filter(g => g.hours > 0 && categories.get(g.code));
-        const byGroup = new Map();
-        for (const d of weekDays)
-          for (const code of loggedSlots(d)) {
+        // Each goal counts its own period so far: today, this week, month or year (1.2). Days
+        // a tag leaves out count for nothing and take their share off the target.
+        const spans = new Map();
+        const span = period => {
+          if (spans.has(period)) return spans.get(period);
+          const y = Number(today.slice(0, 4)),
+            m = Number(today.slice(5, 7));
+          const [from, to] =
+            period === 'day'
+              ? [today, today]
+              : period === 'month'
+                ? [`${today.slice(0, 8)}01`, Core.localDateKey(new Date(y, m, 0, 12))]
+                : period === 'year'
+                  ? [`${y}-01-01`, `${y}-12-31`]
+                  : [start, addDays(start, 6)];
+          const length = Math.round((new Date(`${to}T12:00:00`) - new Date(`${from}T12:00:00`)) / 86400000) + 1;
+          const days =
+            from >= firstNeeded
+              ? realizedDays.filter(d => d.date >= from && d.date <= today)
+              : Core.realizedDays(
+                  s.days.filter(d => d.date >= from && d.date <= today),
+                  now,
+                );
+          // By date: a tag repeating on a weekday covers days with no row yet.
+          const left = Array.from({ length }, (_, i) => addDays(from, i)).filter(date => excluded.has(date)).length;
+          const codes = days.filter(d => !excluded.has(d.date)).flatMap(d => loggedSlots(d));
+          const byGroup = new Map();
+          for (const code of codes) {
             const g = catOf(code)?.group;
             if (g) byGroup.set(g, (byGroup.get(g) || 0) + 0.5);
           }
+          const out = { codes, byGroup, share: Math.max(0, (length - left) / length) };
+          spans.set(period, out);
+          return out;
+        };
+        const when = { day: ' today', week: '', month: ' this month', year: ' this year' };
+        const groupGot = g => span(g.period || 'week').byGroup.get(g.group) || 0,
+          groupTarget = g => goalHours(g) * span(g.period || 'week').share;
         const colorOfGroup = g =>
           (typeof groupColor === 'function' ? groupColor(g) : null) ||
           (s.categories || []).find(c => c.group === g && c.active && c.code !== 'X')?.color ||
@@ -533,24 +581,26 @@
         const rows = targets
           .slice(0, 4)
           .map(g => {
-            const got = byGroup.get(g.group) || 0,
-              f = Math.min(1, got / g.weeklyHours);
-            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(g.group)}</span><b>${hours(got)} / ${hours(g.weeklyHours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOfGroup(g.group))}"></i></div></div>`;
+            const got = groupGot(g),
+              target = groupTarget(g),
+              f = target ? Math.min(1, got / target) : 1;
+            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(g.group)}${when[g.period || 'week']}</span><b>${hours(got)} / ${hours(target)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOfGroup(g.group))}"></i></div></div>`;
           })
           .join('');
-        const todayCodes = loggedSlots(byDate.get(today)),
-          weekCodes = weekDays.flatMap(d => loggedSlots(d));
         const actRows = actGoals
           .slice(0, 4)
           .map(g => {
-            const got = (g.period === 'day' ? todayCodes : weekCodes).filter(c => c === g.code).length / 2,
-              f = Math.min(1, got / g.hours);
-            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(nameOf(g.code))}${g.period === 'day' ? ' today' : ''}</span><b>${hours(got)} / ${hours(g.hours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOf(g.code))}"></i></div></div>`;
+            const spec = Core.goalSpec(g),
+              { codes, share } = span(spec.period),
+              got = codes.filter(c => c === g.code).length / 2,
+              target = spec.hours * share,
+              f = target ? Math.min(1, got / target) : 1;
+            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(nameOf(g.code))}${when[Core.goalSpec(g).period]}</span><b>${hours(got)} / ${hours(target)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOf(g.code))}"></i></div></div>`;
           })
           .join('');
         return `
       <button type="button" class="sg-block sg-goals" data-go="dashboard" title="Open Overview">
-        <div class="sg-head"><span>Weekly goals</span><span>${targets.length ? `${targets.filter(g => (byGroup.get(g.group) || 0) >= g.weeklyHours).length} of ${targets.length} met` : ''}</span></div>
+        <div class="sg-head"><span>Goals</span><span>${targets.length ? `${targets.filter(g => groupGot(g) >= groupTarget(g)).length} of ${targets.length} met` : ''}</span></div>
         ${rows + actRows || '<div class="sg-empty">Set goals in Settings › Goals.</div>'}
       </button>`;
       },
@@ -920,7 +970,11 @@
       }
       pill.style.left = left;
       pill.textContent = now
-        .toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+        .toLocaleTimeString(undefined, {
+          hour: 'numeric',
+          minute: '2-digit',
+          ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+        })
         .replace(/\s?([AP])M$/i, (_, p) => p.toLowerCase());
       // An hour label the pill would cover (e.g. "Noon" around midday) steps aside.
       const box = pill.getBoundingClientRect();

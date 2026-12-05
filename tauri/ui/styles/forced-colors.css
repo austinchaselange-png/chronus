@@ -21,6 +21,13 @@
     forced-color-adjust: none;
   }
 
+  /* Colour pickers in Settings: their colour comes from --swatch, so the rule above doesn't
+     see it, and the circle disappeared (final audit 2026-12-05, SP-7). */
+  .color-well {
+    forced-color-adjust: none;
+    border: 1px solid ButtonText;
+  }
+
   /* Content cards are drawn with a box-shadow, which forced colours removes:
      give Insights, Notes and Upcoming cards a real outline. */
   body[data-page='analysis'] .page > .panel,

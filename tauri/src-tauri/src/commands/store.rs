@@ -31,7 +31,7 @@ pub async fn store_load(app: Shared<'_>) -> Res<Option<Value>> {
 }
 
 pub(crate) fn load_from_today() -> String {
-    integrity::load_from(chrono::Local::now().date_naive())
+    integrity::load_from(crate::time::today_local())
 }
 
 #[tauri::command]
@@ -149,6 +149,9 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
     {
         // An import is a whole tracker and replaces the history too.
         let import = metadata.get("source").and_then(Value::as_str) == Some("import");
+        // The page's last save as Windows signs out or shuts down: nobody can answer a
+        // question, and Rust takes it as the page's answer itself (audit 2026-12-01, C-01).
+        let session_end = jsjson::truthy(metadata.get("sessionEnd"));
         let mut payload = payload;
         // One look at the stored tracker (by reference, no copy) fills in the days the
         // page doesn't hold and measures the change.
@@ -158,6 +161,8 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
             if let (false, Some(stored)) = (import, current) {
                 fill_missing_days(stored, &mut payload);
             }
+            // Empty days ahead of today are the page's working space, not data (B-03).
+            integrity::drop_empty_days_after(&mut payload, &today_local());
             current.map(|current| {
                 let schema_of = |p: &Value| match p.get("schemaVersion") {
                     Some(v) if jsjson::truthy(Some(v)) => jsjson::to_number(Some(v)),
@@ -176,9 +181,7 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
         let tracker = CheckedTracker::check(payload)?;
         if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
             if generation != app.generation.load(Ordering::SeqCst) {
-                return Ok(
-                    json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }),
-                );
+                return Ok(app.stale_save());
             }
         }
         let source = match metadata.get("source").and_then(Value::as_str) {
@@ -189,7 +192,7 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
             Some((c, upgrade, moves)) => (Some(c), *upgrade, moves.as_str()),
             None => (None, false, ""),
         };
-        if source == "save" && comparison.is_some_and(|c| c.requires_confirmation) {
+        if source == "save" && !session_end && comparison.is_some_and(|c| c.requires_confirmation) {
             let window = main_window(handle);
             let detail = format!(
                 "{}{}\n\nChronus will create a protected recovery point before saving. Continue?",
@@ -238,9 +241,7 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
         // or while the confirmation dialog above was open.
         if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
             if generation != app.generation.load(Ordering::SeqCst) {
-                return Ok(
-                    json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }),
-                );
+                return Ok(app.stale_save());
             }
         }
         let started = std::time::Instant::now();
@@ -250,6 +251,13 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
         }
         if std::env::var("CHRONO_TRACE_MAIN_THREAD").as_deref() == Ok("1") {
             app.log(&format!("save {reason} took {} ms", started.elapsed().as_millis()));
+        }
+        if result.is_ok() {
+            app.mark_unsynced();
+        }
+        if session_end && result.is_ok() {
+            drop(repo);
+            session_end::final_save_done(app);
         }
         result.map_err(Into::into)
     }

@@ -7,7 +7,12 @@
 (function () {
   const appState = () => (typeof state !== 'undefined' && state?.days ? state : null);
   const GRID_VIEWS = ['tracker', 'monthly', 'range'];
-  const time = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const time = d =>
+    d.toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+    });
   const asked = new Set();
 
   function enabled() {

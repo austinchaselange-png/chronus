@@ -16,6 +16,19 @@
 #   -BundleVersion V   (with -TestFlavor) give the installer another version number, to test
 #                      upgrading; the program inside is unchanged
 #   -SkipBuild         reuse the Chrono.exe already built (with -BundleVersion)
+#   -UpdateKey K       the private key that signs in-app updates (default:
+#                      %USERPROFILE%\.tauri\chronus-updater.key). With it, the installer's update
+#                      signature (.sig) and latest.json are written to tauri\dist\ too: upload
+#                      both and the installer to the release that -UpdateBaseUrl points at.
+#   -UpdateBaseUrl U   where the installer will be downloadable from (default: the release
+#                      v<version> of -ReleaseRepo). latest.json names <U>/<installer file>.
+#   -UpdateNotes N     the release notes Settings > About > Updates shows
+#   -Publish           after building, create the GitHub release v<version> in -ReleaseRepo with
+#                      the installer, its .sig and latest.json (needs gh, signed in). Installed
+#                      copies then find the update at .../releases/latest/download/latest.json.
+#   -ReleaseRepo R     the public repository releases go to (default
+#                      austinchaselange-png/chronus-releases). It must be public: Chronus
+#                      downloads updates without signing in to GitHub.
 #
 # Needs: Rust (stable, MSVC), and the Tauri CLI:  cargo install tauri-cli --version 2.12.3 --locked
 param(
@@ -24,7 +37,12 @@ param(
     [string]$TimestampUrl = 'http://timestamp.digicert.com',
     [switch]$TestFlavor,
     [string]$BundleVersion = '',
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [string]$UpdateKey = (Join-Path $env:USERPROFILE '.tauri\chronus-updater.key'),
+    [string]$UpdateBaseUrl = '',
+    [string]$UpdateNotes = '',
+    [switch]$Publish,
+    [string]$ReleaseRepo = 'austinchaselange-png/chronus-releases'
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -43,6 +61,15 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Fail 'cargo was no
 cargo tauri --version *> $null
 if ($LASTEXITCODE -ne 0) { Fail 'The Tauri CLI is missing. Install it with:  cargo install tauri-cli --version 2.12.3 --locked' }
 if ($BundleVersion -and -not $TestFlavor) { Fail '-BundleVersion is only for -TestFlavor. A real release takes its version from tauri.conf.json and Cargo.toml.' }
+# -Publish: everything it needs is checked before the long build, not after.
+if ($Publish) {
+    if ($TestFlavor) { Fail '-Publish is for real releases, not -TestFlavor.' }
+    if (-not (Test-Path $UpdateKey)) { Fail "-Publish needs the update key at $UpdateKey (see INSTALLER-README.md, Updates)." }
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Fail '-Publish needs the GitHub CLI (gh), signed in.' }
+    $visibility = (& gh repo view $ReleaseRepo --json visibility -q .visibility 2>$null)
+    if ($LASTEXITCODE -ne 0) { Fail "Can't see $ReleaseRepo with gh. Create it (public, empty is fine) or pass -ReleaseRepo." }
+    if ($visibility -ne 'PUBLIC') { Fail "$ReleaseRepo is $visibility. Installed copies download updates without signing in, so it must be public." }
+}
 
 $conf = Get-Content (Join-Path $srcTauri 'tauri.conf.json') -Raw | ConvertFrom-Json
 $version = $conf.version
@@ -119,6 +146,35 @@ $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
 Set-Content -Path "$out.sha256" -Value "$hash  $(Split-Path $out -Leaf)" -Encoding ascii
 $signature = Get-AuthenticodeSignature $out
 
+# ---- 4. in-app update: signature and latest.json (1.2) ----
+# The updater installs only what this key signed, bound to its version (requireSignedVersion
+# in tauri.conf.json), so an older release can't be passed off as a newer one.
+$updateManifest = $null
+if (-not $TestFlavor -and (Test-Path $UpdateKey)) {
+    Step 'Signing the installer for in-app updates...'
+    $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw $UpdateKey
+    if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = '' }
+    try { Run 'cargo' @('tauri', 'signer', 'sign', '--app-version', $version, $out) }
+    finally { Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue }
+    if (-not (Test-Path "$out.sig")) { Fail "Signing finished but $out.sig is missing." }
+    if (-not $UpdateBaseUrl) { $UpdateBaseUrl = "https://github.com/$ReleaseRepo/releases/download/v$version" }
+    $updateManifest = Join-Path $dist 'latest.json'
+    $manifest = [ordered]@{
+        version   = $version
+        notes     = $(if ($UpdateNotes) { $UpdateNotes } else { "Chronus $version" })
+        pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        platforms = [ordered]@{
+            'windows-x86_64' = [ordered]@{
+                signature = (Get-Content -Raw "$out.sig").Trim()
+                url       = "$($UpdateBaseUrl.TrimEnd('/'))/$([Uri]::EscapeDataString((Split-Path $out -Leaf)))"
+            }
+        }
+    }
+    [IO.File]::WriteAllText($updateManifest, ($manifest | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+} elseif (-not $TestFlavor) {
+    Write-Host "No update key at $UpdateKey, so no latest.json: this build can't be offered as an in-app update." -ForegroundColor Yellow
+}
+
 Write-Host ''
 Write-Host "Installer : $out"
 Write-Host "Version   : $version$(if ($commit) { "  (commit $commit$(if ($dirty.Count -gt 0) { ' + uncommitted changes' }))" })"
@@ -129,5 +185,21 @@ if ($signature.Status -eq 'Valid') {
     Write-Host "Signed by : $($signature.SignerCertificate.Subject)"
 } else {
     Write-Host 'Signed    : NO. Windows SmartScreen will warn people who download it. See INSTALLER-README.md, "Signing".' -ForegroundColor Yellow
+}
+if ($updateManifest) {
+    Write-Host "Update    : $updateManifest (+ $(Split-Path "$out.sig" -Leaf))"
+}
+# ---- 5. publish (-Publish) ----
+if ($Publish) {
+    if (-not $updateManifest) { Fail 'Nothing to publish: latest.json was not made.' }
+    & gh release view "v$version" --repo $ReleaseRepo *> $null
+    if ($LASTEXITCODE -eq 0) { Fail "$ReleaseRepo already has a release v$version. Bump the version, or delete that release first." }
+    Step "Publishing v$version to $ReleaseRepo..."
+    $notes = $(if ($UpdateNotes) { $UpdateNotes } else { "Chronus $version" })
+    Run 'gh' @('release', 'create', "v$version", $out, "$out.sig", $updateManifest, '--repo', $ReleaseRepo, '--title', "Chronus $version", '--notes', $notes)
+    Write-Host "Published : https://github.com/$ReleaseRepo/releases/tag/v$version"
+} elseif ($updateManifest) {
+    Write-Host '            To offer it as an update: run again with -Publish, or upload the installer,'
+    Write-Host '            its .sig and latest.json to a public release yourself.'
 }
 if ($TestFlavor) { Write-Host 'This is the installer TEST build. Do not give it to anyone.' -ForegroundColor Yellow }

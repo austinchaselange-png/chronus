@@ -127,7 +127,7 @@ impl Sense {
                     std::thread::sleep(SAMPLE_EVERY);
                     if worker.enabled.load(Ordering::Relaxed) && idle_secs() < IDLE_LIMIT_SECS {
                         if let Some(fg) = foreground() {
-                            worker.record(chrono::Local::now().naive_local(), &fg, SAMPLE_EVERY.as_secs() as u32);
+                            worker.record(crate::time::now_local(), &fg, SAMPLE_EVERY.as_secs() as u32);
                         }
                     }
                     if worker.dirty.load(Ordering::Relaxed) && last_save.elapsed() >= SAVE_EVERY {
@@ -165,8 +165,9 @@ impl Sense {
     fn save(&self) {
         let value = {
             let mut store = self.store.lock_ok();
-            let cutoff =
-                (chrono::Local::now().date_naive() - chrono::Duration::days(KEEP_DAYS)).format("%Y-%m-%d").to_string();
+            let cutoff = crate::time::add_days(crate::time::today_local(), -KEEP_DAYS)
+                .map(|d| d.to_string())
+                .unwrap_or_default();
             store.retain(|date, _| *date >= cutoff);
             Self::to_value(&store, None, None)
         };
@@ -189,9 +190,8 @@ impl Sense {
         Value::Object(out)
     }
 
-    pub fn record(&self, at: chrono::NaiveDateTime, fg: &Foreground, seconds: u32) {
-        use chrono::Timelike;
-        let date = at.format("%Y-%m-%d").to_string();
+    pub fn record(&self, at: crate::time::DateTime, fg: &Foreground, seconds: u32) {
+        let date = at.date().to_string();
         let slot = (at.hour() * 2 + at.minute() / 30) as u8;
         let key = format!("{}\u{1f}{}", fg.app, clean_title(&fg.title));
         let mut store = self.store.lock_ok();
@@ -263,7 +263,7 @@ mod tests {
     fn records_by_half_hour_and_keeps_the_most_used() {
         let dir = tempfile::tempdir().unwrap();
         let sense = Sense::start(dir.path().to_path_buf(), true);
-        let at = chrono::NaiveDate::from_ymd_opt(2026, 11, 7).unwrap().and_hms_opt(14, 40, 0).unwrap();
+        let at = crate::time::DateTime::new(2026, 11, 7, 14, 40, 0, 0).unwrap();
         let code = Foreground { app: "Code.exe".into(), title: "● app.js - chronus".into() };
         for _ in 0..5 {
             sense.record(at, &code, 20);

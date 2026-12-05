@@ -16,7 +16,7 @@ fix pass**: don't change any code. The only file you write is the report.
   (to-dos), Google Calendar, MacroTrack (food), and Activities. It also syncs to Google Drive,
   keeps backups, and has a focus timer, quick log, reminders, recurring entries, notes,
   Weekly Review, Insights and Sleep Wrapped.
-- The installed copy is `%LOCALAPPDATA%\Programs\Chrono2\Chrono.exe`. The exe and folders
+- The installed copy is `%LOCALAPPDATA%\Chronus\Chrono.exe`. The exe and folders
   still use the old name "Chrono"; the product is called Chronus.
 - The live data is `%APPDATA%\Chrono\time-tracker.json`. It is the owner's **real personal data**.
 
@@ -41,7 +41,8 @@ Go through every file in this list. For each problem, name the `file:line`.
 - Rust: `tauri/src-tauri/src/*.rs` (lib, repository, integrity, jsjson, platform, drive, gcal,
   things, macrotrack, tray), `tauri/crates/things-cloud`, `tauri/crates/things-sync`,
   `tauri.conf.json`, `capabilities/*.json`, `Cargo.toml`.
-- UI: every `.js` file in `tauri/ui`, plus `index.html`, `styles/app.css` and `styles/tokens.css`.
+- UI: every `.js` file in `tauri/ui`, plus `index.html` and every sheet in `tauri/ui/styles`
+  (13 files, in the order `index.html` loads them).
 - Installer: `tauri/install.ps1`.
 
 Look for:
@@ -147,7 +148,7 @@ Check every one of these:
 
 ## Report
 
-Write `audits/chronus-full-audit-<today's date>.md` with these sections:
+Write `docs/audits/chronus-full-audit-<today's date>.md` with these sections:
 
 1. **Summary**: how many issues of each severity, and the 5 worst in one line each.
 2. **Issues table**: ID, severity (Critical = can lose data or break the app · High =

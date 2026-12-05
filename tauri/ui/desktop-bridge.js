@@ -87,6 +87,10 @@
     listRecoveryRevisions: () => call('recovery_list'),
     createRecoveryPoint: payload => call('recovery_create', { payload: payload ?? null }),
     keepUnsavedEdits: payload => call('recovery_keep_unsaved', { payload }),
+    // E-02: whether the page has anything not on disk yet, and the open note's draft.
+    reportUnsaved: unsaved => call('page_unsaved', { unsaved: Boolean(unsaved) }),
+    keepNoteDraft: draft => call('note_draft_keep', { draft: draft ?? null }),
+    loadNoteDraft: () => call('note_draft_load'),
     restoreRecoveryRevision: revisionId => call('recovery_restore', { revisionId }),
     protectRecoveryRevision: (revisionId, isProtected) =>
       call('recovery_protect', { revisionId, isProtected: Boolean(isProtected) }),
@@ -170,6 +174,8 @@
   const report = message => {
     invoke('renderer_log', { message: String(message) }).catch(() => {});
   };
+  // A step the page reached, for startup.log (the session-end save, C-01).
+  window.desktop.trace = message => invoke('renderer_log', { message: String(message), kind: 'trace' }).catch(() => {});
   window.addEventListener('error', event => report(event.message || event.error));
   window.addEventListener('unhandledrejection', event =>
     report((event.reason && (event.reason.stack || event.reason.message)) || event.reason),

@@ -130,7 +130,18 @@ await send('Page.enable');
 await send('Runtime.enable');
 await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
 await send('Page.navigate', { url: `http://localhost:${port}/` });
-await sleep(2500);
+// Wait for the app to load its data, not a fixed time: on a slow CI runner 2.5 s wasn't enough,
+// and the first steps (dark appearance and views) found no state yet (2026-12-04).
+let loaded = false;
+for (let i = 0; i < 150 && !loaded; i++) {
+  await sleep(200);
+  loaded = await run(
+    'load',
+    `try { return typeof state !== 'undefined' && !!state?.days && document.querySelector('#app')?.children.length > 0; } catch { return false; }`,
+  );
+}
+if (!loaded) problems.push('the app did not load within 30 s');
+await sleep(500); // let the first render settle
 console.log(`Browser: ${await run('browser', 'return navigator.userAgent')}`);
 const checks = [];
 const step = async (label, expr, expect) => {
@@ -238,6 +249,58 @@ await step(
   `await switchView('tracker'); const before = localStorage.getItem('time-tracker-state'); const code = state.categories.find(c => c.code !== 'X' && c.active).code; await selectSlots(localDateKey(), 2, 3); assignSelection(code); for (let i = 0; i < 20 && localStorage.getItem('time-tracker-state') === before; i++) await new Promise(r => setTimeout(r, 250)); const saved = JSON.parse(localStorage.getItem('time-tracker-state') || 'null'); return !!saved && saved.days.find(d => d.date === localDateKey())?.slots[2] === code`,
   v => v === true,
 );
+// 1.2: day tags, Ctrl+K actions and the 24-hour clock.
+await step(
+  'a day tagged from the cell menu shows a dot and is left out of the Overview',
+  `await switchView('tracker'); const today = localDateKey(); await selectSlots(today, 4, 4); const cell = document.querySelector('[data-key="' + today + '|4"]'); cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 })); await new Promise(r => setTimeout(r, 200)); const item = document.querySelector('#cell-context-menu [data-day-tag="sick"]'); if (!item) return 'no menu item'; item.click(); await new Promise(r => setTimeout(r, 300)); const dot = !!document.querySelector('[data-grid-date="' + today + '"] .day-tags i'); const tagged = !!dayByDate(today)?.tags?.includes('sick'); await switchView('dashboard'); await new Promise(r => setTimeout(r, 300)); const note = /tagged day left out/.test(document.querySelector('.page-overview .page-sub')?.textContent || ''); delete dayByDate(today).tags; save(); await switchView('tracker'); return [dot, tagged, note].join('|')`,
+  v => v === 'true|true|true',
+);
+await step(
+  'quick find offers actions: go to a date, appearance, log an activity now',
+  `window.ChronoQuickFind.open(); const input = document.getElementById('qf-input'); const titles = async q => { input.value = q; input.dispatchEvent(new Event('input')); await new Promise(r => setTimeout(r, 120)); return [...document.querySelectorAll('.qf-item .qf-title')].map(e => e.textContent); }; const date = await titles('tomorrow'); const theme = await titles('dark'); const name = state.categories.find(x => x.active && x.code !== 'X').name; const log = await titles(name); window.ChronoQuickFind.close(); return [date.some(t => t.startsWith('Go to ')), theme.some(t => t.startsWith('Appearance: ')), log.includes('Log ' + name + ' now')].join('|')`,
+  v => v === 'true|true|true',
+);
+await step(
+  'the 24-hour clock reaches the timeline and goes back',
+  `await switchView('tracker'); setPreference('timeFormat', '24', { rerender: true }); Core.setTimeFormat('24'); render(); await new Promise(r => setTimeout(r, 200)); const head = document.querySelector('.time-head[title]')?.getAttribute('title'); const label = slotLabels[29]; Core.setTimeFormat('12'); setPreference('timeFormat', '12', { rerender: true }); render(); const twelve = slotLabels[29]; Core.setTimeFormat('system'); setPreference('timeFormat', 'system', { rerender: true }); return [head, label, twelve].join('|')`,
+  v => v === '00:00|14:30|2:30 PM',
+);
+// 1.2.1: the Beta switches, goal history and Overview's tag filter.
+await step(
+  'Settings › Beta lists the new features, and switching one off hides it',
+  `await openSettings('beta'); await new Promise(r => setTimeout(r, 200)); const boxes = document.querySelectorAll('#features-card [data-feature]').length; const box = document.querySelector('#features-card [data-feature="dayTags"]'); box.checked = false; box.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 100)); const today = localDateKey(); dayByDate(today).tags = ['sick']; const off = Core.excludedDates(state).size === 0 && !window.ChronoFeatures.on('dayTags'); const again = document.querySelector('#features-card [data-feature="dayTags"]'); again.checked = true; again.dispatchEvent(new Event('change', { bubbles: true })); const on = Core.excludedDates(state).has(today); delete dayByDate(today).tags; save(); return [boxes, off, on].join('|')`,
+  v => v === '13|true|true',
+);
+await step(
+  'Weekly Review shows goal history for each goal',
+  `const code = state.categories.find(x => x.active && x.code !== 'X').code; const before = state.goals.activityTargets; state.goals.activityTargets = [Core.activityGoal(code, 1, 'day')]; await switchView('review'); await new Promise(r => setTimeout(r, 200)); const rows = document.querySelectorAll('.rv-goal-history .gh-row').length; const marks = document.querySelectorAll('.rv-goal-history .gh-row:last-child .gh-marks i').length; state.goals.activityTargets = before; return [rows > 0, marks].join('|')`,
+  v => v === 'true|12',
+);
+await step(
+  'Overview can show only the days with one tag, and go back',
+  `const today = localDateKey(); dayByDate(today).tags = ['travel']; await switchView('dashboard'); await new Promise(r => setTimeout(r, 200)); const select = document.getElementById('overview-tag'); if (!select) return 'no filter'; select.value = 'travel'; select.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 200)); const chosen = document.getElementById('overview-tag')?.value; const back = document.getElementById('overview-tag'); back.value = ''; back.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 100)); delete dayByDate(today).tags; save(); return [chosen, document.getElementById('overview-tag')?.value].join('|')`,
+  v => v === 'travel|',
+);
+// E-09 (2026-12-04): a tagged day keeps its date number visible: the tag dots sit beside it, not
+// over it, on today (accent pill) and on a two-digit date (the widest number).
+await step(
+  'day-tag dots sit beside the date number',
+  `await switchView('tracker'); const today = localDateKey(); const wide = [...document.querySelectorAll('[data-grid-date]')].map(r => r.dataset.gridDate).find(d => d !== today && Number(d.slice(8)) >= 20); const dates = [today, wide].filter(Boolean); for (const d of dates) dayByDate(d).tags = ['sick', 'travel']; render(); await new Promise(r => setTimeout(r, 300)); const out = dates.map(d => { const row = document.querySelector('[data-grid-date="' + d + '"]'); const dots = row?.querySelector('.date > .day-tags'), num = row?.querySelector('.date > span'); if (!dots || !num) return 'missing'; const a = dots.getBoundingClientRect(), b = num.getBoundingClientRect(), c = row.querySelector('.date').getBoundingClientRect(); const clear = a.right <= b.left + 0.5 && a.left >= c.left - 0.5 && a.top >= c.top - 0.5 && a.bottom <= c.bottom + 0.5; return clear && dots.children.length === 2 && num.textContent.trim() === String(Number(d.slice(8))); }); for (const d of dates) delete dayByDate(d).tags; save(); render(); return out.join('|') + '|' + dates.length`,
+  v => v === 'true|true|2',
+);
+// 1.2.1: day tags are set up in Settings › Activities: a tag repeats on weekdays (and a day can
+// be untagged from it), says how its days count, moves, and more can be added.
+await step(
+  'Settings › Activities edits day tags: weekdays, how they count, order, add',
+  `const before = JSON.stringify(state.dayTags); const today = localDateKey(); const wd = new Date().getDay(); delete dayByDate(today).tags; state.dayTags = state.dayTags.map((t, k) => { if (k) return t; const { weekdays, ...rest } = t; return rest; }); save(); await openSettings('activities'); await new Promise(r => setTimeout(r, 300)); const card = document.querySelector('.settings-v2 [data-pane="activities"] #day-tags-card'); if (!card) return 'no card'; const inGoals = !!document.querySelector('.settings-v2 [data-pane="goals"] #day-tags-card'); const id = state.dayTags[0].id; card.querySelector('[data-day-tag-row="0"] [data-day-tag-weekday="' + wd + '"]').click(); await new Promise(r => setTimeout(r, 100)); const repeats = state.dayTags[0].weekdays?.includes(wd) && Core.dayTagIds(state, dayByDate(today)).includes(id); const focus = document.activeElement?.dataset?.dayTagWeekday === String(wd); const counts = document.querySelector('#day-tags-card [data-day-tag-row="0"] [data-day-tag-field="counts"]'); counts.value = 'goals'; counts.dispatchEvent(new Event('change', { bubbles: true })); const goalsOff = state.dayTags[0].skipGoals === true && !state.dayTags[0].exclude && Core.excludedDates(state, 'goals').has(today) && !Core.excludedDates(state).has(today); await switchView('tracker'); await selectSlots(today, 4, 4); const cell = document.querySelector('[data-key="' + today + '|4"]'); cell.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 })); await new Promise(r => setTimeout(r, 200)); const item = document.querySelector('#cell-context-menu [data-day-tag="' + id + '"]'); const checked = item?.getAttribute('aria-checked') === 'true'; item?.click(); await new Promise(r => setTimeout(r, 200)); const untagged = !!dayByDate(today).tags?.includes('-' + id) && !Core.dayTagIds(state, dayByDate(today)).includes(id); await openSettings('activities'); await new Promise(r => setTimeout(r, 300)); document.querySelector('#day-tags-card [data-day-tag-row="0"] [data-day-tag-move="1"]').click(); const moved = state.dayTags[1].id === id; const n = state.dayTags.length; document.getElementById('day-tag-add').click(); await new Promise(r => setTimeout(r, 100)); const added = state.dayTags.length === n + 1 && state.dayTags.at(-1).name === 'New tag' && state.dayTags.at(-1).exclude === false && document.querySelectorAll('#day-tags-card [data-day-tag-row]').length === n + 1; state.dayTags = JSON.parse(before); delete dayByDate(today).tags; save(); render(); return [!inGoals, repeats, focus, goalsOff, checked, untagged, moved, added].join('|')`,
+  v => v === 'true|true|true|true|true|true|true|true',
+);
+// E-01 (2026-12-03): a tracker saved without its empty future days still shows every date.
+await step(
+  'the timeline shows every date when the saved tracker has gaps',
+  `await switchView('tracker'); const today = localDateKey(); const ahead = n => { const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() + n); return localDateKey(d); }; const copy = JSON.parse(JSON.stringify(state)); copy.days = copy.days.filter(d => !(d.date > ahead(0) && d.date < ahead(4))); const plan = copy.days.find(d => d.date === ahead(4)); if (plan) { plan.slots[20] = state.categories.find(c => c.active && c.code !== 'X').code; plan.planned[20] = true; } state = Core.normalize(copy); render(); await new Promise(r => setTimeout(r, 300)); const rows = [1, 2, 3].map(n => !!document.querySelector('[data-grid-date="' + ahead(n) + '"]')); if (plan) { const p = dayByDate(ahead(4)); p.slots[20] = null; p.planned[20] = false; } return rows.join('|')`,
+  v => v === 'true|true|true',
+);
 await step(
   'recurring block shows',
   `await switchView('tracker'); const c = state.categories.find(x => x.active && x.code !== 'X').code; state.recurring.push({ id: 'rtest', code: c, days: [0,1,2,3,4,5,6], from: 46, to: 47, start: null, end: null, paused: false, skip: [] }); window.ChronoRecurring.refresh(); await new Promise(r => setTimeout(r, 300)); const n = document.querySelectorAll('.rec-pill').length; state.recurring = state.recurring.filter(r => r.id !== 'rtest'); return n`,
@@ -268,6 +331,13 @@ await step(
   'app icon picker',
   `await openSettings('general'); await new Promise(r => setTimeout(r, 300)); const n = document.querySelectorAll('[data-app-icon]').length; document.querySelector('[data-app-icon="ring-hands"]').click(); await new Promise(r => setTimeout(r, 300)); const ok = state.preferences.appIcon === 'ring-hands'; document.querySelector('[data-app-icon="dial"]').click(); document.querySelector('#app-icon-group').scrollIntoView(); return ok && n`,
   n => n >= 20,
+);
+// E-07, E-08 (2026-12-04): grids draw 48 half-hours, every Insights row starts in the label
+// column, and the date column sits between the weekday and 12 AM, not over 12:30.
+await step(
+  'grid headers have 48 half-hours and rows line up with them',
+  `await switchView('tracker'); await new Promise(r => setTimeout(r, 200)); document.querySelector('#tracker-scroll').scrollLeft = 0; const heads = document.querySelectorAll('.grid-head .time-head').length; const row = document.querySelector('.grid-row'); const box = sel => row.querySelector(sel).getBoundingClientRect(); const day = box(':scope > .day'), date = box(':scope > .date'), first = box(':scope > .slot'); const placed = Math.abs(date.left - day.right) < 1 && date.right <= first.left + 1; selectedPeriod = 'Last 90 Days'; await switchView('analysis'); await new Promise(r => setTimeout(r, 300)); const g = document.querySelector('.heatmap'); const columns = g ? getComputedStyle(g).gridTemplateColumns.split(' ').length : 0; const times = g ? g.querySelectorAll('.heat-time').length : 0; const label = g?.querySelectorAll('.heat-label')[1]; const aligned = !!label && label.offsetLeft === g.querySelector('.heat-corner').offsetLeft; return [heads, placed, times, columns, aligned].join('|')`,
+  v => v === '48|true|48|49|true',
 );
 await step(
   'insights heatmap fits',
@@ -332,6 +402,13 @@ await step(
   'windows caption buttons',
   `const bar = document.querySelector('.app-titlebar').getBoundingClientRect(); const r = [...document.querySelectorAll('.wc')].map(b => b.getBoundingClientRect()); const sized = r.length === 3 && r.every(x => Math.round(x.width) === 46 && Math.abs(x.height - bar.height) < 1); const flush = Math.abs(r[2].right - innerWidth) < 1; document.body.classList.add('is-maximized'); const restore = getComputedStyle(document.querySelector('.wc-glyph-restore')).display !== 'none' && getComputedStyle(document.querySelector('.wc-glyph-max')).display === 'none'; document.body.classList.remove('is-maximized'); return sized && flush && restore ? 'ok' : JSON.stringify({ bar: bar.height, r: r.map(x => [x.width, x.height, x.right]), innerWidth, restore })`,
   v => v === 'ok',
+);
+// 1.2.2: File › Hide to Tray, Ctrl+M (Chronus keeps running, for a ChatGPT dot's --log). The
+// key itself needs the desktop app: e2e.js tray presses it and checks the window hides.
+await step(
+  'File has Hide to Tray, Ctrl+M',
+  `document.querySelector('#menubar [data-menu="File"]')?.click(); await new Promise(r => setTimeout(r, 200)); const item = [...document.querySelectorAll('.menu-item')].find(b => /Hide to Tray/.test(b.textContent)); const kbd = item?.querySelector('kbd')?.textContent || ''; document.body.click(); await new Promise(r => setTimeout(r, 100)); return Boolean(item) + '|' + /M$/.test(kbd.trim()) + '|' + !document.querySelector('.menu-item')`,
+  v => v === 'true|true|true',
 );
 // Audit 2026-11-14, #7: the Today tile and the unlogged-time note measure the same span,
 // so logged + unlogged adds up to the tile's "of the N h since …".

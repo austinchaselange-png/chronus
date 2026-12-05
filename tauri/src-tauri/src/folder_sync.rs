@@ -18,6 +18,14 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub const FILE_NAME: &str = "chronus-tracker.json";
+/// Lines a phone adds to log from it (1.2.1): one entry a line, such as "2-4pm study".
+pub const INBOX_NAME: &str = "inbox.txt";
+/// More than any phone sends between two syncs.
+const INBOX_MAX_BYTES: usize = 256 * 1024;
+
+fn inbox_lines(text: &str) -> Vec<String> {
+    text.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
+}
 
 pub struct FolderSync {
     state_path: PathBuf,
@@ -26,6 +34,8 @@ pub struct FolderSync {
     state: Mutex<Map<String, Value>>,
     turn: Mutex<()>,
     host: Arc<dyn Host>,
+    /// Seals what goes into the folder and opens what comes out (encrypted sync copies, 1.2).
+    crypto: Arc<crate::sync_crypto::SyncCrypto>,
 }
 
 fn err(message: impl Into<String>) -> String {
@@ -57,6 +67,73 @@ impl FolderSync {
             state: Mutex::new(state),
             turn: Mutex::new(()),
             host,
+            crypto: Arc::new(crate::sync_crypto::SyncCrypto::disabled()),
+        }
+    }
+
+    /// Encrypts the copy in the folder with this PC's sync passphrase (Settings › Sync).
+    pub fn with_crypto(mut self, crypto: Arc<crate::sync_crypto::SyncCrypto>) -> Self {
+        self.crypto = crypto;
+        self
+    }
+
+    /// For the sync health card: is the folder's copy this computer's tracker, and when was
+    /// that last confirmed?
+    pub fn health(&self, local_hash: Option<&str>) -> Value {
+        let state = self.state.lock_ok().clone();
+        let folder = state.get("folder").and_then(Value::as_str).map(str::to_string);
+        json!({
+            "folder": folder,
+            "current": local_hash.is_some() && state.get("lastSyncedHash").and_then(Value::as_str) == local_hash,
+            "lastSyncAt": state.get("lastSyncAt").cloned().unwrap_or(Value::Null),
+            "lastError": state.get("lastError").cloned().unwrap_or(Value::Null),
+            "conflict": state.get("conflict").and_then(Value::as_bool).unwrap_or(false),
+            // Encrypted or not, and whether this PC can open it (Settings › Sync, 1.2.1).
+            "sealed": folder.as_deref().and_then(|f| std::fs::read(Path::new(f).join(FILE_NAME)).ok()).map(|b| crate::sync_crypto::is_envelope(&b)),
+            "opens": folder.as_deref().and_then(|f| std::fs::read(Path::new(f).join(FILE_NAME)).ok()).map(|b| self.crypto.open(&b).is_ok()),
+        })
+    }
+
+    /// The lines waiting in the sync folder's inbox.txt (logging from a phone).
+    pub fn inbox_read(&self) -> Value {
+        let Some(folder) = self.get("folder").as_str().map(PathBuf::from) else {
+            return json!({ "folder": false, "lines": [] });
+        };
+        let mut bytes = std::fs::read(folder.join(INBOX_NAME)).unwrap_or_default();
+        bytes.truncate(INBOX_MAX_BYTES);
+        json!({ "folder": true, "lines": inbox_lines(&String::from_utf8_lossy(&bytes)).into_iter().take(200).collect::<Vec<_>>() })
+    }
+
+    /// Removes `done` (each line once) from inbox.txt. Read again just before writing, so a
+    /// line the phone added meanwhile stays.
+    pub fn inbox_remove(&self, done: &[String]) -> Result<usize, String> {
+        let _turn = self.turn.lock_ok();
+        let Some(folder) = self.get("folder").as_str().map(PathBuf::from) else { return Ok(0) };
+        let file = folder.join(INBOX_NAME);
+        let Ok(bytes) = std::fs::read(&file) else { return Ok(0) };
+        let mut lines = inbox_lines(&String::from_utf8_lossy(&bytes));
+        let mut removed = 0;
+        for line in done {
+            if let Some(at) = lines.iter().position(|l| l == line.trim()) {
+                lines.remove(at);
+                removed += 1;
+            }
+        }
+        let mut text = lines.join("\n");
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        integrity::write_file_atomic(&file, text.as_bytes())
+            .map_err(|e| format!("Couldn't update inbox.txt in the sync folder ({e})."))?;
+        Ok(removed)
+    }
+
+    /// Whether the copy in the folder opens with `crypto`'s passphrase (checked when it's set).
+    pub fn check_passphrase(&self, crypto: &crate::sync_crypto::SyncCrypto) -> Result<(), String> {
+        let Some(folder) = self.get("folder").as_str().map(PathBuf::from) else { return Ok(()) };
+        match std::fs::read(folder.join(FILE_NAME)) {
+            Ok(bytes) if crate::sync_crypto::is_envelope(&bytes) => crypto.open(&bytes).map(|_| ()),
+            _ => Ok(()),
         }
     }
 
@@ -108,7 +185,7 @@ impl FolderSync {
     }
 
     fn remember_base(&self, payload: &Value) {
-        let _ = integrity::write_file_atomic(&self.base_path, &integrity::pretty_bytes(payload));
+        let _ = integrity::write_file_atomic(&self.base_path, &integrity::compact_bytes(payload));
     }
 
     fn load_base(&self, expected: &str) -> Option<Value> {
@@ -119,7 +196,7 @@ impl FolderSync {
     fn keep_copy(&self, payload: &Value, label: &str) -> Result<PathBuf, String> {
         std::fs::create_dir_all(&self.conflicts_path).map_err(|e| e.to_string())?;
         let file = self.conflicts_path.join(format!("{label}-{}.json", integrity::now_iso().replace([':', '.'], "-")));
-        integrity::atomic_write_verified(&file, payload)?;
+        integrity::atomic_write_verified_pretty(&file, payload)?;
         Ok(file)
     }
 
@@ -129,7 +206,8 @@ impl FolderSync {
         if now.as_deref() != read {
             return Err("moved".into());
         }
-        integrity::write_file_atomic(file, &integrity::pretty_bytes(payload))
+        let bytes = self.crypto.seal(integrity::compact_bytes(payload))?;
+        integrity::write_file_atomic(file, &bytes)
             .map_err(|e| format!("Couldn't write to the sync folder ({e}). Chronus will try again."))
     }
 
@@ -171,6 +249,11 @@ impl FolderSync {
             }
         }
         let file = folder.join(FILE_NAME);
+        // A push cut short leaves its temp file in the synced folder (B-08).
+        let removed = integrity::remove_stale_temps(&folder, FILE_NAME, std::time::Duration::from_secs(10 * 60));
+        if removed > 0 {
+            self.host.log(&format!("folder sync: removed {removed} unfinished temporary file(s) from the sync folder"));
+        }
         let (local, local_hash) = {
             let repository = self.host.repository();
             let mut repo = lock_repo(&repository);
@@ -187,8 +270,9 @@ impl FolderSync {
             self.remember_base(&local);
             return Ok("pushed");
         };
-        let text =
-            std::str::from_utf8(&bytes).map_err(|e| format!("The tracker in the sync folder couldn't be read: {e}"))?;
+        let opened = self.crypto.open(&bytes)?;
+        let text = std::str::from_utf8(&opened)
+            .map_err(|e| format!("The tracker in the sync folder couldn't be read: {e}"))?;
         let remote: Value = serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(text)).map_err(|e| {
             format!("The tracker in the sync folder couldn't be read (it may still be downloading): {e}")
         })?;
@@ -201,6 +285,14 @@ impl FolderSync {
         }
         let remote_hash = content_hash(&remote);
         if Some(&remote_hash) == local_hash.as_ref() {
+            // The same tracker, but sealed when it shouldn't be or the other way round:
+            // encryption was turned on or off, so write it again as this PC is set to.
+            if self.crypto.needs_rewrite(&bytes) {
+                self.push(&file, &remote, Some(&bytes))?;
+                self.write_state(json!({ "lastSyncedHash": remote_hash }))?;
+                self.remember_base(&remote);
+                return Ok("pushed");
+            }
             if base.as_ref() != Some(&remote_hash) {
                 self.write_state(json!({ "lastSyncedHash": remote_hash }))?;
                 self.remember_base(&remote);
@@ -231,6 +323,9 @@ impl FolderSync {
             if let Some(base_payload) = self.load_base(base_hash) {
                 let merged = crate::merge::three_way(&base_payload, &local, &remote);
                 if merged.conflicts.is_empty() {
+                    if let Some(note) = crate::merge::kept_local_note(&merged) {
+                        self.host.log(&format!("folder merge: {note}"));
+                    }
                     let merged_hash = content_hash(&merged.payload);
                     self.apply(&merged.payload, Some(&local_hash))?;
                     self.push(&file, &merged.payload, Some(&bytes))?;
@@ -290,6 +385,9 @@ impl FolderSync {
                     let _ = self.write_state(
                         json!({ "lastSyncAt": integrity::now_iso(), "lastAction": action, "lastError": null }),
                     );
+                }
+                if ["pushed", "pulled", "merged", "in-sync"].contains(&action) {
+                    self.host.on_synced();
                 }
                 (action, None)
             }
@@ -429,5 +527,65 @@ mod tests {
         let out = sync.sync(false, false, false);
         assert_eq!(out["action"], "error");
         assert!(out["error"].as_str().unwrap().contains("isn't available"));
+    }
+
+    #[test]
+    fn an_encrypted_copy_syncs_like_a_plain_one_and_switches_both_ways() {
+        // 1.2: with a passphrase, what's in the sync folder is sealed; this PC's files aren't.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("drive")).unwrap();
+        let (plain_sync, host) = setup(dir.path());
+        let file = dir.path().join("drive").join("Chronus").join(FILE_NAME);
+        assert_eq!(plain_sync.sync(false, false, true)["action"], "pushed");
+        assert!(!crate::sync_crypto::is_envelope(&std::fs::read(&file).unwrap()));
+
+        // Turning encryption on rewrites the copy, though its content already matches.
+        let crypto = Arc::new(crate::sync_crypto::SyncCrypto::load(dir.path()));
+        crypto.set(Some("a sync passphrase".into()), true).unwrap();
+        let sync = FolderSync::new(dir.path(), host.clone()).with_crypto(crypto.clone());
+        assert_eq!(sync.sync(false, false, true)["action"], "pushed");
+        let sealed = std::fs::read(&file).unwrap();
+        assert!(crate::sync_crypto::is_envelope(&sealed));
+        assert!(!String::from_utf8_lossy(&sealed).contains("Sleep"), "no activity names in the folder");
+        assert_eq!(sync.sync(false, false, true)["action"], "in-sync");
+        assert!(!crate::sync_crypto::is_envelope(&std::fs::read(dir.path().join("time-tracker.json")).unwrap()));
+
+        // Another PC with the same passphrase adds Work at 10:00, sealed: it is pulled.
+        let other_dir = tempfile::tempdir().unwrap();
+        let other = crate::sync_crypto::SyncCrypto::load(other_dir.path());
+        other.set(Some("a sync passphrase".into()), true).unwrap();
+        let mut theirs = tracker("S", 0);
+        theirs["days"][0]["slots"][20] = json!("W");
+        std::fs::write(&file, other.seal(integrity::compact_bytes(&theirs)).unwrap()).unwrap();
+        assert_eq!(sync.sync(false, false, true)["action"], "pulled");
+        assert_eq!(lock_repo(&host.repo).load().unwrap().unwrap()["days"][0]["slots"][20], "W");
+
+        // Without the passphrase the copy isn't read, and the error says what to do.
+        let out = plain_sync.sync(false, false, true);
+        assert_eq!(out["action"], "error");
+        assert!(out["error"].as_str().unwrap().contains("passphrase"), "{out}");
+
+        // Turning it off (passphrase kept) writes it plain again.
+        crypto.set(None, false).unwrap();
+        let crypto = Arc::new(crate::sync_crypto::SyncCrypto::load(dir.path()));
+        crypto.set(Some("a sync passphrase".into()), false).unwrap();
+        let sync = FolderSync::new(dir.path(), host).with_crypto(crypto);
+        assert_eq!(sync.sync(false, false, true)["action"], "pushed");
+        assert!(!crate::sync_crypto::is_envelope(&std::fs::read(&file).unwrap()));
+    }
+
+    #[test]
+    fn the_inbox_gives_its_lines_and_keeps_what_arrived_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("drive").join("Chronus")).unwrap();
+        let (sync, _) = setup(dir.path());
+        let inbox = dir.path().join("drive").join("Chronus").join(INBOX_NAME);
+        assert_eq!(sync.inbox_read()["lines"], json!([]));
+        std::fs::write(&inbox, "\u{feff}2-4pm study\r\n\r\n  last 1h reading  \n").unwrap();
+        assert_eq!(sync.inbox_read()["lines"], json!(["2-4pm study", "last 1h reading"]));
+        // The phone adds a line before the logged one is removed.
+        std::fs::write(&inbox, "2-4pm study\nlast 1h reading\n6-7pm gym\n").unwrap();
+        assert_eq!(sync.inbox_remove(&["2-4pm study".into(), "not there".into()]).unwrap(), 1);
+        assert_eq!(std::fs::read_to_string(&inbox).unwrap(), "last 1h reading\n6-7pm gym\n");
     }
 }

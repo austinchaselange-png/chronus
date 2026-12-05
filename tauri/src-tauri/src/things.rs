@@ -5,14 +5,20 @@
 //! in Chrono's data folder, so it never touches that app's files. It can mark
 //! to-dos and checklist items done, move a to-do to another day and add a to-do;
 //! it never deletes anything.
-//! The password and sync key are DPAPI-encrypted in things-account.dat.
+//! The Things Cloud password itself (Things has no tokens) and the sync key are encrypted
+//! for this Windows account (DPAPI) in things-account.dat: safe from other users and from a
+//! copy of the file, not from programs running as you (B-14).
+//!
+//! Things Cloud has no public API. The connector speaks the protocol Things for Mac uses and
+//! presents itself as that app (things-cloud/src/http.rs), so Cultured Code can block it or
+//! flag the account at any time (audit 2026-12-01, C-06). Disconnecting removes the sign-in.
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
-use chrono::{Duration, Local, NaiveDate};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use things_cloud::dates::{self, Date};
 use things_cloud::http::HttpTransport;
 use things_cloud::state::{Start, Status, TaskType};
 use things_cloud::{CloudError, Secret, Transport};
@@ -141,28 +147,26 @@ pub struct Things {
 }
 
 fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    crate::time::now_ms()
 }
 
 /// A real calendar day as YYYY-MM-DD.
 fn valid_day(s: &str) -> Res<String> {
-    NaiveDate::parse_from_str(s, "%Y-%m-%d")
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .map_err(|_| err("invalid", "That isn't a valid date."))
+    dates::parse_ymd(s).map(dates::format_ymd).ok_or_else(|| err("invalid", "That isn't a valid date."))
 }
 
 /// The panel's names for where a to-do goes.
-fn parse_when(when: &str, today: NaiveDate) -> Res<When> {
+fn parse_when(when: &str, today: Date) -> Res<When> {
     Ok(match when {
         "today" => When::Today,
         "evening" => When::Evening,
-        "tomorrow" => When::Date { date: (today + Duration::days(1)).format("%Y-%m-%d").to_string() },
+        "tomorrow" => When::Date { date: dates::format_ymd(dates::add_days(today, 1).unwrap_or(today)) },
         "anytime" => When::Anytime,
         "someday" => When::Someday,
         "inbox" => When::Inbox,
         day => {
             let date = valid_day(day).map_err(|_| err("invalid", "Unknown day."))?;
-            if date.as_str() <= today.format("%Y-%m-%d").to_string().as_str() {
+            if date.as_str() <= dates::format_ymd(today).as_str() {
                 When::Today
             } else {
                 When::Date { date }
@@ -172,7 +176,7 @@ fn parse_when(when: &str, today: NaiveDate) -> Res<When> {
 }
 
 fn ctx() -> Ctx {
-    Ctx { today: Local::now().date_naive(), now: things_cloud::dates::now_ts() }
+    Ctx { today: dates::today(), now: things_cloud::dates::now_ts() }
 }
 
 fn cloud_message(e: &CloudError) -> String {
@@ -366,8 +370,9 @@ impl Things {
         if let Some(engine) = inner.engine.as_mut() {
             match engine.sync() {
                 Ok(_) => {
+                    let lost = settle_lost_writes(engine);
                     inner.last_sync_at = Some(now_ms());
-                    inner.last_error = None;
+                    inner.last_error = lost;
                 }
                 Err(e) => {
                     inner.last_error = Some(match &e {
@@ -396,7 +401,11 @@ impl Things {
         let mut inner = self.lock();
         let engine = inner.engine.as_mut().ok_or_else(|| err("noAccount", "Connect Things first."))?;
         let m = Mutation::SetStatus { id, base_rev, status: if done { StatusArg::Completed } else { StatusArg::Open } };
+        let lost = settle_lost_writes(engine);
         engine.apply(&m, false, &ctx()).map_err(|e| err("write", e.to_string()))?;
+        if lost.is_some() {
+            inner.last_error = lost;
+        }
         Ok(self.view_of(&inner))
     }
 
@@ -408,7 +417,7 @@ impl Things {
     /// Moves a to-do to Today, This Evening, Tomorrow, Anytime, Someday, the
     /// Inbox, or a day ("YYYY-MM-DD", today or later).
     pub fn schedule(&self, id: String, when: String, base_rev: Option<u64>) -> Res<ThingsView> {
-        let when = parse_when(&when, Local::now().date_naive())?;
+        let when = parse_when(&when, dates::today())?;
         self.write(Mutation::Schedule { id, base_rev, when, reminder: None })
     }
 
@@ -421,7 +430,7 @@ impl Things {
         }
         let title: String = title.chars().take(500).collect();
         let when = match when.as_deref() {
-            Some(w) => parse_when(w, Local::now().date_naive())?,
+            Some(w) => parse_when(w, dates::today())?,
             None if evening => When::Evening,
             None => When::Today,
         };
@@ -502,12 +511,16 @@ impl Things {
     fn write(&self, m: Mutation) -> Res<ThingsView> {
         let mut inner = self.lock();
         let engine = inner.engine.as_mut().ok_or_else(|| err("noAccount", "Connect Things first."))?;
+        let lost = settle_lost_writes(engine);
         engine.apply(&m, false, &ctx()).map_err(|e| err("write", e.to_string()))?;
+        if lost.is_some() {
+            inner.last_error = lost;
+        }
         Ok(self.view_of(&inner))
     }
 
     fn view_of(&self, inner: &Inner) -> ThingsView {
-        let today = Local::now().date_naive();
+        let today = dates::today();
         let snap = inner.engine.as_ref().map(|e| e.snapshot()).unwrap_or_default();
         let (day, evening, upcoming, later, inbox) = lists(&snap, today);
         let projects = snap
@@ -524,7 +537,7 @@ impl Things {
             .collect();
         let view = ThingsView {
             status: self.status_of(inner),
-            today: today.format("%Y-%m-%d").to_string(),
+            today: dates::format_ymd(today),
             day,
             evening,
             upcoming,
@@ -540,12 +553,9 @@ impl Things {
 /// Today (day, then This Evening), the next fortnight by day, and how many
 /// scheduled to-dos lie beyond it. Same rules as the Things 3 app's lists.
 #[allow(clippy::type_complexity)]
-fn lists(
-    snap: &Snapshot,
-    today: NaiveDate,
-) -> (Vec<ThingsItem>, Vec<ThingsItem>, Vec<UpcomingDay>, usize, Vec<ThingsItem>) {
-    let ymd = |d: NaiveDate| d.format("%Y-%m-%d").to_string();
-    let (today_s, horizon) = (ymd(today), ymd(today + Duration::days(UPCOMING_DAYS)));
+fn lists(snap: &Snapshot, today: Date) -> (Vec<ThingsItem>, Vec<ThingsItem>, Vec<UpcomingDay>, usize, Vec<ThingsItem>) {
+    let ymd = dates::format_ymd;
+    let (today_s, horizon) = (ymd(today), ymd(dates::add_days(today, UPCOMING_DAYS).unwrap_or(today)));
     let by_id: std::collections::HashMap<&str, &TaskDto> = snap.tasks.iter().map(|t| (t.id.as_str(), t)).collect();
     let open_parent = |id: &Option<String>| {
         id.as_deref().and_then(|p| by_id.get(p)).is_none_or(|p| !p.trashed && p.status == Status::Open)
@@ -563,8 +573,8 @@ fn lists(
         t.status == Status::Completed
             && !t.trashed
             && t.completed_at
-                .and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))
-                .is_some_and(|d| d.with_timezone(&Local).date_naive() == today)
+                .and_then(|ms| crate::time::Timestamp::from_millisecond(ms as i64).ok())
+                .is_some_and(|t| crate::time::local_date(t) == today)
     };
     let item = |t: &TaskDto| {
         let mut checklist: Vec<_> = snap.checklist.iter().filter(|c| c.task_id == t.id).collect();
@@ -637,6 +647,82 @@ fn lists(
     (day, evening, upcoming, later, inbox)
 }
 
+/// A change whose outcome was unknown (Things Cloud timed out, or Chronus closed while sending)
+/// and that a full sync then didn't find was never saved. The engine keeps it open, which
+/// refuses every later change until it's dismissed, and nothing in Chronus dismissed it: one
+/// lost change stopped every edit from the panel and the dot for good (final audit 2026-12-05,
+/// IS1). An unknown outcome is first settled by a sync (found: saved; not found: missing);
+/// missing ones are then dismissed. Returns what to tell the owner, or None.
+fn settle_lost_writes(engine: &mut Engine) -> Option<String> {
+    use things_sync::cache::JournalStatus;
+    let open = engine.issues().ok()?;
+    if open.is_empty() {
+        return None;
+    }
+    if open.iter().any(|e| e.status != JournalStatus::Missing) {
+        engine.sync().ok()?;
+    }
+    let lost: Vec<String> = engine
+        .issues()
+        .ok()?
+        .into_iter()
+        .filter(|e| e.status == JournalStatus::Missing)
+        .filter(|e| engine.dismiss_issue(e.id).is_ok())
+        .map(|e| e.summary)
+        .collect();
+    (!lost.is_empty()).then(|| {
+        format!("Didn't reach Things Cloud, so not saved: {}. Do it again if you still want it.", lost.join("; "))
+    })
+}
+
+#[cfg(test)]
+mod lost_write_tests {
+    use super::*;
+    use things_cloud::fake::{FailMode, FakeCloud};
+    use things_cloud::{id, Item};
+
+    // IS1: a tick that timed out and never reached Things Cloud blocked every later change.
+    #[test]
+    fn a_change_that_never_reached_things_cloud_doesnt_block_the_next() {
+        let dir = std::env::temp_dir().join(format!("chrono-things-lost-{}", id::new_id()));
+        let (a, b) = (id::new_id(), id::new_id());
+        let items = vec![
+            Item::new(&a, "Task6", 0, json!({ "tt": "Buy milk", "st": 1 })),
+            Item::new(&b, "Task6", 0, json!({ "tt": "Call mum", "st": 1 })),
+        ];
+        let fake = std::sync::Arc::new(FakeCloud::persistent(dir.join("history.json"), move || vec![items]));
+        let cache = Cache::open(&dir.join("c.sqlite")).unwrap();
+        let mut engine =
+            Engine::open(fake.clone(), fake.history_key(), cache, WritePolicy { writes: true, destructive: false })
+                .unwrap();
+        engine.sync().unwrap();
+        let things = Things {
+            dir: dir.clone(),
+            account_path: dir.join("synthetic-account.dat"),
+            inner: Mutex::new(Inner {
+                engine: Some(engine),
+                email: Some("synthetic@example.test".into()),
+                last_sync_at: None,
+                last_error: None,
+            }),
+            last_view: Mutex::new(None),
+        };
+        fake.fail_next_commit(FailMode::UncertainNotApplied);
+        assert!(things.set_done(a.clone(), true, None).is_err(), "the timed-out tick reports an error");
+        // Before the fix every later change failed here: "An earlier change has an unknown outcome."
+        things.set_done(b.clone(), true, None).expect("the next change goes through");
+        let inner = things.lock();
+        let message = inner.last_error.clone().unwrap_or_default();
+        assert!(message.starts_with("Didn't reach Things Cloud, so not saved:"), "{message}");
+        let snap = inner.engine.as_ref().unwrap().snapshot();
+        let status = |id: &str| snap.tasks.iter().find(|t| t.id == id).map(|t| t.status);
+        assert_eq!(status(&b), Some(Status::Completed));
+        assert_eq!(status(&a), Some(Status::Open), "the lost tick wasn't saved");
+        drop(inner);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,8 +786,8 @@ mod tests {
 
     #[test]
     fn lists_today_evening_upcoming_and_check_off() {
-        let today = Local::now().date_naive();
-        let ts = |d: NaiveDate| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
+        let today = dates::today();
+        let ts = dates::date_to_wire;
         let (a, b, c, d, p) = (id::new_id(), id::new_id(), id::new_id(), id::new_id(), id::new_id());
         let mut e = engine_with(vec![
             Item::new(&p, "Task6", 0, json!({ "tt": "Classes", "tp": 1 })),
@@ -721,7 +807,7 @@ mod tests {
                 &c,
                 "Task6",
                 0,
-                json!({ "tt": "Quiz", "st": 2, "sr": ts(today + Duration::days(3)), "tir": ts(today + Duration::days(3)) }),
+                json!({ "tt": "Quiz", "st": 2, "sr": ts(dates::add_days(today, 3).unwrap()), "tir": ts(dates::add_days(today, 3).unwrap()) }),
             ),
             Item::new(&d, "Task6", 0, json!({ "tt": "Inbox thing", "st": 0 })),
         ]);
@@ -759,8 +845,8 @@ mod more_tests {
 
     #[test]
     fn deadlines_checklists_scheduling_and_adding() {
-        let today = Local::now().date_naive();
-        let ts = |d: NaiveDate| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
+        let today = dates::today();
+        let ts = dates::date_to_wire;
         let (due, task, cl) = (id::new_id(), id::new_id(), id::new_id());
         let dir = std::env::temp_dir().join(format!("chrono-things-test-{}", id::new_id()));
         let items = vec![
@@ -855,7 +941,7 @@ mod real_cache {
         let key = serde_json::from_str::<Value>(&raw).unwrap()["historyKey"].as_str().unwrap().to_string();
         let e = Engine::open(transport, Secret::new(key), cache, WritePolicy::default()).unwrap();
         let snap = e.snapshot();
-        let (day, evening, upcoming, later, _inbox) = lists(&snap, Local::now().date_naive());
+        let (day, evening, upcoming, later, _inbox) = lists(&snap, dates::today());
         println!("tasks in cache: {}; today: {} (+{} evening); upcoming days: {} ({} to-dos); later: {}; format problems: {}",
             snap.tasks.len(), day.len(), evening.len(), upcoming.len(), upcoming.iter().map(|g| g.items.len()).sum::<usize>(), later, e.format_problems().len());
     }
@@ -890,7 +976,7 @@ mod editing_tests {
 
     #[test]
     fn when_values_the_panel_sends() {
-        let today = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
+        let today = dates::ymd(2026, 11, 6).unwrap();
         assert_eq!(parse_when("inbox", today).unwrap(), When::Inbox);
         assert_eq!(parse_when("anytime", today).unwrap(), When::Anytime);
         assert_eq!(parse_when("tomorrow", today).unwrap(), When::Date { date: "2026-11-07".into() });
@@ -902,8 +988,8 @@ mod editing_tests {
 
     #[test]
     fn rename_notes_deadline_checklist_trash_and_cancel() {
-        let today = Local::now().date_naive();
-        let ts = |d: NaiveDate| d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
+        let today = dates::today();
+        let ts = dates::date_to_wire;
         let task = id::new_id();
         let things = things_with(vec![Item::new(
             &task,
@@ -930,7 +1016,7 @@ mod editing_tests {
         assert!(!it.notes_truncated);
         assert!(things.update(task.clone(), None, Some("   ".into()), None, None).is_err(), "a blank title is refused");
 
-        let due = (today + Duration::days(5)).format("%Y-%m-%d").to_string();
+        let due = dates::format_ymd(dates::add_days(today, 5).unwrap());
         let v = things.update(task.clone(), None, None, None, Some(Some(due.clone()))).unwrap();
         assert_eq!(find(&v).unwrap().deadline.as_deref(), Some(due.as_str()));
         let v = things.update(task.clone(), None, None, None, Some(None)).unwrap();
@@ -941,7 +1027,7 @@ mod editing_tests {
 
         let v = things.schedule(task.clone(), "inbox".into(), None).unwrap();
         assert!(v.inbox.iter().any(|i| i.id == task));
-        let later = (today + Duration::days(3)).format("%Y-%m-%d").to_string();
+        let later = dates::format_ymd(dates::add_days(today, 3).unwrap());
         let v = things.schedule(task.clone(), later.clone(), None).unwrap();
         assert!(v.upcoming.iter().any(|g| g.date == later && g.items.iter().any(|i| i.id == task)));
 

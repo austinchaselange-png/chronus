@@ -17,12 +17,56 @@ use crate::App;
 /// shutdown" screen after about five seconds, so this stays under that.
 pub const SESSION_END_WAIT: Duration = Duration::from_millis(4500);
 
+/// Logged instead of [`crate::CLEAN_EXIT`] when Windows ended the session before the page
+/// reported back, so its last save or push may not have finished. The next launch reports
+/// it (audit 2026-11-27, B-04). It must not contain `CLEAN_EXIT`.
+pub(crate) const SESSION_END_UNANSWERED: &str = "exit: windows ended the session before the page finished saving";
+
 static HANDLE: OnceLock<AppHandle> = OnceLock::new();
+
+/// The last line logged as Windows ends the session: clean only if the page answered, or
+/// was never asked.
+pub(crate) fn session_end_line(asked: bool, answered: bool) -> String {
+    if asked && !answered {
+        SESSION_END_UNANSWERED.to_string()
+    } else {
+        format!("{} (windows session ending)", crate::CLEAN_EXIT)
+    }
+}
+
+/// The page's final save for a session end reached the disk. That is what Windows is waiting
+/// for, so it counts as the answer even if the page's own reply never arrives: on 2026-11-30
+/// the page saved and its push failed within 171 ms, yet no reply came within 4.5 s (C-01).
+pub(crate) fn final_save_done(app: &App) {
+    if app.session_ending.load(Ordering::SeqCst) && !app.session_done.swap(true, Ordering::SeqCst) {
+        app.log("session end: the page's final save is on disk");
+    }
+}
+
+/// The page was asked to save for a session end and hasn't answered.
+pub(crate) fn unanswered(app: &App) -> bool {
+    app.session_ending.load(Ordering::SeqCst) && !app.session_done.load(Ordering::SeqCst)
+}
+
+/// Whether the page has to be asked to save as Windows ends the session: only when it has
+/// said it has something unsaved (audit 2026-12-03, E-02). At the 2026-11-30, 12-01 and
+/// 12-03 shutdowns the page never ran (not even its first step, which it logs at once), so
+/// waiting for it achieved nothing and every shutdown was logged as unanswered. The page
+/// reports as it goes instead: an edit is unsaved for the 180 ms before its save, and an open
+/// note's text is on disk as a draft a moment after each pause in typing.
+pub(crate) fn needs_page(app: &App) -> bool {
+    app.page_ready.load(Ordering::SeqCst)
+        && !app.close_approved.load(Ordering::SeqCst)
+        && app.page_unsaved.load(Ordering::SeqCst)
+}
 
 /// Asks the page to save everything now, the way Quit does, but with no questions
 /// (nobody is there to answer them). Returns false when there is nothing to ask.
 pub fn begin(handle: &AppHandle, app: &Arc<App>, reason: &str) -> bool {
-    if !app.page_ready.load(Ordering::SeqCst) || app.close_approved.load(Ordering::SeqCst) {
+    if !needs_page(app) {
+        if app.page_ready.load(Ordering::SeqCst) && !app.close_approved.load(Ordering::SeqCst) {
+            app.log(&format!("{reason}: nothing unsaved, so the page isn't asked"));
+        }
         return false;
     }
     if app.session_ending.swap(true, Ordering::SeqCst) {
@@ -118,6 +162,21 @@ unsafe extern "system" fn subclass_proc(
             if let Some(what) = what.filter(|what| first_in_a_while(what)) {
                 app.log(&format!("power: {what}"));
             }
+            // Sleep from PC sleep (1.2.1): the stretch between suspend and resume.
+            {
+                use std::sync::Mutex;
+                static SUSPENDED_AT: Mutex<Option<String>> = Mutex::new(None);
+                let mut suspended = SUSPENDED_AT.lock().unwrap_or_else(|p| p.into_inner());
+                match wparam as u32 {
+                    PBT_APMSUSPEND => *suspended = Some(crate::time::now_iso()),
+                    PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
+                        if let Some(from) = suspended.take() {
+                            app.note_gap(HANDLE.get(), from, crate::time::now_iso(), "sleep");
+                        }
+                    }
+                    _ => {}
+                }
+            }
             DefSubclassProc(hwnd, msg, wparam, lparam)
         }
         (WM_QUERYENDSESSION, Some((handle, app))) => {
@@ -128,7 +187,9 @@ unsafe extern "system" fn subclass_proc(
             1 // never refuse a sign-out or shutdown
         }
         (WM_ENDSESSION, Some((_, app))) => {
-            if wparam != 0 && app.session_ending.load(Ordering::SeqCst) {
+            let asked = wparam != 0 && app.session_ending.load(Ordering::SeqCst);
+            let mut answered = true;
+            if asked {
                 let started = Instant::now();
                 let saved = wait(&app, SESSION_END_WAIT, || {
                     let mut message: MSG = std::mem::zeroed();
@@ -142,10 +203,11 @@ unsafe extern "system" fn subclass_proc(
                     if saved { "answered" } else { "did not answer" },
                     started.elapsed().as_millis()
                 ));
+                answered = saved;
             }
             if wparam != 0 {
-                // Windows ends the process after this returns, without RunEvent::Exit.
-                app.log(&format!("{} (windows session ending)", crate::CLEAN_EXIT));
+                // Windows ends the process after this returns (RunEvent::Exit may follow).
+                app.log(&session_end_line(asked, answered));
             } else {
                 // Sign-out was cancelled: Chronus carries on as before.
                 app.session_ending.store(false, Ordering::SeqCst);
@@ -191,5 +253,35 @@ mod tests {
         assert!(!wait(&app, Duration::from_millis(60), || {}));
         assert!(started.elapsed() >= Duration::from_millis(60));
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_page_is_asked_only_when_it_has_something_unsaved() {
+        // E-02: everything on disk, so Windows doesn't wait and the exit is clean.
+        let app = App::for_tests();
+        app.page_ready.store(true, Ordering::SeqCst);
+        assert!(!needs_page(&app));
+        app.page_unsaved.store(true, Ordering::SeqCst);
+        assert!(needs_page(&app));
+        app.close_approved.store(true, Ordering::SeqCst);
+        assert!(!needs_page(&app), "already closing: the close handshake saved");
+        assert_eq!(session_end_line(false, true), format!("{} (windows session ending)", crate::CLEAN_EXIT));
+    }
+
+    #[test]
+    fn the_final_save_answers_for_the_page() {
+        // C-01: the page's reply may never arrive; its final save reaching the disk is enough.
+        let app = App::for_tests();
+        final_save_done(&app);
+        assert!(!app.session_done.load(Ordering::SeqCst), "no session end: nothing to answer");
+        app.session_ending.store(true, Ordering::SeqCst);
+        assert!(unanswered(&app));
+        final_save_done(&app);
+        assert!(app.session_done.load(Ordering::SeqCst));
+        assert!(!unanswered(&app));
+        assert_eq!(
+            session_end_line(true, !unanswered(&app)),
+            format!("{} (windows session ending)", crate::CLEAN_EXIT)
+        );
     }
 }

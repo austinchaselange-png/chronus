@@ -28,8 +28,8 @@
 
   function sampleApi() {
     const cals = [
-      { id: 'me', name: 'Austin', color: '#039be5', primary: true, visible: true },
-      { id: 'school', name: 'SUNY classes', color: '#33b679', primary: false, visible: true },
+      { id: 'me', name: 'Personal', color: '#039be5', primary: true, visible: true },
+      { id: 'school', name: 'Classes', color: '#33b679', primary: false, visible: true },
     ];
     const at = (d, h, m = 0) => {
       const x = new Date();
@@ -159,7 +159,12 @@
     );
     return { weekday: WEEKDAYS[d.getDay()], date, relative };
   }
-  const timeLabel = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const timeLabel = d =>
+    d.toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+    });
   // The tracker has 48 wall-clock cells, even on a 23/25-hour DST day.
   // Check each cell's actual occurrences: a repeated hour shares its two cells;
   // a skipped hour has none. Elapsed time since midnight is not a cell index.
