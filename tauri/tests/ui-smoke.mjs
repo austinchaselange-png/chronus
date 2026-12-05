@@ -403,6 +403,13 @@ await step(
   `const bar = document.querySelector('.app-titlebar').getBoundingClientRect(); const r = [...document.querySelectorAll('.wc')].map(b => b.getBoundingClientRect()); const sized = r.length === 3 && r.every(x => Math.round(x.width) === 46 && Math.abs(x.height - bar.height) < 1); const flush = Math.abs(r[2].right - innerWidth) < 1; document.body.classList.add('is-maximized'); const restore = getComputedStyle(document.querySelector('.wc-glyph-restore')).display !== 'none' && getComputedStyle(document.querySelector('.wc-glyph-max')).display === 'none'; document.body.classList.remove('is-maximized'); return sized && flush && restore ? 'ok' : JSON.stringify({ bar: bar.height, r: r.map(x => [x.width, x.height, x.right]), innerWidth, restore })`,
   v => v === 'ok',
 );
+// 1.2.2: File › Hide to Tray, Ctrl+M (Chronus keeps running, for a ChatGPT dot's --log). The
+// key itself needs the desktop app: e2e.js tray presses it and checks the window hides.
+await step(
+  'File has Hide to Tray, Ctrl+M',
+  `document.querySelector('#menubar [data-menu="File"]')?.click(); await new Promise(r => setTimeout(r, 200)); const item = [...document.querySelectorAll('.menu-item')].find(b => /Hide to Tray/.test(b.textContent)); const kbd = item?.querySelector('kbd')?.textContent || ''; document.body.click(); await new Promise(r => setTimeout(r, 100)); return Boolean(item) + '|' + /M$/.test(kbd.trim()) + '|' + !document.querySelector('.menu-item')`,
+  v => v === 'true|true|true',
+);
 // Audit 2026-11-14, #7: the Today tile and the unlogged-time note measure the same span,
 // so logged + unlogged adds up to the tile's "of the N h since …".
 await step(

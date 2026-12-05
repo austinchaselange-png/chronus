@@ -6352,6 +6352,7 @@ const SHORTCUTS = [
     [
       ['F11', 'Full screen'],
       ['Ctrl+Alt+P', 'Keep on top'],
+      ['Mod+M', 'Hide to the tray (keeps running)'],
       ['Mod+= · Mod+-', 'Larger · smaller text'],
       ['Mod+0', 'Actual text size'],
     ],

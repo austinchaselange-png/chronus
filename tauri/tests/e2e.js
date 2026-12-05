@@ -11,6 +11,8 @@
 //   mouse        real mouse and keyboard input through CDP: type codes into cells,
 //                secondary activity, copy/paste, undo/redo, note editor, rail resize;
 //                then relaunches and checks that the edits were saved
+//   tray         Ctrl+M hides the window to the tray, and the page keeps running there: an
+//                edit still rewrites the ChatGPT dot's summary.md
 //   snap         resting the pointer on Maximize opens the Windows 11 Snap Layouts flyout,
 //                and Esc returns to Chronus (audit 2026-11-14, #3)
 //   typing       loads a copy of a real tracker and types into cells while saves run,
@@ -716,6 +718,66 @@ async function snap() {
   }
 }
 
+// The visible top-level windows of process `pid`, as "class|title".
+function visibleWindows(pid) {
+  const script = `
+Add-Type -Namespace E2E -Name Vis -MemberDefinition @'
+public delegate bool EnumProc(System.IntPtr h, System.IntPtr l);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, System.IntPtr l);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n);
+'@
+$out = New-Object System.Collections.ArrayList
+[void][E2E.Vis]::EnumWindows({ param($h, $l) $p = 0; [void][E2E.Vis]::GetWindowThreadProcessId($h, [ref]$p); if ($p -eq ${Number(pid)} -and [E2E.Vis]::IsWindowVisible($h)) { $c = New-Object System.Text.StringBuilder 256; $t = New-Object System.Text.StringBuilder 256; [void][E2E.Vis]::GetClassName($h, $c, 256); [void][E2E.Vis]::GetWindowText($h, $t, 256); [void]$out.Add($c.ToString() + '|' + $t.ToString()) }; $true }, [System.IntPtr]::Zero)
+$out -join [char]10`;
+  return execFileSync('powershell', ['-NoProfile', '-Command', script]).toString().trim().split('\n').filter(Boolean);
+}
+// Whether Chronus's main window (titled "Chronus") is on screen.
+const hasVisibleWindow = pid => visibleWindows(pid).some(w => w.trim().endsWith('|Chronus'));
+
+// ---------- tray: Ctrl+M hides to the tray, and Chronus keeps working there ----------
+// For a ChatGPT dot (assistant-link.js): with the window hidden, an edit still rewrites
+// summary.md, so the page keeps running in the background.
+async function tray() {
+  const profile = newProfile('tray');
+  const app = await launch(profile, 9339);
+  const errors = [];
+  const summary = path.join(profile, 'assistant', 'summary.md');
+  const mtime = () => (fs.existsSync(summary) ? fs.statSync(summary).mtimeMs : 0);
+  try {
+    await app.run(`document.querySelector('#first-run-dismiss')?.click(); true`);
+    await wait(2500); // summary.md is first written 1.5 s after the page is ready
+    if (!hasVisibleWindow(app.pid)) errors.push('The window was not visible before Ctrl+M.');
+    const key = { modifiers: 2, key: 'm', code: 'KeyM', windowsVirtualKeyCode: 77 };
+    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key });
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+    await wait(1000);
+    const hidden = !hasVisibleWindow(app.pid);
+    if (!hidden) errors.push(`Ctrl+M did not hide the window (visible: ${visibleWindows(app.pid).join('; ')}).`);
+    if (app.child.exitCode !== null) errors.push('Chronus ended after Ctrl+M.');
+    const log = fs.readFileSync(path.join(profile, 'startup.log'), 'utf8');
+    if (!/window hidden to the tray \(Ctrl\+M\)/.test(log))
+      errors.push('startup.log has no "hidden to the tray" line.');
+    const before = mtime();
+    if (!before) errors.push('summary.md was not written after start-up.');
+    await app.run(
+      `(() => { const day = dayByDate(localDateKey()); day.slots[0] = state.categories.find(c => c.code !== 'X').code; save(); return true; })()`,
+    );
+    let after = before;
+    for (let i = 0; i < 50 && after === before; i++) {
+      await wait(200);
+      after = mtime();
+    }
+    if (after === before) errors.push('While hidden, an edit did not rewrite summary.md within 10 s.');
+    errors.push(...app.consoleErrors);
+    return { phase: 'tray', passed: !errors.length, hidden, summaryRewritten: after > before, errors, profile };
+  } finally {
+    await app.stop();
+  }
+}
+
 // ---------- crash: the clipboard is read only when pasting, and never twice at once ----------
 async function crash() {
   const errors = [];
@@ -789,7 +851,7 @@ async function crash() {
 }
 
 (async () => {
-  const phases = { firstrun, sessionend, mouse, typing, snap, crash };
+  const phases = { firstrun, sessionend, mouse, typing, snap, crash, tray };
   if (!phases[phase]) throw new Error(`Unknown phase ${phase}`);
   const result = await phases[phase]();
   fs.writeFileSync(path.join(resultsDir, `${phase}.json`), JSON.stringify(result, null, 2));

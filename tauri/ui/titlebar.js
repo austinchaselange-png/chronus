@@ -50,6 +50,7 @@
       SEP,
       { label: 'Settings…', shortcut: 'Mod+,', run: () => call('openSettings') },
       SEP,
+      { label: 'Hide to Tray', shortcut: 'Mod+M', run: () => desktop.windowControl && desktop.windowControl('tray') },
       { label: 'Close Window', shortcut: 'Alt+F4', run: () => desktop.windowControl && desktop.windowControl('close') },
       { label: 'Quit Chronus', shortcut: 'Mod+Q', run: () => desktop.windowControl && desktop.windowControl('quit') },
     ],
@@ -276,6 +277,20 @@
     ) {
       event.preventDefault();
       desktop.windowControl('quit');
+    }
+    // Ctrl+M hides Chronus to the tray: it keeps running in the background, so reminders,
+    // sync and `Chrono.exe --log` from a ChatGPT dot still work. The tray icon brings it back.
+    // Works while typing too: nothing is lost, and a note being typed stays open.
+    if (
+      mod &&
+      !event.repeat &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.code === 'KeyM' || event.key.toLowerCase() === 'm') &&
+      desktop.windowControl
+    ) {
+      event.preventDefault();
+      desktop.windowControl('tray');
     }
   });
   // Window keys: F11 full screen, Ctrl+Alt+P keep on top, Ctrl+= / Ctrl+- / Ctrl+0 text size.
