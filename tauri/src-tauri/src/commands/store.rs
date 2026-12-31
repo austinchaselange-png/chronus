@@ -31,7 +31,7 @@ pub async fn store_load(app: Shared<'_>) -> Res<Option<Value>> {
 }
 
 pub(crate) fn load_from_today() -> String {
-    integrity::load_from(chrono::Local::now().date_naive())
+    integrity::load_from(crate::time::today_local())
 }
 
 #[tauri::command]
@@ -145,10 +145,59 @@ pub(crate) fn protect_bulk_edit(c: &integrity::Comparison, last_protected_ms: i6
 /// When `save_payload` last protected a bulk edit (epoch ms).
 static LAST_PROTECTED_BULK_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
+/// What the last save had wrong, so a failure that lasts hours (the page retries every 30 s)
+/// is logged when it starts, when it changes and when it ends, not at every try.
+#[derive(Default)]
+pub(crate) struct SaveTrouble {
+    failed: Option<String>,
+    recovery: Option<String>,
+}
+
+impl SaveTrouble {
+    /// The lines to log for a save's outcome: `failed`, why it failed; `recovery`, why no
+    /// recovery point could be made for a save that worked (audit 2026-12-27, I-01, I-03).
+    pub(crate) fn note(&mut self, failed: Option<String>, recovery: Option<String>) -> Vec<String> {
+        let mut lines = Vec::new();
+        if failed != self.failed {
+            lines.push(match &failed {
+                Some(error) => format!("save failed: {error}"),
+                None => "saving works again".into(),
+            });
+        }
+        // A failed save says nothing about recovery points.
+        if failed.is_none() && recovery != self.recovery {
+            lines.push(match &recovery {
+                Some(error) => format!("saved, but no recovery point could be made: {error}"),
+                None => "recovery points are being made again".into(),
+            });
+            self.recovery = recovery;
+        }
+        self.failed = failed;
+        lines
+    }
+}
+
+static SAVE_TROUBLE: Mutex<SaveTrouble> = Mutex::new(SaveTrouble { failed: None, recovery: None });
+
 pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Value) -> Res<Value> {
+    let result = save_checked(handle, app, payload, metadata);
+    let failed = result.as_ref().err().map(ToString::to_string);
+    let recovery =
+        result.as_ref().ok().and_then(|out| out.get("recoveryError")).and_then(Value::as_str).map(str::to_string);
+    let lines = SAVE_TROUBLE.lock_ok().note(failed, recovery);
+    for line in lines {
+        app.log(&line);
+    }
+    result
+}
+
+fn save_checked(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Value) -> Res<Value> {
     {
         // An import is a whole tracker and replaces the history too.
         let import = metadata.get("source").and_then(Value::as_str) == Some("import");
+        // The page's last save as Windows signs out or shuts down: nobody can answer a
+        // question, and Rust takes it as the page's answer itself (audit 2026-12-01, C-01).
+        let session_end = jsjson::truthy(metadata.get("sessionEnd"));
         let mut payload = payload;
         // One look at the stored tracker (by reference, no copy) fills in the days the
         // page doesn't hold and measures the change.
@@ -158,6 +207,8 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
             if let (false, Some(stored)) = (import, current) {
                 fill_missing_days(stored, &mut payload);
             }
+            // Empty days ahead of today are the page's working space, not data (B-03).
+            integrity::drop_empty_days_after(&mut payload, &today_local());
             current.map(|current| {
                 let schema_of = |p: &Value| match p.get("schemaVersion") {
                     Some(v) if jsjson::truthy(Some(v)) => jsjson::to_number(Some(v)),
@@ -176,9 +227,7 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
         let tracker = CheckedTracker::check(payload)?;
         if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
             if generation != app.generation.load(Ordering::SeqCst) {
-                return Ok(
-                    json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }),
-                );
+                return Ok(app.stale_save());
             }
         }
         let source = match metadata.get("source").and_then(Value::as_str) {
@@ -189,7 +238,7 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
             Some((c, upgrade, moves)) => (Some(c), *upgrade, moves.as_str()),
             None => (None, false, ""),
         };
-        if source == "save" && comparison.is_some_and(|c| c.requires_confirmation) {
+        if source == "save" && !session_end && comparison.is_some_and(|c| c.requires_confirmation) {
             let window = main_window(handle);
             let detail = format!(
                 "{}{}\n\nChronus will create a protected recovery point before saving. Continue?",
@@ -238,9 +287,7 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
         // or while the confirmation dialog above was open.
         if let Some(generation) = metadata.get("generation").and_then(Value::as_u64) {
             if generation != app.generation.load(Ordering::SeqCst) {
-                return Ok(
-                    json!({ "cancelled": true, "stale": true, "message": "Chronus loaded newer data from Google Drive, so that edit was not applied." }),
-                );
+                return Ok(app.stale_save());
             }
         }
         let started = std::time::Instant::now();
@@ -250,6 +297,13 @@ pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, m
         }
         if std::env::var("CHRONO_TRACE_MAIN_THREAD").as_deref() == Ok("1") {
             app.log(&format!("save {reason} took {} ms", started.elapsed().as_millis()));
+        }
+        if result.is_ok() {
+            app.mark_unsynced();
+        }
+        if session_end && result.is_ok() {
+            drop(repo);
+            session_end::final_save_done(app);
         }
         result.map_err(Into::into)
     }
@@ -269,6 +323,19 @@ mod tests {
         );
         let page = HistoryPage { days: vec![json!({ "date": "2026-09-30" })], generation: 3 };
         assert_eq!(serde_json::to_string(&page).unwrap(), r#"{"days":[{"date":"2026-09-30"}],"generation":3}"#);
+    }
+
+    #[test]
+    fn a_failing_save_is_logged_when_it_starts_changes_and_ends() {
+        let mut trouble = SaveTrouble::default();
+        let full = || Some("There is not enough space on the disk. (os error 112)".to_string());
+        assert!(trouble.note(None, None).is_empty(), "a normal save logs nothing");
+        assert_eq!(trouble.note(full(), None).len(), 1);
+        assert!(trouble.note(full(), None).is_empty(), "the retries stay quiet");
+        assert_eq!(trouble.note(None, None), ["saving works again"]);
+        assert!(trouble.note(None, full())[0].starts_with("saved, but no recovery point"));
+        assert!(trouble.note(None, full()).is_empty());
+        assert_eq!(trouble.note(None, None), ["recovery points are being made again"]);
     }
 
     #[test]

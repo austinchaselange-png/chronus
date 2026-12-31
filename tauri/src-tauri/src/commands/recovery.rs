@@ -52,7 +52,7 @@ pub async fn recovery_restore(app: Shared<'_>, revision_id: String) -> Res<Value
         let mut restored = repo.restore(&revision_id)?;
         // A restore replaces the tracker too: saves queued against the old data are refused.
         // The page adopts the new generation with the restored payload, so its next edit saves.
-        let generation = app.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = app.replaced(ReplacedBy::Restore);
         restored["generation"] = json!(generation);
         Ok(restored)
     })

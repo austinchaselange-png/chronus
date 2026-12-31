@@ -11,6 +11,12 @@
 //   mouse        real mouse and keyboard input through CDP: type codes into cells,
 //                secondary activity, copy/paste, undo/redo, note editor, rail resize;
 //                then relaunches and checks that the edits were saved
+//   handover     with the one-copy rule on (under the test profile's own identifier), a second
+//                Chrono.exe --log / --things reaches the running copy: one receipt per request
+//                id, a repeat isn't run twice, ten at once all land; closed, --log starts
+//                Chronus in the tray and logs
+//   tray         Ctrl+M hides the window to the tray, and the page keeps running there: an
+//                edit still rewrites the ChatGPT dot's summary.md
 //   snap         resting the pointer on Maximize opens the Windows 11 Snap Layouts flyout,
 //                and Esc returns to Chronus (audit 2026-11-14, #3)
 //   typing       loads a copy of a real tracker and types into cells while saves run,
@@ -48,13 +54,14 @@ function newProfile(name) {
   return dir;
 }
 
-async function launch(profile, port) {
+async function launch(profile, port, extraEnv = {}) {
   const child = spawn(exe, [], {
     env: {
       ...process.env,
       CHRONO_TEST_USER_DATA: profile,
       CHRONO_TEST_WIDTH: '1440',
       CHRONO_TEST_HEIGHT: '900',
+      ...extraEnv,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     },
     stdio: 'ignore',
@@ -269,14 +276,41 @@ async function sessionend() {
   if (dialog) errors.push(`a dialog was shown: ${dialog}`);
   const usable = await app.run(`!document.body.inert`);
   if (!usable) errors.push('the page stayed frozen after the session end');
+  // E-02 (audit 2026-12-03): with nothing unsaved, the page isn't asked and Windows isn't kept
+  // waiting. At a real shutdown the page never got to run at all.
+  await wait(500);
+  if (!(await app.run(`!savePending && !saveTimer`))) errors.push('edits were still unsaved after the session end');
+  const clean = postSessionEnd(app.pid);
+  const cleanMs = Number(/ms=(\d+)/.exec(clean)?.[1]);
+  if (!/nothing unsaved, so the page isn't asked/.test(fs.readFileSync(path.join(profile, 'startup.log'), 'utf8')))
+    errors.push('startup.log has no "nothing unsaved, so the page isn\'t asked"');
+  if (!(cleanMs < 1000)) errors.push(`a session end with nothing unsaved took ${cleanMs} ms`);
+  // A note being typed is on disk a moment after a pause, and goes in at the next start
+  // although Chronus was ended without a chance to save it.
+  const typed = 'Typed before the power cut';
+  await app.run(
+    `(async () => { await selectSlots(localDateKey(), 6, 6); openNoteEditor('cell'); const box = document.querySelector('#note-text'); box.value = ${JSON.stringify(typed)}; box.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`,
+  );
+  await wait(1200);
+  const draftFile = path.join(profile, 'note-draft.json');
+  if (!fs.existsSync(draftFile)) errors.push('the open note was not written to note-draft.json');
   errors.push(...app.consoleErrors.filter(Boolean));
-  await app.stop();
+  await app.stop(); // ended by force: nothing more is saved
+  const again = await launch(profile, 9333);
+  await wait(2500);
+  const restored = JSON.parse(fs.readFileSync(tracker, 'utf8')).days.find(d => d.date === date)?.notes?.[6];
+  if (restored !== typed) errors.push(`the note was not put back at the next start (${restored})`);
+  if (fs.existsSync(draftFile)) errors.push('note-draft.json was left after the note was put back');
+  errors.push(...again.consoleErrors.filter(Boolean));
+  await again.stop();
   return {
     phase: 'sessionend',
     passed: !errors.length,
     whileLocked,
     sent,
     saved,
+    clean,
+    restored,
     log: log.split('\n').filter(l => /session/.test(l)),
     errors,
     profile,
@@ -689,6 +723,157 @@ async function snap() {
   }
 }
 
+// The visible top-level windows of process `pid`, as "class|title".
+function visibleWindows(pid) {
+  const script = `
+Add-Type -Namespace E2E -Name Vis -MemberDefinition @'
+public delegate bool EnumProc(System.IntPtr h, System.IntPtr l);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, System.IntPtr l);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint p);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n);
+'@
+$out = New-Object System.Collections.ArrayList
+[void][E2E.Vis]::EnumWindows({ param($h, $l) $p = 0; [void][E2E.Vis]::GetWindowThreadProcessId($h, [ref]$p); if ($p -eq ${Number(pid)} -and [E2E.Vis]::IsWindowVisible($h)) { $c = New-Object System.Text.StringBuilder 256; $t = New-Object System.Text.StringBuilder 256; [void][E2E.Vis]::GetClassName($h, $c, 256); [void][E2E.Vis]::GetWindowText($h, $t, 256); [void]$out.Add($c.ToString() + '|' + $t.ToString()) }; $true }, [System.IntPtr]::Zero)
+$out -join [char]10`;
+  return execFileSync('powershell', ['-NoProfile', '-Command', script]).toString().trim().split('\n').filter(Boolean);
+}
+// Whether Chronus's main window (titled "Chronus") is on screen.
+const hasVisibleWindow = pid => visibleWindows(pid).some(w => w.trim().endsWith('|Chronus'));
+
+// ---------- tray: Ctrl+M hides to the tray, and Chronus keeps working there ----------
+// For a ChatGPT dot (assistant-link.js): with the window hidden, an edit still rewrites
+// summary.md, so the page keeps running in the background.
+async function tray() {
+  const profile = newProfile('tray');
+  const app = await launch(profile, 9339);
+  const errors = [];
+  const summary = path.join(profile, 'assistant', 'summary.md');
+  const mtime = () => (fs.existsSync(summary) ? fs.statSync(summary).mtimeMs : 0);
+  try {
+    await app.run(`document.querySelector('#first-run-dismiss')?.click(); true`);
+    await wait(2500); // summary.md is first written 1.5 s after the page is ready
+    if (!hasVisibleWindow(app.pid)) errors.push('The window was not visible before Ctrl+M.');
+    const key = { modifiers: 2, key: 'm', code: 'KeyM', windowsVirtualKeyCode: 77 };
+    await app.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key });
+    await app.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+    await wait(1000);
+    const hidden = !hasVisibleWindow(app.pid);
+    if (!hidden) errors.push(`Ctrl+M did not hide the window (visible: ${visibleWindows(app.pid).join('; ')}).`);
+    if (app.child.exitCode !== null) errors.push('Chronus ended after Ctrl+M.');
+    const log = fs.readFileSync(path.join(profile, 'startup.log'), 'utf8');
+    if (!/window hidden to the tray \(Ctrl\+M\)/.test(log))
+      errors.push('startup.log has no "hidden to the tray" line.');
+    const before = mtime();
+    if (!before) errors.push('summary.md was not written after start-up.');
+    await app.run(
+      `(() => { const day = dayByDate(localDateKey()); day.slots[0] = state.categories.find(c => c.code !== 'X').code; save(); return true; })()`,
+    );
+    let after = before;
+    for (let i = 0; i < 50 && after === before; i++) {
+      await wait(200);
+      after = mtime();
+    }
+    if (after === before) errors.push('While hidden, an edit did not rewrite summary.md within 10 s.');
+    errors.push(...app.consoleErrors);
+    return { phase: 'tray', passed: !errors.length, hidden, summaryRewritten: after > before, errors, profile };
+  } finally {
+    await app.stop();
+  }
+}
+
+// ---------- handover: a second Chrono.exe --log / --things reaches the running copy ----------
+// The path a ChatGPT dot uses (1.2.2). A test profile normally skips the one-copy rule;
+// CHRONO_TEST_SINGLE_INSTANCE=1 turns it on under an identifier of the profile's own, so these
+// commands can only reach this test copy, never the real Chronus.
+async function handover() {
+  const profile = newProfile('handover');
+  const env = { ...process.env, CHRONO_TEST_USER_DATA: profile, CHRONO_TEST_SINGLE_INSTANCE: '1' };
+  const receipts = () => {
+    try {
+      return fs.readFileSync(path.join(profile, 'assistant', 'receipts.md'), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  const lineFor = id =>
+    receipts()
+      .split('\n')
+      .filter(l => l.includes(`[${id}]`));
+  const waitFor = async (test, ms = 15000) => {
+    for (let t = 0; t < ms; t += 200) {
+      if (test()) return true;
+      await wait(200);
+    }
+    return false;
+  };
+  const send = args => spawn(exe, args, { env, stdio: 'ignore' });
+  const sent = child => new Promise(resolve => child.once('exit', resolve));
+  const errors = [];
+  const results = {};
+  let app = await launch(profile, 9340, { CHRONO_TEST_SINGLE_INSTANCE: '1' });
+  let fresh = null;
+  try {
+    await app.run(`document.querySelector('#first-run-dismiss')?.click(); true`);
+    const { name, code } = await app.run(
+      `(() => { const c = state.categories.find(c => c.active !== false && c.code !== 'X'); return { name: c.name, code: c.code }; })()`,
+    );
+    // One --log, handed over: logged once, with a receipt that has its id.
+    await sent(send(['--log', `9-10am ${name}`, '--id', 'h1']));
+    if (!(await waitFor(() => lineFor('h1').length))) errors.push('No receipt for [h1].');
+    results.h1 = lineFor('h1');
+    if (!/Logged /.test(results.h1[0] || '')) errors.push(`[h1] wasn't logged: ${results.h1[0]}`);
+    const cells = await app.run(`dayByDate(localDateKey()).slots.slice(18, 20).join(',')`);
+    if (cells !== `${code},${code}`) errors.push(`9-10 AM holds ${cells}, not ${code}.`);
+    // The same request again: not run twice, and the new receipt says so.
+    await sent(send(['--log', `9-10am ${name}`, '--id', 'h1']));
+    await waitFor(() => lineFor('h1').length > 1, 8000);
+    results.again = lineFor('h1');
+    if (results.again.length !== 2 || !/Sent again, so not run again/.test(results.again[1] || ''))
+      errors.push(`Sending [h1] again gave: ${results.again.join(' / ')}`);
+    // Ten at once: ten receipts, none lost.
+    const burst = Array.from({ length: 10 }, (_, n) =>
+      send(['--log', `yesterday ${n + 1}-${n + 2}pm ${name}`, '--id', `b${n}`]),
+    );
+    await Promise.all(burst.map(sent));
+    await waitFor(() => Array.from({ length: 10 }, (_, n) => lineFor(`b${n}`).length).every(Boolean), 20000);
+    results.burst = Array.from({ length: 10 }, (_, n) => lineFor(`b${n}`).length);
+    if (!results.burst.every(n => n === 1)) errors.push(`Receipts for the ten at once: ${results.burst.join(',')}`);
+    // --things with no Things account: a receipt that says why not.
+    await sent(send(['--things', 'add Buy milk | when today', '--id', 't1']));
+    await waitFor(() => lineFor('t1').length);
+    results.things = lineFor('t1');
+    if (!/things "add Buy milk \| when today" · Not done/.test(results.things[0] || ''))
+      errors.push(`--things gave: ${results.things[0] || 'no receipt'}`);
+    // Hostile text goes through as text.
+    await sent(send(['--log', `it's 3-4pm ${name} & 100% $HOME \`date\``, '--id', 'q1']));
+    await waitFor(() => lineFor('q1').length);
+    results.odd = lineFor('q1');
+    if (!results.odd.length) errors.push('No receipt for the text with quotes, &, % and $.');
+    if (app.child.exitCode !== null) errors.push('The running copy ended.');
+    errors.push(...app.consoleErrors);
+    await app.stop();
+    app = null;
+    // Chronus closed: --log starts it, it logs, and the window stays in the tray.
+    fresh = send(['--log', `6-7am ${name}`, '--id', 'c1']);
+    if (!(await waitFor(() => lineFor('c1').length, 30000))) errors.push('No receipt for [c1] after a cold start.');
+    results.cold = lineFor('c1');
+    if (!/Logged /.test(results.cold[0] || '')) errors.push(`[c1] wasn't logged: ${results.cold[0]}`);
+    await wait(5000); // past the 4 s fallback that shows a window that never appeared
+    results.coldVisible = visibleWindows(fresh.pid);
+    if (results.coldVisible.some(w => w.trim().endsWith('|Chronus')))
+      errors.push('Started by --log, the window came up instead of staying in the tray.');
+    const log = fs.readFileSync(path.join(profile, 'startup.log'), 'utf8');
+    if (!/staying in the tray \(started by the command line\)/.test(log))
+      errors.push('No "staying in the tray" log line.');
+    return { phase: 'handover', passed: !errors.length, results, errors, profile };
+  } finally {
+    if (app) await app.stop();
+    if (fresh && fresh.exitCode === null) fresh.kill();
+  }
+}
+
 // ---------- crash: the clipboard is read only when pasting, and never twice at once ----------
 async function crash() {
   const errors = [];
@@ -762,7 +947,7 @@ async function crash() {
 }
 
 (async () => {
-  const phases = { firstrun, sessionend, mouse, typing, snap, crash };
+  const phases = { firstrun, sessionend, mouse, typing, snap, crash, tray, handover };
   if (!phases[phase]) throw new Error(`Unknown phase ${phase}`);
   const result = await phases[phase]();
   fs.writeFileSync(path.join(resultsDir, `${phase}.json`), JSON.stringify(result, null, 2));

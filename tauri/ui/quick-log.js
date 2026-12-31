@@ -14,8 +14,10 @@
     return n.getHours() * 2 + Math.floor(n.getMinutes() / 30);
   };
   const slotTime = i => {
-    const h = Math.floor(i / 2) % 24;
-    return `${h % 12 || 12}:${i % 2 ? '30' : '00'} ${h < 12 ? 'AM' : 'PM'}`;
+    return (
+      window.TimeTrackerCore?.clockText ||
+      (n => `${Math.floor(n / 60) % 12 || 12}:${String(n % 60).padStart(2, '0')} ${n % 1440 < 720 ? 'AM' : 'PM'}`)
+    )(i * 30);
   };
   const colorOf = code => (typeof uiColor === 'function' ? uiColor(cat(code)?.color) : null) || '#8e8e93';
   const activities = () => state.categories.filter(c => c.active && c.code !== 'X');

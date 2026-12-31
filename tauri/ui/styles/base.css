@@ -2826,6 +2826,13 @@ body[data-rail-squeezed='true'][data-rail-peek='true'] .activity-rail {
   opacity: 0;
 }
 
+/* The colour input itself is invisible, so the circle shows the focus ring (SP-6). */
+.color-well:has(input:focus-visible),
+.accent-swatch.custom:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .save-bar {
   position: fixed;
   left: 50%;

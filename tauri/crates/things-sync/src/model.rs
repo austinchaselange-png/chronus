@@ -174,12 +174,16 @@ impl Snapshot {
 pub struct DueReminder {
     pub task_id: String,
     pub title: String,
-    pub at: chrono::NaiveDateTime,
+    pub at: things_cloud::dates::DateTime,
 }
 
 /// Open, untrashed tasks whose reminder falls within `(after, until]`
 /// (local wall-clock time).
-pub fn due_reminders(state: &State, after: chrono::NaiveDateTime, until: chrono::NaiveDateTime) -> Vec<DueReminder> {
+pub fn due_reminders(
+    state: &State,
+    after: things_cloud::dates::DateTime,
+    until: things_cloud::dates::DateTime,
+) -> Vec<DueReminder> {
     let mut out: Vec<DueReminder> = state
         .tasks
         .values()
@@ -187,7 +191,7 @@ pub fn due_reminders(state: &State, after: chrono::NaiveDateTime, until: chrono:
         .filter_map(|t| {
             let offset = t.alarm_offset?;
             let date = t.reminder_date.or(t.effective_start_date())?;
-            let at = date.and_hms_opt(0, 0, 0)? + chrono::Duration::seconds(offset);
+            let at = things_cloud::dates::date_at(date, offset)?;
             (at > after && at <= until).then(|| DueReminder { task_id: t.id.clone(), title: t.title.clone(), at })
         })
         .collect();
@@ -236,7 +240,7 @@ mod tests {
         assert_eq!(v["type"], "task");
         assert_eq!(v["start"], "anytime");
 
-        let d = |s: &str| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+        let d = |s: &str| things_cloud::dates::DateTime::strptime("%Y-%m-%d %H:%M", s).unwrap();
         let due = due_reminders(&s, d("2026-02-11 07:00"), d("2026-02-11 08:00"));
         assert_eq!(due.len(), 1);
         assert!(due_reminders(&s, d("2026-02-11 07:30"), d("2026-02-11 08:00")).is_empty());

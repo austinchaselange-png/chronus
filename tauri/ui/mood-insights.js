@@ -140,6 +140,15 @@
   };
   const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+  // A day's tags: its own, and those repeating on its weekday it hasn't turned off (as
+  // Core.dayTagIds, which this file doesn't load).
+  const tagIdsOf = (s, d) => {
+    const weekday = new Date(`${d.date}T12:00:00`).getDay();
+    return (s.dayTags || [])
+      .filter(t => d.tags?.includes(t.id) || (t.weekdays?.includes(weekday) && !d.tags?.includes(`-${t.id}`)))
+      .map(t => t.id);
+  };
+
   function features(s, today) {
     const sleepCodes = new Set(s.categories.filter(c => /sleep|nap/i.test(`${c.name} ${c.group}`)).map(c => c.code));
     const groupOf = new Map(s.categories.filter(c => c.code !== 'X').map(c => [c.code, c.group]));
@@ -170,6 +179,7 @@
       }
       rows.push({
         date: d.date,
+        tags: new Set(tagIdsOf(s, d)),
         mood: d.mood ?? null,
         energy: d.energy ?? null,
         sleep: sleepCodes.size && (prev || sleep) ? sleep : null,
@@ -249,6 +259,14 @@
         cut => (cut === 0 ? `the day after any ${g}` : `the day after ${fmtH(cut)} h or more of ${g}`),
       );
     }
+    // Day tags (1.2): how tagged days (sick, travel…) compare, with the same checks as the rest.
+    for (const tag of s.preferences?.beta?.features?.dayTags === false ? [] : s.dayTags || [])
+      test(
+        `tag:${tag.id}`,
+        r => (r.tags.has(tag.id) ? 1 : 0),
+        'tag',
+        () => `on days tagged ${tag.name}`,
+      );
     if (outcome === 'mood')
       test(
         'energy',

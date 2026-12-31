@@ -59,11 +59,11 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 fn now_ms() -> i64 {
-    chrono::Local::now().timestamp_millis()
+    crate::time::now_ms()
 }
 
 fn valid_date(s: &str) -> bool {
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok() && s.len() == 10
+    crate::time::parse_ymd(s).is_some() && s.len() == 10
 }
 fn nonneg(v: &Value) -> bool {
     v.as_f64().map(|x| x.is_finite() && x >= 0.0).unwrap_or(false)
@@ -215,7 +215,7 @@ pub fn load_from(dir: &Path) -> Res<Value> {
 }
 
 fn local_day() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
+    crate::time::today_local().to_string()
 }
 
 /// Swaps `replacement` in for `file` and leaves the file it displaced at `displaced`.
@@ -260,7 +260,8 @@ pub fn apply_in(dir: &Path, ops: &[Value]) -> Res<Value> {
 /// `before_swap` runs just before the new file is swapped in; tests use it to
 /// save "as MacroTrack" at the worst possible moment.
 fn apply_in_with(dir: &Path, ops: &[Value], before_swap: &mut dyn FnMut(&Path)) -> Res<Value> {
-    let _guard = WRITE_LOCK.lock().map_err(|_| "Busy")?;
+    // Recovers from a panic while it was held, like every other lock (audit 2026-11-27, B-06).
+    let _guard = crate::LockExt::lock_ok(&WRITE_LOCK);
     remove_stale_displaced(dir);
     let file = data_file(dir);
     let Some(first) = read_bytes(&file)? else {

@@ -49,4 +49,13 @@ function callSource(source, head) {
   throw new Error('Unbalanced parentheses');
 }
 
-module.exports = { read, functionSource, callSource };
+// The text of the block that starts at the first occurrence of `head` (for example
+// "if (typeof x === 'function') {"), through its closing brace.
+function blockSource(source, head) {
+  const start = source.indexOf(head);
+  if (start < 0) throw new Error(`${head} not found`);
+  const open = source.indexOf('{', start + head.length - 1);
+  return source.slice(start, matchBrace(source, open) + 1);
+}
+
+module.exports = { read, functionSource, callSource, blockSource };

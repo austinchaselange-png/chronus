@@ -20,7 +20,7 @@ fn main() {
                     "warnings": v.warnings.len(),
                     "hash": jsjson::content_hash(&payload),
                     "summary": jsjson::stringify(&v.summary.to_value()),
-                    "roundTrip": integrity::pretty_bytes(&payload) == bytes,
+                    "roundTrip": integrity::pretty_bytes(&payload) == bytes || integrity::compact_bytes(&payload) == bytes,
                 })
             }
             Err(e) => json!({ "file": integrity::file_name(path), "parseError": e.to_string() }),

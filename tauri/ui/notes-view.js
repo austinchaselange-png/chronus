@@ -11,27 +11,28 @@ let notesLimit = 120;
 const NOTES_STEP = 120;
 
 function collectNotes() {
-  const out = [];
   const days = allTimelineDays();
-  for (let d = days.length - 1; d >= 0; d--) {
-    const day = days[d];
-    if (!day.notes.some(Boolean)) continue;
-    let start = -1;
-    for (let i = 0; i <= Core.SLOT_COUNT; i++) {
-      const note = i < Core.SLOT_COUNT ? day.notes[i] : null;
-      if (start >= 0 && note !== day.notes[start]) {
-        out.push({
-          date: day.date,
-          start,
-          end: i - 1,
-          note: day.notes[start],
-          code: day.slots[start],
-          with: Core.withAt(day, start),
-        });
-        start = -1;
-      }
-      if (note && start < 0) start = i;
+  return days.slice().reverse().flatMap(notesForDay);
+}
+
+function notesForDay(day) {
+  if (!day.notes.some(Boolean)) return [];
+  const out = [];
+  let start = -1;
+  for (let i = 0; i <= Core.SLOT_COUNT; i++) {
+    const note = i < Core.SLOT_COUNT ? day.notes[i] : null;
+    if (start >= 0 && note !== day.notes[start]) {
+      out.push({
+        date: day.date,
+        start,
+        end: i - 1,
+        note: day.notes[start],
+        code: day.slots[start],
+        with: Core.withAt(day, start),
+      });
+      start = -1;
     }
+    if (note && start < 0) start = i;
   }
   return out;
 }

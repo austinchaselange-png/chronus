@@ -1,0 +1,423 @@
+:root {
+  --font: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --sidebar-w: 213px;
+  --sidebar-compact-w: 72px;
+  --desk-nav-active: color-mix(in srgb, var(--label) 11%, transparent);
+  --desk-toolbar-control: color-mix(in srgb, var(--sidebar) 90%, var(--label));
+  --desk-inset: clamp(12px, 1.55vw, 22px);
+}
+
+.main-col {
+  border-radius: var(--sheet-r) var(--sheet-r) 0 0;
+  box-shadow: none;
+}
+
+/* Signature Desk */
+:root[data-desk-layout='23'] .app-titlebar .brand-title {
+  display: inline;
+}
+
+body .sidebar .nav-button[data-view].active,
+body .sidebar .nav-button[data-view].active .nav-icon,
+body .sidebar .side-foot .settings-button.active,
+body .sidebar .side-foot .settings-button.active .nav-icon {
+  color: var(--label);
+}
+
+body .sidebar .side-sel,
+body .sidebar .side-sel.ready {
+  background: var(--desk-nav-active);
+}
+
+.sidebar .side-nav .nav-button {
+  height: 32px;
+}
+
+body .sidebar .side-label {
+  color: var(--label-2);
+}
+
+body .side-glance {
+  margin-top: 9px;
+  border-top: 1px solid var(--sep);
+}
+
+body .side-glance > :first-child {
+  margin-top: 0;
+}
+
+body .side-glance .sg-block {
+  background: transparent;
+  box-shadow: none;
+}
+
+.desk-dial {
+  width: min(100%, 142px);
+  margin: 5px auto;
+  flex: none;
+  color: var(--label);
+}
+
+.desk-dial svg {
+  display: block;
+  width: 100%;
+}
+
+.desk-dial-track,
+.desk-dial-ticks {
+  fill: none;
+  stroke: var(--label-3);
+}
+
+.desk-dial-track {
+  stroke-width: 8;
+  opacity: 0.28;
+}
+
+.desk-dial-ticks {
+  stroke-width: 1.3;
+  stroke-dasharray: 0.11 0.89;
+}
+
+.desk-dial text {
+  fill: currentColor;
+  font: 650 17px var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+.desk-dial .desk-dial-period {
+  font-size: 7px;
+  letter-spacing: 0.035em;
+}
+
+body[data-compact-nav='true'] .side-glance [data-tile='today'] {
+  display: block;
+}
+
+body[data-compact-nav='true'] .side-glance {
+  padding-inline: 3px;
+}
+
+body[data-compact-nav='true'] .side-glance [data-tile='today'] .sg-block {
+  padding: 0;
+}
+
+body[data-compact-nav='true'] .side-glance [data-tile='today'] .sg-block > :not(.desk-dial) {
+  display: none;
+}
+
+@media (max-height: 920px) {
+  .desk-dial {
+    width: min(100%, 106px);
+  }
+
+  body .side-glance .sg-block {
+    padding-block: 3px 7px;
+  }
+}
+
+/* Open Desk */
+:root[data-desk-layout='31'] .sidebar,
+:root[data-desk-layout='31'] .tb-center :is(.titlebar-title, .side-label, .side-sel) {
+  display: none;
+}
+
+:root[data-desk-layout='31'] .main-col {
+  margin-left: 11px;
+}
+
+:root[data-desk-layout='31'] .app-titlebar {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+:root[data-desk-layout='31'] .tb-center {
+  display: flex;
+  padding-inline: 8px;
+  pointer-events: auto;
+}
+
+.tb-center .side-nav {
+  flex: 0 1 auto;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  padding: 2px;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tb-center .nav-button.in-more,
+.nav-more[hidden] {
+  display: none;
+}
+
+.tb-center :is(.nav-button, .nav-more) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--label);
+  font: 500 var(--t12) var(--font);
+  white-space: nowrap;
+}
+
+.tb-center :is(.nav-button, .nav-more):hover,
+.tb-center .nav-more[aria-expanded='true'],
+.tb-center .nav-button.active {
+  background: var(--desk-nav-active);
+}
+
+.tb-center .nav-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--label-2);
+}
+
+.tb-center .settings-button {
+  margin-left: 3px;
+}
+
+.tb-center .settings-button .nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+.sidebar .app-notices:not(:empty) {
+  flex: none;
+  padding: 0 8px 8px;
+}
+
+/* Without a sidebar, the save state is a dot here with a warning beside it when something is
+   wrong. Screen readers get the text either way. */
+.tb-center .save-state {
+  flex: none;
+  justify-content: center;
+  min-width: 16px;
+  margin-left: 6px;
+  gap: 0;
+  font-size: 0;
+}
+
+.tb-center .save-state[data-sync='error']::before {
+  background: var(--red);
+}
+
+.tb-center .app-notices {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.tb-center .side-sync-health {
+  display: block;
+  width: auto;
+  max-width: 170px;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tb-center .side-sync-health span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+/* The unlogged-time prompt and a signed-out calendar are reminders, not faults. */
+.side-sync-health:is(.is-gap, .is-calendar) {
+  border-color: var(--sep);
+  background: var(--fill-hover);
+}
+
+/* Icons-only sidebar: a mark with the words in its tooltip. */
+body[data-compact-nav='true'] .sidebar .side-sync-health {
+  padding: 6px 0;
+  text-align: center;
+}
+
+body[data-compact-nav='true'] .sidebar .side-sync-health::before {
+  content: '!';
+  font: 700 14px var(--font);
+  color: var(--red);
+}
+
+body[data-compact-nav='true'] .sidebar .side-sync-health :is(b, span) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+@media (max-width: 1170px) and (min-width: 901px) {
+  .tb-center .nav-button {
+    padding-inline: 5px;
+  }
+
+  .tb-center .nav-icon {
+    display: none;
+  }
+
+  .tb-center .settings-button .nav-icon {
+    display: block;
+  }
+}
+
+@media (max-width: 900px) {
+  :root[data-desk-layout='31'] {
+    --app-tb-h: 77px;
+  }
+
+  :root[data-desk-layout='31'] .app-titlebar {
+    grid-template-columns: 1fr auto;
+    grid-template-rows: 42px 35px;
+  }
+
+  :root[data-desk-layout='31'] .tb-center {
+    grid-area: 2 / 1 / 3 / -1;
+    padding-inline: 0 10px;
+  }
+
+  :root[data-desk-layout='31'] .main-col {
+    margin-left: 7px;
+  }
+
+  :root[data-desk-layout='31'] .app-titlebar .window-controls {
+    height: 42px;
+  }
+}
+
+.tracker-panel .desk-notes:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 2vw, 28px);
+  flex: none;
+  padding: 10px 0 8px;
+  margin: 0 var(--desk-inset) 2px;
+  border-top: 1px solid var(--sep);
+  font-size: var(--t12);
+}
+
+.desk-notes-date {
+  display: grid;
+  flex: 0 0 clamp(95px, 17%, 180px);
+  gap: 3px;
+}
+
+.desk-notes-date span,
+.desk-note-list {
+  color: var(--label-2);
+}
+
+.desk-note-list {
+  display: flex;
+  flex: 1;
+  gap: clamp(12px, 2vw, 25px);
+  min-width: 0;
+  overflow-x: auto;
+  padding: 3px;
+}
+
+.desk-note {
+  display: grid;
+  flex: 1 0 min(155px, 65%);
+  min-width: 0;
+  gap: 3px;
+  padding: 0 0 0 8px;
+  border: 0;
+  border-left: 3px solid var(--note-color);
+  background: transparent;
+  color: var(--label-2);
+  font: inherit;
+  text-align: start;
+}
+
+.desk-note:hover {
+  background: var(--fill-hover);
+}
+
+.desk-note :is(span, strong) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.desk-note strong {
+  color: var(--label);
+  font-weight: 550;
+}
+
+.desk-note time {
+  margin-right: 4px;
+}
+
+/* Shared timeline finish */
+.tracker-panel > :is(.tracker-toolbar, .tracker-scroll, .totals-strip) {
+  margin-inline: var(--desk-inset);
+}
+
+:root[data-desk-layout='31'] .tracker-toolbar {
+  border-bottom: 1px solid var(--sep);
+}
+
+body .tracker-toolbar #jump-today.button,
+.tracker-toolbar .range-pill,
+body .tracker-toolbar .history-controls.segmented,
+.tracker-toolbar .month-stepper {
+  min-height: 28px;
+  border: 1px solid var(--sep);
+  border-radius: 6px;
+  background: var(--desk-toolbar-control);
+  color: var(--label);
+}
+
+body .tracker-toolbar #jump-today.button:hover,
+.tracker-toolbar .range-pill:hover {
+  background: var(--control-hover);
+  color: var(--label);
+}
+
+body .month-divider {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+body .month-divider::after {
+  content: '';
+  height: 1px;
+  background: var(--sep);
+  flex: 1;
+}
+
+body .activity-rail .activity-item .swatch {
+  width: 17px;
+  height: 9px;
+  border-radius: 3px;
+}
+
+.totals-strip {
+  background: var(--sidebar);
+  box-shadow: none;
+}
+
+.tracker-panel .ts-chip i {
+  border-radius: 50%;
+}

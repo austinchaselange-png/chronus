@@ -20,13 +20,7 @@ pub struct RecentActivity {
 }
 
 fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        if window.is_minimized().unwrap_or(false) {
-            let _ = window.unminimize();
-        }
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    crate::show_window(app);
 }
 
 fn build_menu(app: &AppHandle, recent: &[RecentActivity]) -> tauri::Result<Menu<Wry>> {

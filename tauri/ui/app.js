@@ -10,10 +10,16 @@ const esc = v =>
     /[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' })[c],
   );
-const slotLabels = Array.from({ length: 48 }, (_, i) => {
-  const h = Math.floor(i / 2);
-  return `${h % 12 || 12}:${i % 2 ? '30' : '00'} ${h < 12 ? 'AM' : 'PM'}`;
-});
+// Each half-hour's start ("2:30 PM" or "14:30"), and the end of the day at 48. Filled again
+// when Settings › General › Time format changes (1.2). Grids draw one column per half-hour,
+// so they take slotHeads(), the first 48: drawn from all 49, the extra column shifted every
+// Insights row by one and pushed Mood off the Timeline (audit 3, E-07).
+const slotLabels = [];
+function refreshSlotLabels() {
+  for (let i = 0; i <= 48; i++) slotLabels[i] = Core.clockText(i * 30);
+}
+const slotHeads = () => slotLabels.slice(0, Core.SLOT_COUNT);
+refreshSlotLabels();
 // ---------------------------------------------------------------------------
 // Platform, icons, dialogs and appearance (v0.14 interface layer)
 // ---------------------------------------------------------------------------
@@ -440,6 +446,11 @@ const FORMAT = {
 const dateLabel = d => FORMAT.short.format(dateObj(d));
 const localDateKey = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// Days from the start of `date`'s week to `date`: weeks start on Monday, or on Sunday when
+// Settings says so. Every week in the app goes through this (audit 2026-12-01, C-05).
+function weekdayOffset(date) {
+  return state?.preferences?.weekStartsOn === 'sunday' ? date.getDay() : (date.getDay() + 6) % 7;
+}
 let toastTimer = null;
 // The tracker grows with the calendar: days through the end of the current year are
 // added when needed, and the view refreshes when the date changes while Chronus is open.
@@ -515,10 +526,14 @@ function loadOlderHistory() {
       // The tracker was replaced meanwhile (Drive pull, restore): that reload loads its own history.
       if (!history || state !== base) return false;
       const held = new Set(state.days.map(d => d.date));
+      // With the tracker's day tags: without them normalize took the built-in set, and every tag
+      // made in Settings came off the older days (final audit 2026-12-05, DS1).
       const older = Core.normalize({
         schemaVersion: state.schemaVersion,
         year: state.year,
         categories: JSON.parse(JSON.stringify(state.categories)),
+        dayTags: JSON.parse(JSON.stringify(state.dayTags || [])),
+        preferences: { dayTagSet: 2 },
         days: history.days.filter(d => d && !held.has(d.date)),
       }).days;
       if (older.length) {
@@ -655,14 +670,14 @@ document.addEventListener('visibilitychange', () => {
 });
 setInterval(checkDayRollover, 60000);
 let selectedYear = new Date().getFullYear();
-function toast(m) {
+function toast(m, ms = 2000) {
   const e = $('#toast');
   clearTimeout(toastTimer);
   e.textContent = m;
   e.classList.remove('show');
   void e.offsetWidth;
   e.classList.add('show');
-  toastTimer = setTimeout(() => e.classList.remove('show'), 2000);
+  toastTimer = setTimeout(() => e.classList.remove('show'), ms);
 }
 function setSaveState(message) {
   const indicator = $('#save-state');
@@ -700,7 +715,7 @@ function applyPreferences() {
   setVar(root, '--text-scale', String(textScale));
   for (const value of [8, 9, 10, 11, 12, 13, 14, 15, 20]) setVar(root, '--text-' + value, value * textScale + 'px');
   // A narrow window (half a laptop screen) shows the icon sidebar, so the Timeline keeps its room.
-  setData('compactNav', String(Boolean(state.preferences.compactNav) || innerWidth < NARROW_WINDOW));
+  applySidebarWidth();
   setData('shadeToday', String(state.preferences.shadeToday !== false));
   setData('gridPalette', state.preferences.gridPalette === 'classic' ? 'classic' : 'things');
   setData('navIcons', state.preferences.navIcons === 'mono' ? 'mono' : 'color');
@@ -759,7 +774,25 @@ function fitCells() {
       : Math.max(MIN_CELL_WIDTH, Math.floor(((view.clientWidth - fixed - 4) / Core.SLOT_COUNT) * 100) / 100);
   // Rows never get shorter than their weekday and date labels at the chosen text size.
   const minRow = Math.max(16, 18 * (parseFloat(css.getPropertyValue('--text-scale')) || 1) - 2);
-  const height = Math.round(Math.max(minRow, Math.min(cellHeightCap, width * 1.2)) * 10) / 10;
+  let rowHeight = Math.min(cellHeightCap, width * 1.2);
+  // Distribute the usable height over a finite range. Keep the normal scrolling
+  // timeline for long histories, and leave manual zoom entirely user-controlled.
+  if (state.preferences.autoFit !== false && (currentView === 'range' || currentView === 'monthly')) {
+    const body = view.querySelector('.grid-body');
+    if (body && body.childElementCount <= 35) {
+      const rows = body.querySelectorAll('.grid-row').length;
+      const dividers = [...body.querySelectorAll('.month-divider')];
+      const reserved = dividers.reduce(
+        (sum, el) => sum + el.offsetHeight,
+        view.querySelector('.grid-head').offsetHeight,
+      );
+      if (rows > 0) {
+        const available = (view.clientHeight - reserved - 10) / rows;
+        rowHeight = Math.max(18, Math.min(cellHeightCap + 10, width * 1.7, available));
+      }
+    }
+  }
+  const height = Math.round(Math.max(minRow, rowHeight) * 10) / 10;
   const key = `${width}/${height}`;
   if (key === lastFit) return;
   lastFit = key;
@@ -841,13 +874,52 @@ let preparingToClose = false;
 const saveRetry = window.ChronoSaveRetry.create({
   isPending: () => savePending,
   retry: () => (closingInProgress || saveTimer ? undefined : persistPendingSave(saveVersion)),
-  onFirstFailure: () => toast('Could not save. Chronus will keep trying.'),
+  onFirstFailure: () => toast(`Could not save. ${saveProblem} Chronus will keep trying.`, 8000),
 });
+// Why the last save failed, while it hasn't worked since: in the notice, the save indicator's
+// tooltip and the sidebar (audit 2026-12-27, I-01). '' when saving works.
+let saveProblem = '';
+function saveProblemText(error) {
+  const text = String(error?.message || error || '')
+    .replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, '')
+    .trim();
+  if (/os error (112|39)\b|not enough space|no space left/i.test(text)) return 'The disk is full: free up some space.';
+  return text ? (/[.!?]$/.test(text) ? text : `${text}.`) : 'Windows gave no reason.';
+}
+// For the notices beside the save indicator (sync-health.js): a save that keeps failing, and
+// saves that work while recovery points can't be made (I-03).
+let saveTrouble = { save: '', recovery: '' };
+function setSaveTrouble(next) {
+  if (next.save === saveTrouble.save && next.recovery === saveTrouble.recovery) return;
+  saveTrouble = next;
+  window.dispatchEvent(new CustomEvent('chrono:save-trouble', { detail: next }));
+}
+// Rust is told whenever the page has something that isn't on disk yet: an edit waiting to be
+// saved, or a note being typed whose draft hasn't been written. When Windows shuts down and
+// there is nothing, Chronus doesn't wait for the page (audit 2026-12-03, E-02): at a real
+// shutdown the page never ran at all, not even its first step, so waiting only made every
+// shutdown look like a failure. In order, so an older report can't overtake a newer one.
+let reportedUnsaved = false,
+  unsavedReports = Promise.resolve();
+// The open note's draft on disk (see writeNoteDraft): a write waiting for a pause in typing,
+// writes not finished yet, and whether the file holds a draft.
+let noteDraftOf = null,
+  noteDraftTimer = null,
+  noteDraftWrites = 0,
+  noteDraftOnDisk = false,
+  noteDraftQueue = Promise.resolve();
+function reportUnsaved() {
+  const unsaved = Boolean(savePending || saveTimer || noteDraftTimer || noteDraftWrites);
+  if (unsaved === reportedUnsaved) return;
+  reportedUnsaved = unsaved;
+  unsavedReports = unsavedReports.then(() => Storage.reportUnsaved?.(unsaved)).catch(() => {});
+}
 function save(m = 'Saving…', metadata = {}) {
   if (closingInProgress) {
     // Still recorded, so a flush that is running drains it; no timer during close.
     ++saveVersion;
     savePending = true;
+    reportUnsaved();
     return;
   }
   clearTimeout(saveTimer);
@@ -858,6 +930,7 @@ function save(m = 'Saving…', metadata = {}) {
     saveTimer = null;
     persistPendingSave(version, metadata);
   }, 180);
+  reportUnsaved();
   // Every edit goes through here: overlays on the grid (recurring blocks, bands) repaint on it.
   window.dispatchEvent(new Event('chrono:edited'));
 }
@@ -912,21 +985,27 @@ async function persistPendingSave(version, metadata = {}) {
       return false;
     }
     saveRetry.succeeded();
+    saveProblem = '';
+    setSaveTrouble({ save: '', recovery: result?.recoveryError ? saveProblemText(result.recoveryError) : '' });
     if (version === saveVersion) {
       state.updatedAt = snapshot.updatedAt;
       if (result?.metadata) state._chrono = result.metadata;
       savePending = false;
-      setSaveState(
-        `Saved ${new Date(result?.savedAt || snapshot.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
-      );
+      setSaveState(`Saved ${Core.timeText(new Date(result?.savedAt || snapshot.updatedAt))}`);
+      // On disk now: for what keeps a copy in step (the summary for a ChatGPT dot).
+      window.dispatchEvent(new CustomEvent('chrono:saved'));
       if (currentView === 'settings') scheduleRecoveryPanelRefresh();
       scheduleDriveSync();
     }
     return true;
   } catch (error) {
+    saveProblem = saveProblemText(error);
+    setSaveTrouble({ ...saveTrouble, save: saveProblem });
     if (version === saveVersion) setSaveState('Save failed — retrying');
     saveRetry.failed();
     return false;
+  } finally {
+    reportUnsaved();
   }
 }
 async function saveNow(message = 'Saving…', metadata = {}) {
@@ -940,6 +1019,7 @@ async function saveNow(message = 'Saving…', metadata = {}) {
     setSaveState(message);
     if (!(await persistPendingSave(saveVersion, metadata))) return false;
   }
+  reportUnsaved();
   return true;
 }
 const restoreRevisionDirect = Storage.restoreRevision.bind(Storage);
@@ -1285,6 +1365,7 @@ function paintSelection() {
   paintedSelection = selection;
   paintedBoundary = nextBoundary;
   paintedActiveKey = visibleActiveKey;
+  refreshDeskNotes();
   paintSelectionShapes();
   renderFillHandle();
 }
@@ -1657,11 +1738,12 @@ window.addEventListener('chrono:ready', () =>
   document.getElementById('toggle-autofit')?.setAttribute('aria-pressed', String(state.preferences.autoFit !== false)),
 );
 const NARROW_WINDOW = 900;
-window.addEventListener('resize', () => {
-  if (typeof state === 'undefined' || !state?.preferences) return;
-  const compact = String(Boolean(state.preferences.compactNav) || innerWidth < NARROW_WINDOW);
+function applySidebarWidth() {
+  const compact = String(window.ChronoDesk.compactSidebar || innerWidth < NARROW_WINDOW);
   if (document.body.dataset.compactNav !== compact) document.body.dataset.compactNav = compact;
-});
+}
+window.addEventListener('resize', applySidebarWidth);
+window.addEventListener('chrono:signature-sidebar', applySidebarWidth);
 function setZoom(value) {
   const next = Number(value);
   state.preferences.timelineZoom = Math.max(20, Math.min(150, Number.isFinite(next) ? next : 54));
@@ -2785,7 +2867,119 @@ function closeNoteEditor() {
   if (document.querySelector('#note-sheet')) noteClosedAt = Date.now();
   document.querySelector('#note-sheet')?.remove();
   dispatchEditor({ type: 'CLOSE_NOTE' });
+  // Saved into the tracker or discarded: either way the draft on disk is done with.
+  dropNoteDraft();
 }
+// An open note is written to disk as it is typed (note-draft.json, a moment after each pause),
+// so a shutdown, crash or power cut doesn't lose it: the next start puts it in, as the
+// shutdown save would have (audit 2026-12-03, E-02). At a real shutdown the page doesn't get
+// to run, so the note can't wait to be saved then. Writes go one at a time, in order.
+function writeNoteDraft(draft) {
+  noteDraftWrites++;
+  noteDraftOnDisk = Boolean(draft);
+  const write = noteDraftQueue
+    .then(() => Storage.keepNoteDraft?.(draft))
+    .catch(() => {})
+    .finally(() => {
+      noteDraftWrites--;
+      reportUnsaved();
+    });
+  noteDraftQueue = write;
+  reportUnsaved();
+  return write;
+}
+function keepNoteDraftSoon() {
+  clearTimeout(noteDraftTimer);
+  noteDraftTimer = setTimeout(flushNoteDraft, 400);
+  reportUnsaved();
+}
+/** Writes the open note's draft now if typing changed it, and resolves once it is on disk. */
+function flushNoteDraft() {
+  if (!noteDraftTimer) return noteDraftQueue;
+  clearTimeout(noteDraftTimer);
+  noteDraftTimer = null;
+  const draft = noteDraftOf?.() || null;
+  if (draft || noteDraftOnDisk) return writeNoteDraft(draft);
+  reportUnsaved();
+  return noteDraftQueue;
+}
+function dropNoteDraft() {
+  clearTimeout(noteDraftTimer);
+  noteDraftTimer = null;
+  noteDraftOf = null;
+  if (noteDraftOnDisk) writeNoteDraft(null);
+  else reportUnsaved();
+}
+/**
+ * The note that was being written when Chronus last closed goes into the tracker. One whose
+ * half-hours changed since (a sync, say) isn't written over them: it waits in the note editor
+ * for those half-hours instead, for as long as Chronus runs.
+ */
+async function restoreNoteDraft() {
+  let draft = null;
+  try {
+    draft = await Storage.loadNoteDraft?.();
+  } catch {
+    return;
+  }
+  if (!draft) return;
+  const sections = (Array.isArray(draft.sections) ? draft.sections : []).filter(
+      s => Array.isArray(s?.keys) && s.keys.length && s.keys.length <= 48 * 400 && typeof s.value === 'string',
+    ),
+    cell = key => {
+      const [date, i] = String(key).split('|');
+      return { day: dayByDate(date), index: Number(i) };
+    };
+  // Older days arrive a moment after the page opens.
+  if (sections.some(s => s.keys.some(key => !cell(key).day)) && Storage.historyFrom?.())
+    await (historyLoad || loadOlderHistory());
+  const valueFor = new Map();
+  let waiting = 0;
+  for (const s of sections) {
+    const unchanged = s.keys.every((key, n) => {
+      const { day, index } = cell(key);
+      return (
+        day &&
+        Number.isInteger(index) &&
+        index >= 0 &&
+        index < Core.SLOT_COUNT &&
+        (day.notes[index] ?? null) === (s.before?.[n] ?? null)
+      );
+    });
+    if (unchanged) {
+      for (const key of s.keys) valueFor.set(String(key), s.value.trim() || null);
+    } else {
+      if (typeof s.draftKey === 'string' && s.draftKey.startsWith('chrono-note-draft:'))
+        sessionStorage.setItem(s.draftKey, s.value);
+      waiting++;
+    }
+  }
+  if (valueFor.size) {
+    const changes = editChanges(
+      [...valueFor.keys()],
+      items => {
+        for (const { day, index } of items) {
+          day.notes[index] = valueFor.get(`${day.date}|${index}`) ?? null;
+          syncCell(day, index);
+        }
+      },
+      'Session note',
+    );
+    if (changes.length) save();
+    // Not saved: the draft stays on disk for the next start.
+    if (!(await saveNow())) return;
+  }
+  // A note opened since has written its own draft over this one: that one stays.
+  if (!noteDraftOnDisk) await writeNoteDraft(null);
+  if (valueFor.size || waiting)
+    toast(
+      waiting
+        ? 'A note you were writing when Chronus closed is waiting: its half-hours changed since, so open their note to finish it.'
+        : 'Put back the note you were writing when Chronus closed.',
+    );
+}
+// Read straight away, before a note opened now could write its own draft over it.
+window.addEventListener('chrono:ready', () => setTimeout(restoreNoteDraft, 0));
 // Notes. A note belongs to half-hours, so it can cover a whole block of the same
 // activity or just part of it. The editor asks which: one cell or its whole block, and
 // for a selection across several blocks, one shared note or a separate note per block.
@@ -3293,22 +3487,42 @@ function openNoteEditor(preferredScope, { focusWith = false } = {}) {
     sheet.style.top = `${Math.max(52, Math.min(innerHeight - h - 10, r.top - 18))}px`;
   };
   place();
-  if (docked) {
-    // The pane moves when the window is resized, the pane is resized or hidden, or a panel opens.
-    const follow = () => (sheet.isConnected ? place() : stop());
-    const watch = new MutationObserver(follow),
-      stop = () => {
-        watch.disconnect();
-        removeEventListener('resize', follow);
-      };
-    watch.observe(document.body, {
-      attributes: true,
-      attributeFilter: ['data-activity-rail', 'data-rail-peek', 'data-rail-squeezed', 'data-rail-mode', 'style'],
-    });
-    addEventListener('resize', follow);
-  }
+  // Both the dock and the cell anchor can move when the desk layout changes.
+  const follow = () => {
+    if (sheet.isConnected) place();
+    else {
+      watch.disconnect();
+      removeEventListener('resize', follow);
+    }
+  };
+  const watch = new MutationObserver(follow);
+  watch.observe(document.documentElement, { attributeFilter: ['data-desk-layout'] });
+  watch.observe(document.body, {
+    childList: true,
+    attributeFilter: ['data-activity-rail', 'data-rail-peek', 'data-rail-squeezed', 'data-rail-mode', 'style'],
+  });
+  addEventListener('resize', follow);
   const inputs = [...sheet.querySelectorAll('.note-input')],
     withField = bindWithField(sheet, { initial: withInitial, exclude: targetCodes, place });
+  // What's on disk while this note is open (E-02): the boxes that were typed in, with the notes
+  // their half-hours held when it opened, so the next start can tell whether they changed.
+  const noteBefore = sections.map(section =>
+    section.keys.map(key => dayByDate(key.split('|')[0])?.notes[Number(key.split('|')[1])] ?? null),
+  );
+  noteDraftOf = () => {
+    const typed = sections
+      .map((section, i) => ({
+        keys: section.keys,
+        value: inputs[i].value,
+        before: noteBefore[i],
+        draftKey: inputs[i].dataset.draftKey,
+        changed:
+          inputs[i].value !== inputs[i].dataset.initialValue && !(inputs[i].dataset.mixed && !inputs[i].value.trim()),
+      }))
+      .filter(section => section.changed)
+      .map(({ changed, ...section }) => section);
+    return typed.length ? { version: 1, at: new Date().toISOString(), sections: typed } : null;
+  };
   const commit = clear => {
     const valueFor = new Map();
     sections.forEach((section, i) => {
@@ -3404,6 +3618,7 @@ function openNoteEditor(preferredScope, { focusWith = false } = {}) {
     };
     input.oninput = e => {
       sessionStorage.setItem(e.currentTarget.dataset.draftKey, e.currentTarget.value);
+      keepNoteDraftSoon();
       grow();
       if (input === inputs[0]) withField?.fromNote(input.value);
     };
@@ -3731,8 +3946,9 @@ function stackedDays(perDay, order) {
         key = byMonth
           ? d.date.slice(0, 7)
           : (() => {
+              // Weeks start on the day Settings says (audit 2026-12-01, C-05).
               const m = new Date(dt);
-              m.setDate(m.getDate() - ((m.getDay() + 6) % 7));
+              m.setDate(m.getDate() - weekdayOffset(m));
               return localDateKey(m);
             })();
       if (!buckets.has(key)) buckets.set(key, { date: byMonth ? key + '-01' : key, n: 0, by: new Map(), total: 0 });
@@ -3838,10 +4054,20 @@ function emptyPageCard(title, text, action = '') {
   );
 }
 function renderDashboardV3() {
-  const report = Analysis.dashboard(Core, viewDays(), state.categories, state.goals, state.preferences.accent);
+  // "Only days tagged …" (Day tags, 1.2.1): those days, and nothing left out of them.
+  const onlyTag = window.ChronoDayTags?.viewTag?.() || null;
+  const report = Analysis.dashboard(
+    Core,
+    onlyTag ? viewDays().filter(d => Core.dayTagIds(state, d).includes(onlyTag)) : viewDays(),
+    state.categories,
+    state.goals,
+    state.preferences.accent,
+    undefined,
+    onlyTag ? new Set() : Core.excludedDates(state),
+    onlyTag ? new Set() : Core.excludedDates(state, 'goals'),
+  );
   const {
     days,
-    counts,
     hours,
     loggedDays,
     completeDays,
@@ -3867,8 +4093,10 @@ function renderDashboardV3() {
       icon('grid', 18) +
       '</span>Overview</h1><div class="page-sub">' +
       esc(range) +
+      esc(window.ChronoDayTags?.note(report.excludedDays) || '') +
       '</div></div><div class="toolbar">' +
       periodSelect() +
+      (window.ChronoDayTags?.viewSelect?.() || '') +
       '</div></header>' +
       emptyPageCard(
         'Nothing logged in this period',
@@ -4086,8 +4314,10 @@ function renderDashboardV3() {
     icon('grid', 18) +
     '</span>Overview</h1><div class="page-sub">' +
     esc(range) +
+    esc(window.ChronoDayTags?.note(report.excludedDays) || '') +
     '</div></div><div class="toolbar">' +
     periodSelect() +
+    (window.ChronoDayTags?.viewSelect?.() || '') +
     '<button class="button" id="export-btn">Export…</button></div></header>' +
     overviewDek(report) +
     '<div class="ov-top">' +
@@ -4110,8 +4340,8 @@ function renderDashboardV3() {
     ' day' +
     (days.length === 1 ? '' : 's') +
     '</span></div>' +
-    groupGoalRows(counts, days) +
-    activityGoalRows(counts, days) +
+    groupGoalRows(report.goalCounts, report.goalDays) +
+    activityGoalRows(report.goalCounts, report.goalDays) +
     '</section>' +
     moodPanel +
     '</div></div>'
@@ -4161,6 +4391,7 @@ const MONTH_NAMES = [
 function timeAxisLabel(i) {
   if (i % 4) return '';
   const h = i / 2;
+  if (Core.uses24h()) return String(h).padStart(2, '0');
   return h === 0 ? '12 AM' : h === 12 ? 'Noon' : String(h % 12);
 }
 function gridRowsHTML(days, monthDividers = true, previousMonth = null) {
@@ -4257,9 +4488,50 @@ document.addEventListener('click', e => {
   if (e.target.closest?.('[data-ts-toggle]'))
     setPreference('totalsStrip', state.preferences.totalsStrip === false, { rerender: true });
 });
+const deskNotesMarkup = new WeakMap();
+function refreshDeskNotes() {
+  const strip = $('#desk-notes');
+  if (!strip) return;
+  strip.hidden = window.ChronoDesk.layout !== '31';
+  if (strip.hidden) return;
+  const days = visibleGridDays(),
+    today = localDateKey(),
+    selectedDate = (paintedActiveKey || [...selection][0])?.split('|')[0],
+    day = days.find(d => d.date === selectedDate) || days.findLast(d => d.date <= today) || days[0];
+  if (!day) {
+    strip.hidden = true;
+    return;
+  }
+  const hours = Core.realizedHours([day]);
+  const notes = notesForDay(day).map(({ note, start, end, code }) => {
+    const category = cat(code),
+      color = category && code !== 'X' ? uiColor(category.color) : 'var(--label-3)';
+    return `<button type="button" class="desk-note" data-desk-note="${day.date}|${start}|${end}" style="--note-color:${color}" title="${esc(note)}"><span><time>${esc(Core.clockText(start * 30, { short: true }))}</time> ${esc(category?.name || 'Unlogged')}</span><strong>${esc(note)}</strong></button>`;
+  });
+  const markup = `<div class="desk-notes-date"><strong>${esc(dateObj(day.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}</strong><span>${hours.toLocaleString()} h logged</span></div><div class="desk-note-list">${notes.join('') || '<span>No notes for this day</span>'}</div>`;
+  if (deskNotesMarkup.get(strip) === markup) return;
+  strip.dataset.date = day.date;
+  strip.innerHTML = markup;
+  deskNotesMarkup.set(strip, markup);
+}
+window.addEventListener('chrono:desk-layout', refreshDeskNotes);
+window.addEventListener('chrono:edited', refreshDeskNotes);
+document.addEventListener('click', async event => {
+  const note = event.target.closest?.('[data-desk-note]');
+  if (!note) return;
+  const [date, start, end] = note.dataset.deskNote.split('|');
+  if (await selectSlots(date, Number(start), Number(end))) openNoteEditor('cell');
+});
 function gridV3(days, { leading = '', monthDividers = true, earlierDays = 0, laterDays = 0, footer = '' } = {}) {
+  footer = '<section id="desk-notes" class="desk-notes" aria-label="Day notes" hidden></section>' + footer;
   const rows = gridRowsHTML(days, monthDividers);
-  return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${leading}</div><div class="toolbar-group"><button class="button" id="jump-today" title="Scroll to today">Today</button><div class="segmented icon-segmented history-controls"><button id="undo-edit" title="Undo (${shortcutLabel('Mod+Z')})" aria-label="Undo" ${editHistory.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button id="redo-edit" title="Redo (${shortcutLabel(isMac ? 'Shift+Mod+Z' : 'Mod+Y')})" aria-label="Redo" ${editHistory.redo.length ? '' : 'disabled'}>${icon('redo')}</button></div>${state.preferences.autoFit === false ? `<label class="tl-zoom" title="Timeline zoom"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h4"/></svg><input type="range" id="grid-zoom" min="20" max="150" step="2" value="${state.preferences.timelineZoom}" aria-label="Timeline zoom"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg><span class="zoom-value">${state.preferences.timelineZoom}%</span></label>` : ''}</div><div class="toolbar-spacer"></div><div id="selection-summary" class="selection-summary" aria-live="polite"></div></div><div class="tracker-scroll" id="tracker-scroll"><div class="time-grid" role="grid" aria-label="Half-hour timeline"><div class="grid-head" role="row"><div class="day-head" aria-label="Weekday"></div><div class="date-head" aria-label="Date"></div>${slotLabels.map((l, i) => `<div class="time-head${i % 4 === 0 ? ' labeled' : ''}${i % 12 === 0 ? ' quarter' : ''}" title="${l}"><span>${timeAxisLabel(i)}</span></div>`).join('')}<div class="mood-head" title="Mood and energy"><span>Mood</span></div></div><div class="grid-body">${earlierDays ? `<div class="load-earlier" id="load-earlier"><button type="button" class="load-more" id="show-earlier">${moreDaysLabel(earlierDays, 'earlier')}</button></div>` : ''}${rows}${laterDays ? `<div class="load-later" id="load-later"><button type="button" class="load-more" id="show-later">${moreDaysLabel(laterDays, 'more')}</button></div>` : ''}</div></div></div>${footer}</section><div class="rail-resizer" id="rail-resizer" role="separator" aria-orientation="vertical" aria-label="Resize activities pane"></div><aside class="activity-rail" aria-label="Activities"><div class="rail-head"><div class="rail-title">Activities<button type="button" class="rail-close" data-rail-close title="Hide Activities" aria-label="Hide Activities"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div><label class="search-field">${icon('search', 14)}<input class="activity-search" id="rail-search" type="search" placeholder="Search" aria-label="Search activities"></label></div><div class="activity-list" id="rail-list">${groupedActivities()}</div><div class="rail-foot">Select time, then click an activity or type its code. Right-click for more.</div></aside></div>${picker()}`;
+  const timeHeads = slotHeads()
+    .map(
+      (l, i) =>
+        `<div class="time-head${i % 4 === 0 ? ' labeled' : ''}${i % 12 === 0 ? ' quarter' : ''}" title="${l}"><span>${timeAxisLabel(i)}</span></div>`,
+    )
+    .join('');
+  return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${leading}</div><div class="toolbar-group"><button class="button" id="jump-today" title="Scroll to today">Today</button><div class="segmented icon-segmented history-controls"><button id="undo-edit" title="Undo (${shortcutLabel('Mod+Z')})" aria-label="Undo" ${editHistory.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button id="redo-edit" title="Redo (${shortcutLabel(isMac ? 'Shift+Mod+Z' : 'Mod+Y')})" aria-label="Redo" ${editHistory.redo.length ? '' : 'disabled'}>${icon('redo')}</button></div>${state.preferences.autoFit === false ? `<label class="tl-zoom" title="Timeline zoom"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h4"/></svg><input type="range" id="grid-zoom" min="20" max="150" step="2" value="${state.preferences.timelineZoom}" aria-label="Timeline zoom"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg><span class="zoom-value">${state.preferences.timelineZoom}%</span></label>` : ''}</div><div class="toolbar-spacer"></div><div id="selection-summary" class="selection-summary" aria-live="polite"></div></div><div class="tracker-scroll" id="tracker-scroll"><div class="time-grid" role="grid" aria-label="Half-hour timeline"><div class="grid-head" role="row"><div class="day-head" aria-label="Weekday"></div><div class="date-head" aria-label="Date"></div>${timeHeads}<div class="mood-head" title="Mood and energy"><span>Mood</span></div></div><div class="grid-body">${earlierDays ? `<div class="load-earlier" id="load-earlier"><button type="button" class="load-more" id="show-earlier">${moreDaysLabel(earlierDays, 'earlier')}</button></div>` : ''}${rows}${laterDays ? `<div class="load-later" id="load-later"><button type="button" class="load-more" id="show-later">${moreDaysLabel(laterDays, 'more')}</button></div>` : ''}</div></div></div>${footer}</section><div class="rail-resizer" id="rail-resizer" role="separator" aria-orientation="vertical" aria-label="Resize activities pane"></div><aside class="activity-rail" aria-label="Activities"><div class="rail-head"><div class="rail-title">Activities<button type="button" class="rail-close" data-rail-close title="Hide Activities" aria-label="Hide Activities"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div><label class="search-field">${icon('search', 14)}<input class="activity-search" id="rail-search" type="search" placeholder="Search" aria-label="Search activities"></label></div><div class="activity-list" id="rail-list">${groupedActivities()}</div><div class="rail-foot">Select time, then click an activity or type its code. Right-click for more.</div></aside></div>${picker()}`;
 }
 // Every day up to the latest one (or today): the Notes page lists notes from all of them.
 function allTimelineDays() {
@@ -4381,8 +4653,9 @@ function renderRangeV3() {
     preset = state.preferences.rangePreset,
     today = localDateKey(),
     maxDate = addMonthsKey(today, 12);
+  // Up to today, as the footer counts (final audit 2026-12-05, DT-07).
   const label = rangePresetLabel() || rangePillLabel(start, end),
-    hours = Core.realizedHours(days);
+    hours = Core.realizedHours(days.filter(d => d.date <= today));
   const controls = `<div class="toolbar-title"><h1>Range</h1></div><div class="range-controls"><button type="button" class="range-pill" id="range-pill" aria-haspopup="dialog" aria-expanded="false" title="Change the dates">${esc(label)}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button><span class="toolbar-meta">${rangePresetLabel() ? `${rangePillLabel(start, end)} · ` : ''}${(Math.round(hours * 2) / 2).toLocaleString()} h logged</span><div class="range-pop" id="range-pop" role="dialog" aria-label="Range dates" hidden><div class="range-presets">${RANGE_PRESETS.map(([id, text]) => `<button type="button" data-range-preset="${id}" aria-pressed="${preset === id}">${text}</button>`).join('')}</div><div class="range-custom"><div class="range-custom-label">Custom</div><input id="range-start" type="hidden" value="${esc(start)}"><input id="range-end" type="hidden" value="${esc(end)}"><div class="rp" id="range-picker" data-min="${state.days[0]?.date || ''}" data-max="${maxDate}"></div></div></div></div>`;
   if (!days.length)
     return `<div class="tracker-layout"><section class="tracker-panel"><div class="tracker-toolbar"><div class="toolbar-leading">${controls}</div></div><div class="empty-state"><div class="empty-glyph">${icon('clock', 28)}</div><strong>No days in this range</strong><span>Choose a start date on or before the end date, up to a year from today.</span></div></section></div>`;
@@ -4447,7 +4720,7 @@ function yearHeatmapHTML() {
   const end = new Date(today),
     start = new Date(today);
   start.setDate(start.getDate() - 7 * 52);
-  start.setDate(start.getDate() - (startsMonday ? (start.getDay() + 6) % 7 : start.getDay()));
+  start.setDate(start.getDate() - weekdayOffset(start));
   const from = localDateKey(start),
     to = localDateKey(end);
   const byDate = new Map(
@@ -4557,7 +4830,7 @@ function renderAnalysisV3() {
     { days, rows, hours, combinations, concurrentHours } = report;
   const range = period.length ? `${dateLabel(period[0].date)} – ${dateLabel(period.at(-1).date)}` : 'No dates';
   const modeButtons = `<div class="segmented"><button data-mode="PERCENT" class="${analysisMode === 'PERCENT' ? 'active' : ''}">Percent</button><button data-mode="HOURS" class="${analysisMode === 'HOURS' ? 'active' : ''}">Hours</button></div>`;
-  const heatHeader = slotLabels
+  const heatHeader = slotHeads()
     .map(
       (label, index) =>
         `<div class="heat-cell heat-time${index % 2 === 0 ? ' hour-start' : ''}" title="${label}">${index % 4 ? '' : timeAxisLabel(index)}</div>`,
@@ -4624,6 +4897,8 @@ onRendered(showHistoryNotice);
   });
 }
 function render() {
+  // The time format may have come with a load, a sync or a restore (Settings › General).
+  if (slotLabels[0] !== Core.clockText(0)) refreshSlotLabels();
   const app = $('#app');
   if (app.dataset.view === 'tracker' && currentView !== 'tracker' && state) {
     paintSelection(); // clears the painted selection from the cells being kept
@@ -5322,6 +5597,10 @@ function newCategoryRow(index, code) {
   return `<div class="category-editor is-new" data-category="${index}" data-new><span class="cat-grip is-disabled" title="Save the new activity to reorder it" aria-hidden="true"></span><label class="color-well" style="--swatch:#8e8e93" title="Color"><input class="color-field" type="color" data-field="color" value="#8e8e93" aria-label="Color"></label><input class="code-field" type="text" data-field="code" value="${esc(code)}" aria-label="Code"><input class="name-field" type="text" data-field="name" value="New activity" aria-label="Name">${groupCellHTML('Other')}<input class="switch small" type="checkbox" data-field="active" checked aria-label="Show in pickers" title="Show in pickers"><button class="icon-button danger" data-remove="${index}" title="Remove activity" aria-label="Remove new activity">${icon('trash')}</button></div>`;
 }
 function setPreference(key, value, { rerender = false } = {}) {
+  if (key === 'compactNav') {
+    window.ChronoDesk.setCompactSidebar(value);
+    return;
+  }
   state.preferences[key] = value;
   applyPreferences();
   save();
@@ -5345,6 +5624,9 @@ function captureSettingsDraft() {
   });
   return {
     goals: Object.fromEntries($$('[data-group-goal]').map(input => [input.dataset.groupGoal, input.value])),
+    goalPeriods: Object.fromEntries(
+      $$('[data-group-goal-period]').map(input => [input.dataset.groupGoalPeriod, input.value]),
+    ),
     rows: $$('.category-editor').map(fieldsOf),
   };
 }
@@ -5354,6 +5636,10 @@ function restoreSettingsDraft(draft, removedIndex = -1, order = null) {
   if (!draft || currentView !== 'settings') return;
   $$('[data-group-goal]').forEach(input => {
     if (input.dataset.groupGoal in draft.goals) input.value = draft.goals[input.dataset.groupGoal];
+  });
+  $$('[data-group-goal-period]').forEach(input => {
+    if (input.dataset.groupGoalPeriod in (draft.goalPeriods || {}))
+      input.value = draft.goalPeriods[input.dataset.groupGoalPeriod];
   });
   const editors = $('#category-editors');
   const apply = (row, fields) => {
@@ -5413,7 +5699,12 @@ function bindSettingsControls() {
       else if (group.dataset.choice === 'grid-palette') setPreference('gridPalette', value);
       else if (group.dataset.choice === 'nav-icons') setPreference('navIcons', value);
       else if (group.dataset.choice === 'rail-mode') setPreference('activityRailMode', value);
-      else if (group.dataset.choice === 'week-start') {
+      else if (group.dataset.choice === 'time-format') {
+        Core.setTimeFormat(value);
+        refreshSlotLabels();
+        setPreference('timeFormat', value, { rerender: true });
+        window.ChronoGlance?.refresh();
+      } else if (group.dataset.choice === 'week-start') {
         setPreference('weekStartsOn', value);
         window.ChronoGlance?.refresh();
       } else if (group.dataset.choice === 'layout-profile') {
@@ -5463,6 +5754,7 @@ function bindSettingsControls() {
     setTimelineStart(null);
   });
   $('#compact-nav')?.addEventListener('change', e => setPreference('compactNav', e.target.checked));
+  $('#desk-layout')?.addEventListener('change', e => window.ChronoDesk.set(e.target.value));
   // Settings > General > Panels (F-14).
   $$('[data-panel-switch]').forEach(input =>
     input.addEventListener('change', () =>
@@ -5476,10 +5768,14 @@ function bindSettingsControls() {
     setPreference('quickLogHotkey', e.target.checked);
     window.ChronoQuickLog?.syncHotkey();
   });
-  $('#gap-nudge')?.addEventListener('change', e => {
-    setPreference('gapNudge', e.target.checked);
+  // The nudge has a switch in General and one in Beta, both on the page at once: each
+  // keeps the other in step (final audit 2026-12-05, SP-5).
+  const setNudge = on => {
+    setPreference('gapNudge', on);
+    for (const id of ['gap-nudge', 'beta-nudge']) if ($('#' + id)) $('#' + id).checked = on;
     window.ChronoGlance?.refresh();
-  });
+  };
+  $('#gap-nudge')?.addEventListener('change', e => setNudge(e.target.checked));
   const setBeta = (k, v) => {
     state.preferences.beta = { ...(state.preferences.beta || {}), [k]: v };
     save();
@@ -5492,10 +5788,7 @@ function bindSettingsControls() {
     ['beta-idle', 'idle'],
   ].forEach(([id, k]) => $('#' + id)?.addEventListener('change', e => setBeta(k, e.target.checked)));
   $('#beta-idle-min')?.addEventListener('change', e => setBeta('idleMinutes', Number(e.target.value)));
-  $('#beta-nudge')?.addEventListener('change', e => {
-    setPreference('gapNudge', e.target.checked);
-    window.ChronoGlance?.refresh();
-  });
+  $('#beta-nudge')?.addEventListener('change', e => setNudge(e.target.checked));
   $('#reminder-hours')?.addEventListener('change', e => setPreference('reminderHours', Number(e.target.value)));
   $('#calendar-on-timeline')?.addEventListener('change', e => {
     setPreference('calendarOnTimeline', e.target.checked);
@@ -5505,7 +5798,7 @@ function bindSettingsControls() {
   $('#shade-today')?.addEventListener('change', e => setPreference('shadeToday', e.target.checked));
   // "Shown" on a saved activity applies at once (see the change handler), so it is not a draft edit.
   const dirtyScope =
-    '[data-group-goal], [data-group-color], .category-editor input:not([data-field="active"]), .category-editor[data-new] input';
+    '[data-group-goal], [data-group-goal-period], [data-group-color], .category-editor input:not([data-field="active"]), .category-editor[data-new] input';
   if (settingsFormBound) return;
   settingsFormBound = true;
   $('#app').addEventListener('input', e => {
@@ -5610,7 +5903,6 @@ async function saveSettingsV3() {
   state.preferences.layoutProfile = $('#layout-profile')?.value || state.preferences.layoutProfile;
   state.preferences.startView = $('#start-view').value;
   state.preferences.showCodes = $('#show-codes').checked;
-  state.preferences.compactNav = $('#compact-nav').checked;
   // A group renamed in this save: every activity that was in it moved to one new name.
   const newGroups = new Set(draft.map(c => c.group)),
     movedTo = new Map();
@@ -5635,8 +5927,16 @@ async function saveSettingsV3() {
     );
   }
   state.goals.groupTargets = $$('[data-group-goal]')
-    .map(i => ({ group: i.dataset.groupGoal, weeklyHours: Math.max(0, Math.min(168, Number(i.value) || 0)) }))
-    .filter(g => g.weeklyHours > 0);
+    .map(i => {
+      const period = $(`[data-group-goal-period="${CSS.escape(i.dataset.groupGoal)}"]`)?.value || 'week',
+        max = { week: 168, month: 744, year: 8784 }[period] || 168,
+        hours = Math.max(0, Math.min(max, Number(i.value) || 0));
+      // weeklyHours: the weekly share, for older versions (core.js does the same).
+      const weeklyHours =
+        period === 'week' ? hours : Math.round(((hours * 7) / Core.GOAL_PERIOD_DAYS[period]) * 10) / 10;
+      return { group: i.dataset.groupGoal, period, hours, weeklyHours };
+    })
+    .filter(g => g.hours > 0);
   // Renames apply as one simultaneous mapping, so swapping two codes (4 ↔ 4b) swaps
   // their history instead of merging it.
   const renames = new Map(
@@ -5756,6 +6056,7 @@ async function reloadSavedTrackerAfterImportFailure() {
   clearTimeout(saveTimer);
   saveTimer = null;
   savePending = false;
+  reportUnsaved();
   const stored = await Storage.load().catch(() => null);
   if (!stored) return false;
   state = Core.normalize(stored);
@@ -5885,7 +6186,7 @@ function recoveryRowHTML(revision) {
     '<circle cx="12" cy="12" r="8"/>',
   ];
   const when = new Date(revision.timestamp);
-  const time = Number.isNaN(when.getTime()) ? '' : when.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const time = Number.isNaN(when.getTime()) ? '' : Core.timeText(when);
   if (!revision.valid)
     return `<div class="recovery-row rv is-invalid"><span class="rv-icon" style="--tint:#ff453a"><svg viewBox="0 0 24 24" aria-hidden="true">${RV_ICONS.warn}</svg></span><div class="rv-copy"><div class="rv-title">Damaged recovery point</div><div class="rv-meta">${esc(time)}${time ? ' · ' : ''}${esc(revision.error || 'This file could not be checked.')}</div></div></div>`;
   const sum = revision.summary || {},
@@ -5907,8 +6208,11 @@ function recoveryPanelHTML(revisions, dataPath) {
     const d = new Date(r.timestamp);
     return Number.isNaN(d.getTime()) ? '' : localDateKey(d);
   };
+  // By the calendar, not 24 hours back: the day after the clock springs forward has 23.
+  const before = new Date();
+  before.setDate(before.getDate() - 1);
   const today = localDateKey(),
-    yesterday = localDateKey(new Date(Date.now() - 86400000));
+    yesterday = localDateKey(before);
   const dayLabel = key =>
     key === today
       ? 'Today'
@@ -6139,6 +6443,7 @@ const SHORTCUTS = [
     [
       ['F11', 'Full screen'],
       ['Ctrl+Alt+P', 'Keep on top'],
+      ['Mod+M', 'Hide to the tray (keeps running)'],
       ['Mod+= · Mod+-', 'Larger · smaller text'],
       ['Mod+0', 'Actual text size'],
     ],
@@ -6564,13 +6869,13 @@ document.addEventListener('focusin', e => {
 const clickWithin = (e, selector) => e.composedPath().some(n => n instanceof Element && n.matches(selector));
 document.addEventListener('click', e => {
   const within = selector => clickWithin(e, selector);
-  if (within('.dialog-scrim')) return;
+  if (within('.dialog-scrim, [data-desk-menu]')) return;
   if (!within('.cell-context-menu')) closeCellContextMenu();
   if (!within('.floating-picker') && !within('.slot') && !within('#tray-more'))
     $('#floating-picker')?.classList.add('hidden');
   if (!within('.mood-popover') && !within('[data-mood-date]')) closeMoodEditor();
   if (!within('.quick-entry') && !within('.slot')) closeQuickEntry();
-  if ($('#note-sheet') && !within('#note-sheet') && !within('.slot') && !within('#tray-note')) closeNoteEditor();
+  if ($('#note-sheet') && !within('#note-sheet, .slot, #tray-note, [data-desk-note]')) closeNoteEditor();
 });
 // From the moment a close begins, the page takes no more input, so nothing can
 // change between the final save and the window closing. If the close is
@@ -6617,7 +6922,7 @@ Storage.onPrepareClose(async request => {
     closingInProgress = true;
     document.body.inert = true;
     saved = await saveNow('Saving before close…');
-    if (saved) await flushDriveBeforeClose();
+    if (saved) await pushBeforeQuit();
     await Storage.completeClose({ saved });
   } catch (error) {
     saved = false;
@@ -6655,7 +6960,7 @@ function driveWhen(iso) {
   if (minutes < 1) return 'just now';
   if (minutes < 60) return `${minutes} min ago`;
   return then.toDateString() === new Date().toDateString()
-    ? `at ${then.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+    ? `at ${Core.timeText(then)}`
     : `on ${then.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
 }
 // Google stopped accepting the saved sign-in (expired or removed): sync is off until it is
@@ -6695,7 +7000,7 @@ function driveSectionMarkup() {
         s.needsReconnect
           ? `<span class="drive-status" data-tone="error">${esc(DRIVE_RECONNECT_TEXT)}</span>`
           : 'Keep this tracker in sync on every computer you use, through your Google account.',
-        `<div class="inline">${s.bundledCredentials ? '' : '<button class="button" data-drive="setup">Change Client…</button>'}<button class="button primary" data-drive="connect" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Waiting for Google…' : 'Connect…'}</button></div>`,
+        `<div class="inline">${s.needsReconnect ? '<button class="button" data-drive="forget">Don’t Use Google Drive</button>' : ''}${s.bundledCredentials ? '' : '<button class="button" data-drive="setup">Change Client…</button>'}<button class="button primary" data-drive="connect" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Waiting for Google…' : 'Connect…'}</button></div>`,
       ) +
       (s.lastError
         ? settingsRow('Last attempt', '', `<span class="drive-status" data-tone="error">${esc(s.lastError)}</span>`)
@@ -6719,13 +7024,13 @@ function refreshDriveIndicator() {
   const indicator = $('#save-state');
   if (indicator) {
     const line = driveStatusLine();
+    // A lost Drive sign-in is no alarm while the sync folder has the tracker (I-07).
+    const lost = driveStatus?.needsReconnect && !window.ChronoSyncHealth?.folderIsCurrent?.();
+    const text = `${indicator.textContent}${saveProblem ? ` (${saveProblem})` : ''}`;
     if (driveStatus?.connected) indicator.dataset.sync = line.tone === 'off' ? 'ok' : line.tone;
-    else if (driveStatus?.needsReconnect) indicator.dataset.sync = 'error';
+    else if (lost) indicator.dataset.sync = 'error';
     else delete indicator.dataset.sync;
-    indicator.title =
-      driveStatus?.connected || driveStatus?.needsReconnect
-        ? `${indicator.textContent} · Google Drive: ${line.text}`
-        : indicator.textContent;
+    indicator.title = driveStatus?.connected || lost ? `${text} · Google Drive: ${line.text}` : text;
   }
 }
 function refreshDriveUI() {
@@ -6748,9 +7053,19 @@ function setDriveStatus(next) {
   if (next.needsReconnect && (wasConnected || first)) notifyDriveReconnect();
 }
 // Once per launch. Waits for any other dialog: showing one closes the dialog before it.
+// Says nothing while folder sync keeps a copy off this PC: it claimed the tracker "hasn’t
+// synced since November 7" at every start while the folder was current (audit 2026-12-27, I-07).
+// Folder sync gets two minutes after the start to show that it works.
 let driveReconnectNotified = false;
+const DRIVE_FOLDER_GRACE_MS = 2 * 60 * 1000,
+  driveNoticeFrom = Date.now();
 function notifyDriveReconnect() {
-  if (driveReconnectNotified) return;
+  if (driveReconnectNotified || !driveStatus?.needsReconnect) return;
+  if (window.ChronoSyncHealth?.folderIsCurrent?.()) return;
+  if (window.ChronoSyncHealth?.folderInUse?.() && Date.now() - driveNoticeFrom < DRIVE_FOLDER_GRACE_MS) {
+    setTimeout(notifyDriveReconnect, 15000);
+    return;
+  }
   if (document.querySelector('#chrono-dialog, #note-sheet') || !document.body.classList.contains('ready')) {
     setTimeout(notifyDriveReconnect, 5000);
     return;
@@ -6764,11 +7079,14 @@ function notifyDriveReconnect() {
     message: `Google stopped accepting Chronus’s sign-in (it expired or was removed), so this tracker hasn’t synced${since}. Your data on this computer is safe. Connect Google Drive again to sync.`,
     tone: 'warning',
     actions: [
-      { label: 'Later', value: false, role: 'cancel' },
-      { label: 'Open Sync Settings', value: true, role: 'default' },
+      { label: 'Later', value: 'later', role: 'cancel' },
+      { label: 'Don’t Use Google Drive', value: 'forget' },
+      { label: 'Open Sync Settings', value: 'open', role: 'default' },
     ],
-  }).then(open => {
-    if (open && driveStatus?.needsReconnect) openSettings('sync');
+  }).then(choice => {
+    if (!driveStatus?.needsReconnect) return;
+    if (choice === 'open') openSettings('sync');
+    else if (choice === 'forget') driveAction('forget');
   });
 }
 function driveIdle() {
@@ -6819,33 +7137,61 @@ async function runDriveSync({ interactive = false } = {}) {
     return null;
   }
 }
-async function flushDriveBeforeClose(limitMs = 8000) {
-  if (!Drive || !driveStatus?.connected || driveStatus.autoSync === false || driveStatus.conflict) return;
-  setSaveState('Syncing to Google Drive…');
-  await Promise.race([
-    Drive.sync({ pushOnly: true }).catch(() => null),
-    new Promise(resolve => setTimeout(resolve, limitMs)),
-  ]);
+// Pushes to run before quitting, after Drive's: sync-extras.js adds the sync folder's. They
+// register here rather than replacing pushBeforeQuit, which is how B-01 stayed hidden
+// (audit 2026-12-01, C-04).
+const beforeQuitPushes = [];
+function addBeforeQuitPush(push) {
+  beforeQuitPushes.push(push);
+}
+// `limitMs` is the whole budget for every push before quitting; each push gets what is left.
+async function pushBeforeQuit(limitMs = 8000) {
+  const deadline = Date.now() + limitMs;
+  const within = (work, ms) =>
+    Promise.race([
+      Promise.resolve()
+        .then(work)
+        .catch(() => null),
+      new Promise(resolve => setTimeout(resolve, ms)),
+    ]);
+  if (limitMs <= 0) return;
+  if (Drive && driveStatus?.connected && driveStatus.autoSync !== false && !driveStatus.conflict) {
+    setSaveState('Syncing to Google Drive…');
+    await within(() => Drive.sync({ pushOnly: true }), limitMs);
+  }
+  for (const push of beforeQuitPushes) {
+    const left = deadline - Date.now();
+    if (left <= 0) return;
+    await within(push, left);
+  }
 }
 // The session-end half of the close handshake: an open note is kept (not discarded),
-// pending edits are drained, Drive gets a short push, and the page stays usable in case
-// Windows cancels the sign-out.
+// pending edits are drained, and the page stays usable in case Windows cancels the sign-out.
+// Rust asks only when the page has reported something unsaved (reportUnsaved, E-02).
+// Only the local save runs, never a push: Windows waits 4.5 s, and on 2026-11-30 the page
+// never answered even though its folder push failed within 171 ms (audit 2026-12-01, C-01).
+// Sync catches up at the next start. The save is marked `sessionEnd`, so Rust counts it as
+// the answer once it is on disk, and every step is logged, so a stall shows where it was.
 async function saveBeforeSessionEnd() {
+  const started = Date.now(),
+    trace = step => Storage.trace?.(`session end: ${step} after ${Date.now() - started} ms`);
+  trace('asked');
   let saved = false;
   try {
-    if (
-      [...document.querySelectorAll('#note-sheet .note-input')].some(
-        input => input.value !== input.dataset.initialValue,
-      )
-    )
-      commitActiveNote?.();
-    saved = await saveNow('Saving before Windows signs out…');
-    if (saved) await flushDriveBeforeClose(2500);
-  } catch {
+    // An open note stays open: its draft goes to disk now, and the next start puts it in
+    // (E-02). Taking it into the tracker here would leave it nowhere if the save below
+    // doesn't finish before Windows ends Chronus.
+    await flushNoteDraft();
+    saved = await saveNow('Saving before Windows signs out…', { sessionEnd: true });
+    trace(saved ? 'saved' : 'the save failed');
+  } catch (error) {
     saved = false;
+    trace(`the save threw: ${error?.message || error}`);
   }
   await Storage.completeClose({ saved, sessionEnding: true }).catch(() => {});
 }
+// Where a pull came from, for its messages (B-07): Drive or the sync folder.
+let pulledFrom = 'Google Drive';
 async function reloadAfterDrivePull() {
   // No input while the pulled tracker replaces the page's: an edit made in
   // between would be an edit of data that is about to disappear.
@@ -6886,6 +7232,7 @@ async function reloadAfterDrivePullNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
   savePending = false;
+  reportUnsaved();
   state = Core.normalize(stored);
   loaded.adopt();
   ensureDaysThroughToday();
@@ -6893,13 +7240,14 @@ async function reloadAfterDrivePullNow() {
   resetSelection();
   render();
   loadOlderHistory();
-  setSaveState('Updated from Google Drive');
+  const updated = `Updated from ${pulledFrom}`;
+  setSaveState(updated);
   toast(
     !lostEdit
-      ? 'Updated from Google Drive'
+      ? updated
       : kept
-        ? 'Updated from Google Drive. An edit you made during the sync was kept as a recovery point (Settings → Recovery).'
-        : 'Updated from Google Drive. An edit you made during the sync could not be kept.',
+        ? `${updated}. An edit you made during the sync was kept as a recovery point (Settings → Recovery).`
+        : `${updated}. An edit you made during the sync could not be kept.`,
   );
 }
 async function driveAction(action, control) {
@@ -6943,6 +7291,10 @@ async function driveAction(action, control) {
       clearTimeout(driveSyncTimer);
       setDriveStatus(await Drive.disconnect());
       toast('Google Drive disconnected');
+    } else if (action === 'forget') {
+      // The sign-in is already gone; this only stops Chronus asking for it back.
+      setDriveStatus(await Drive.disconnect());
+      toast('Chronus won’t ask about Google Drive again');
     } else if (action === 'sync') {
       if (settingsDirty) {
         toast('Save or revert your settings changes first');
@@ -6984,7 +7336,10 @@ async function initDrive() {
     true,
   );
   Drive.onStatus(setDriveStatus);
-  Drive.onApplied(() => reloadAfterDrivePull());
+  Drive.onApplied(applied => {
+    pulledFrom = applied?.source === 'folder' ? 'the sync folder' : 'Google Drive';
+    reloadAfterDrivePull();
+  });
   window.addEventListener('focus', () => {
     if (Date.now() - driveLastRun > 60000) scheduleDriveSync(1000);
   });

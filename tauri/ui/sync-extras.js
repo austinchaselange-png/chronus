@@ -37,7 +37,13 @@
     const d = new Date(iso);
     return isNaN(d)
       ? 'never'
-      : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      : d.toLocaleString(undefined, {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+        });
   };
   const ACTIONS = {
     pushed: 'Copied to the sync folder',
@@ -83,6 +89,8 @@
       } finally {
         running = null;
         paint();
+        // Settings › Sync's off-PC copy card refreshes (sync-health.js).
+        window.dispatchEvent(new Event('chrono:synced'));
       }
     })();
     return running;
@@ -113,17 +121,18 @@
     if (beta('folderSync')) schedule(4000);
   });
 
-  // Before quitting, after Drive's push: copy this computer's edits to the folder (8 s cap).
-  if (typeof flushDriveBeforeClose === 'function') {
-    const drivePush = flushDriveBeforeClose;
-    flushDriveBeforeClose = async function () {
-      await drivePush();
-      if (beta('folderSync') && status?.folder && !status.conflict) {
-        setSaveState('Syncing to the sync folder…');
-        await Promise.race([run({ pushOnly: true }), new Promise(resolve => setTimeout(resolve, 8000))]);
-      }
-    };
-  }
+  // Sync health asks for a run after the encryption setting changes.
+  window.ChronoFolderSync = { run: () => run(), refresh: refreshStatus };
+
+  // Before quitting, after Drive's push: copy this computer's edits to the folder, within
+  // what is left of the one budget both pushes share (pushBeforeQuit in app.js). Not at
+  // sign-out or shutdown: then only the local save runs (audit 2026-12-01, C-01).
+  if (typeof addBeforeQuitPush === 'function')
+    addBeforeQuitPush(async () => {
+      if (!beta('folderSync') || !status?.folder || status.conflict) return;
+      setSaveState('Syncing to the sync folder…');
+      await run({ pushOnly: true });
+    });
 
   /* ---------- Settings › Beta ---------- */
   const sw = (id, on) => `<input class="switch" type="checkbox" id="${id}" ${on ? 'checked' : ''}>`;

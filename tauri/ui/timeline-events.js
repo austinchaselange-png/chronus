@@ -7,8 +7,16 @@
 (function () {
   const appState = () => (typeof state !== 'undefined' && state?.days ? state : null);
   const GRID_VIEWS = ['tracker', 'monthly', 'range'];
-  const time = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  const asked = new Set();
+  const time = d =>
+    d.toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+    });
+  // When each month was last asked for. Asking once per launch left a session open for days
+  // without new events (audit 2026-12-27, I-08); the panel fetches only what has gone old.
+  const asked = new Map(),
+    ASK_AGAIN_MS = 15 * 60000;
 
   function enabled() {
     const s = appState();
@@ -47,8 +55,8 @@
     if (!rows.length) return;
     // Make sure the months on screen are loaded.
     for (const key of new Set(rows.map(r => r.dataset.gridDate.slice(0, 7))))
-      if (!asked.has(key)) {
-        asked.add(key);
+      if (!(Date.now() - asked.get(key) < ASK_AGAIN_MS)) {
+        asked.set(key, Date.now());
         window.ChronoCalendar.ensure?.(key);
       }
     const events = window.ChronoCalendar.events() || [];
@@ -112,5 +120,5 @@
   setInterval(() => {
     if (!document.hidden) queue();
   }, 60000); // finished events drop off
-  window.ChronoTimelineEvents = { refresh: queue };
+  window.ChronoTimelineEvents = { refresh: queue, shown: () => Boolean(enabled()) };
 })();

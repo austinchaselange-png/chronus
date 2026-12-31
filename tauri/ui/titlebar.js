@@ -50,6 +50,7 @@
       SEP,
       { label: 'Settings…', shortcut: 'Mod+,', run: () => call('openSettings') },
       SEP,
+      { label: 'Hide to Tray', shortcut: 'Mod+M', run: () => desktop.windowControl && desktop.windowControl('tray') },
       { label: 'Close Window', shortcut: 'Alt+F4', run: () => desktop.windowControl && desktop.windowControl('close') },
       { label: 'Quit Chronus', shortcut: 'Mod+Q', run: () => desktop.windowControl && desktop.windowControl('quit') },
     ],
@@ -104,7 +105,14 @@
         v('Notes', 'notes', 7),
         v('Weekly Review', 'review', 8),
         SEP,
-        { label: 'Sidebar', shortcut: 'Mod+\\', checked: !compact, run: () => click('sidebar-toggle') },
+        { label: 'Layout', submenu: true },
+        {
+          label: 'Sidebar',
+          shortcut: 'Mod+\\',
+          checked: !compact && window.ChronoDesk.layout === '23',
+          disabled: window.ChronoDesk.layout === '31',
+          run: () => click('sidebar-toggle'),
+        },
         {
           label: 'Activities',
           checked:
@@ -186,14 +194,16 @@
   bar.innerHTML = Object.keys(MENUS)
     .map(
       name =>
-        `<button type="button" class="menu-btn" data-menu="${name}" aria-haspopup="menu" aria-expanded="false">${name}</button>`,
+        `<button type="button" class="menu-btn" data-menu="${name}" ${name === 'View' ? 'data-desk-menu' : ''} aria-haspopup="menu" aria-expanded="false">${name}</button>`,
     )
     .join('');
   let pop = null,
     openName = null,
-    entries = [];
+    entries = [],
+    layoutOpen = false,
+    viewFocus = null;
 
-  function close() {
+  function close(restoreFocus = true) {
     pop?.remove();
     pop = null;
     if (openName) {
@@ -202,29 +212,63 @@
       b?.setAttribute('aria-expanded', 'false');
     }
     openName = null;
+    layoutOpen = false;
+    if (restoreFocus && viewFocus?.el.isConnected) {
+      const { el, start, end, direction } = viewFocus;
+      el.focus({ preventScroll: true });
+      if (start != null) el.setSelectionRange(start, end, direction);
+    }
+    viewFocus = null;
   }
   function open(name) {
     if (openName === name) return;
     close();
     const btn = bar.querySelector(`[data-menu="${name}"]`);
+    if (name === 'View') {
+      const el = document.activeElement;
+      viewFocus = { el, start: el.selectionStart, end: el.selectionEnd, direction: el.selectionDirection };
+    }
     openName = name;
     btn.classList.add('open');
     btn.setAttribute('aria-expanded', 'true');
-    entries = MENUS[name]();
     pop = document.createElement('div');
     pop.className = 'menu-pop';
     pop.setAttribute('role', 'menu');
-    pop.innerHTML = entries
-      .map((item, i) =>
-        item === SEP
-          ? '<div class="menu-sep" role="separator"></div>'
-          : `<button type="button" role="menuitem" class="menu-item${item.checked ? ' checked' : ''}" data-i="${i}" ${item.disabled ? 'disabled' : ''}>${checkIcon}<span>${item.label}</span>${item.shortcut ? `<kbd>${key(item.shortcut)}</kbd>` : '<span></span>'}</button>`,
-      )
-      .join('');
+    if (name === 'View') pop.dataset.deskMenu = '';
+    drawMenu();
     document.body.appendChild(pop);
     const r = btn.getBoundingClientRect();
     pop.style.left = `${Math.max(6, Math.min(r.left, innerWidth - pop.offsetWidth - 6))}px`;
     pop.style.top = `${r.bottom + 4}px`;
+    if (viewFocus?.el === btn) step(1);
+  }
+  function drawMenu() {
+    entries = layoutOpen
+      ? [
+          { label: 'Back to View', back: true },
+          SEP,
+          ...window.ChronoDesk.choices.map(([id, label]) => ({
+            label,
+            desk: id,
+            checked: window.ChronoDesk.layout === id,
+          })),
+        ]
+      : MENUS[openName]();
+    pop.setAttribute('aria-label', layoutOpen ? 'Layout' : openName);
+    pop.innerHTML = entries
+      .map((item, i) =>
+        item === SEP
+          ? '<div class="menu-sep" role="separator"></div>'
+          : `<button type="button" ${item.desk ? `role="menuitemradio" aria-checked="${item.checked}" data-desk-choice="${item.desk}"` : 'role="menuitem"'} ${item.submenu ? 'aria-haspopup="menu" data-layout-submenu' : ''} class="menu-item${item.checked ? ' checked' : ''}" data-i="${i}" ${item.disabled ? 'disabled' : ''}>${checkIcon}<span>${item.label}</span>${item.shortcut ? `<kbd>${key(item.shortcut)}</kbd>` : item.submenu ? '<span aria-hidden="true">›</span>' : '<span></span>'}</button>`,
+      )
+      .join('');
+  }
+  function showLayout(show) {
+    layoutOpen = show;
+    drawMenu();
+    const item = pop.querySelector(show ? '[aria-checked="true"]' : '[data-layout-submenu]');
+    item?.classList.add('active');
+    item?.focus({ preventScroll: true });
   }
   const items = () => [...(pop?.querySelectorAll('.menu-item:not(:disabled)') || [])];
   function step(delta) {
@@ -234,6 +278,7 @@
     list.forEach(el => el.classList.remove('active'));
     const next = list[at < 0 ? (delta > 0 ? 0 : list.length - 1) : (at + delta + list.length) % list.length];
     next.classList.add('active');
+    next.focus({ preventScroll: true });
     next.scrollIntoView({ block: 'nearest' });
   }
 
@@ -246,6 +291,10 @@
     const btn = event.target.closest('.menu-btn');
     if (btn && openName && openName !== btn.dataset.menu) open(btn.dataset.menu);
   });
+  // Keep the text selection intact while using the View menu from an editor.
+  document.addEventListener('mousedown', event => {
+    if (event.target.closest('[data-desk-menu]')) event.preventDefault();
+  });
   document.addEventListener(
     'click',
     event => {
@@ -254,9 +303,14 @@
       if (item && pop.contains(item)) {
         if (item.disabled) return;
         const entry = entries[Number(item.dataset.i)];
+        if (entry.submenu || entry.back) {
+          showLayout(Boolean(entry.submenu));
+          return;
+        }
+        if (entry.desk) window.ChronoDesk.set(entry.desk);
         close();
         entry?.run?.();
-      } else if (!event.target.closest('.menubar')) close();
+      } else if (!event.target.closest('.menubar')) close(false);
     },
     true,
   );
@@ -276,6 +330,20 @@
     ) {
       event.preventDefault();
       desktop.windowControl('quit');
+    }
+    // Ctrl+M hides Chronus to the tray: it keeps running in the background, so reminders,
+    // sync and `Chrono.exe --log` from a ChatGPT dot still work. The tray icon brings it back.
+    // Works while typing too: nothing is lost, and a note being typed stays open.
+    if (
+      mod &&
+      !event.repeat &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.code === 'KeyM' || event.key.toLowerCase() === 'm') &&
+      desktop.windowControl
+    ) {
+      event.preventDefault();
+      desktop.windowControl('tray');
     }
   });
   // Window keys: F11 full screen, Ctrl+Alt+P keep on top, Ctrl+= / Ctrl+- / Ctrl+0 text size.
@@ -330,7 +398,8 @@
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        close();
+        if (layoutOpen) showLayout(false);
+        else close();
       } else if (event.key === 'ArrowDown') {
         event.preventDefault();
         step(1);
@@ -339,12 +408,18 @@
         step(-1);
       } else if (event.key === 'ArrowRight') {
         event.preventDefault();
-        open(names[(names.indexOf(openName) + 1) % names.length]);
-        step(1);
+        if (pop.querySelector('[data-layout-submenu].active')) showLayout(true);
+        else if (!layoutOpen) {
+          open(names[(names.indexOf(openName) + 1) % names.length]);
+          step(1);
+        }
       } else if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        open(names[(names.indexOf(openName) + names.length - 1) % names.length]);
-        step(1);
+        if (layoutOpen) showLayout(false);
+        else {
+          open(names[(names.indexOf(openName) + names.length - 1) % names.length]);
+          step(1);
+        }
       } else if (event.key === 'Enter' || event.key === ' ') {
         const el = pop.querySelector('.menu-item.active');
         if (el) {
@@ -355,7 +430,7 @@
     },
     true,
   );
-  window.addEventListener('blur', close);
+  window.addEventListener('blur', () => close(false));
 
   /* ---- panel buttons ---- */
   // One setting decides whether the activities pane shows, whether or not the

@@ -28,8 +28,8 @@
 
   function sampleApi() {
     const cals = [
-      { id: 'me', name: 'Austin', color: '#039be5', primary: true, visible: true },
-      { id: 'school', name: 'SUNY classes', color: '#33b679', primary: false, visible: true },
+      { id: 'me', name: 'Personal', color: '#039be5', primary: true, visible: true },
+      { id: 'school', name: 'Classes', color: '#33b679', primary: false, visible: true },
     ];
     const at = (d, h, m = 0) => {
       const x = new Date();
@@ -159,7 +159,12 @@
     );
     return { weekday: WEEKDAYS[d.getDay()], date, relative };
   }
-  const timeLabel = d => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const timeLabel = d =>
+    d.toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+    });
   // The tracker has 48 wall-clock cells, even on a 23/25-hour DST day.
   // Check each cell's actual occurrences: a repeated hour shares its two cells;
   // a skipped hour has none. Elapsed time since midnight is not a cell index.
@@ -351,7 +356,8 @@
     MAX_W = 560,
     MIN_SHEET = 480,
     FRESH_MS = 5 * 60000,
-    REOPEN_REFRESH_MS = 60000;
+    REOPEN_REFRESH_MS = 60000,
+    CLOSED_REFRESH_MS = 14.5 * 60000;
   // Months asked to reload while already loading: reloaded when that load finishes.
   const reloadAfter = new Set();
   let refreshing = null,
@@ -434,7 +440,7 @@
 
   async function init() {
     try {
-      S.status = await api.status();
+      adoptStatus(await api.status());
       S.error = null;
       render();
       if (S.status.connected) await refresh();
@@ -443,8 +449,14 @@
       render();
     }
   }
-  function setStatus(status) {
+  // Everything that learns the sign-in's state goes through here, so the notice beside the
+  // save indicator (sync-health.js) follows it with the panel closed too (I-08).
+  function adoptStatus(status) {
     S.status = status;
+    window.dispatchEvent(new Event('chrono:calendar-status'));
+  }
+  function setStatus(status) {
+    adoptStatus(status);
     if (!status.connected) {
       S.calendars = [];
       S.months = {};
@@ -488,7 +500,7 @@
     await Promise.all([...keys].map(k => loadMonth(k, true)));
     api.status().then(
       s => {
-        S.status = s;
+        adoptStatus(s);
         render();
       },
       () => {},
@@ -618,7 +630,7 @@
         ? `
       <button class="cal-btn primary wide" data-act="connect"${u.busy ? ' disabled' : ''}>${u.busy ? 'Waiting for Google…' : 'Connect Google Calendar'}</button>
       <p class="cal-fine">${u.busy ? 'Finish signing in in your browser, then come back here.' : 'Your browser opens Google’s sign-in page. Only “See your calendars” is requested.'}</p>
-      <button class="cal-link" data-act="edit-client"${u.busy ? ' disabled' : ''}>Use a different client ID</button>`
+      <button class="cal-link" data-act="edit-client"${u.busy ? ' disabled' : ''}>Use a different client ID</button>${st.needsReconnect ? `<button class="cal-link" data-act="forget"${u.busy ? ' disabled' : ''}>Don’t use Google Calendar</button>` : ''}`
         : '';
     const e =
       u.err ||
@@ -1035,6 +1047,9 @@
         S.setup.edit = false;
         render();
         break;
+      case 'forget':
+        runSetup(async () => setStatus(await api.disconnect()));
+        break;
       case 'connect':
         runSetup(async () => {
           const s = await api.connect();
@@ -1116,10 +1131,13 @@
   // Keep it current: every 5 minutes while the window can be seen, and as soon
   // as it comes back (focus or un-minimize) after a couple of minutes away.
   // Nothing is fetched or redrawn while Chronus is minimized or hidden.
+  // With the panel closed, events on the Timeline are refreshed every 15 minutes (I-08).
   let lastTick = Date.now();
   const tick = () => {
     lastTick = Date.now();
-    if (S.open && S.status?.connected) refresh();
+    if (!S.status?.connected) return;
+    if (S.open || (window.ChronoTimelineEvents?.shown?.() && Date.now() - lastRefreshAt >= CLOSED_REFRESH_MS))
+      refresh();
   };
   const onBack = () => {
     if (!document.hidden && Date.now() - lastTick > 2 * 60000) tick();
@@ -1138,6 +1156,11 @@
   window.ChronoCalendar = {
     slotRanges,
     connected: () => !!S.status?.connected,
+    // Google stopped accepting the sign-in, and nobody has said to stop using it.
+    signedOut: () => !!S.status && !S.status.connected && !!S.status.needsReconnect,
+    open: () => {
+      if (!S.open) setOpen(true);
+    },
     events: () => loadedEvents(),
     // Months loaded completely (not offline or partly failed): safe to judge an event as gone.
     freshMonths: () =>
@@ -1166,7 +1189,7 @@
   if (!S.open)
     api.status().then(
       st => {
-        S.status = st;
+        adoptStatus(st);
         if (st.connected) refresh();
       },
       () => {},

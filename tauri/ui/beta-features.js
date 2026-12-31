@@ -18,8 +18,10 @@
   const onGrid = () => GRID.includes(document.body.dataset.page);
   const colorOf = code => (typeof uiColor === 'function' ? uiColor(cat(code)?.color) : null) || '#8e8e93';
   const slotTime = i => {
-    const h = Math.floor(i / 2);
-    return `${h % 12 || 12}:${i % 2 ? '30' : '00'} ${h < 12 ? 'AM' : 'PM'}`;
+    return (
+      window.TimeTrackerCore?.clockText ||
+      (n => `${Math.floor(n / 60) % 12 || 12}:${String(n % 60).padStart(2, '0')} ${n % 1440 < 720 ? 'AM' : 'PM'}`)
+    )(i * 30);
   };
   const PALETTE = ['#0a84ff', '#30d158', '#ff9f0a', '#bf5af2', '#ff375f', '#64d2ff', '#ffd60a', '#ac8e68'];
   const newId = () => 'p' + Math.random().toString(36).slice(2, 10);

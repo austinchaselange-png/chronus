@@ -98,12 +98,135 @@
     'plan',
     'projects',
     'withSlots',
+    'tags',
   ]);
+  // 12- or 24-hour times everywhere (1.2): Settings › General › Time format. 'system' follows
+  // the clock in Windows' regional format.
+  let clock24 = null;
+  function uses24h() {
+    if (clock24 !== null) return clock24;
+    try {
+      const cycle = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle;
+      return cycle === 'h23' || cycle === 'h24';
+    } catch {
+      return false;
+    }
+  }
+  function setTimeFormat(format) {
+    clock24 = format === '24' ? true : format === '12' ? false : null;
+  }
+  /**
+   * Minutes after midnight as a clock time: "2:30 PM" or "14:30". `short`: "2:30p" or "14:30",
+   * for tight spaces. 1440 (the end of the day) reads as midnight.
+   */
+  function clockText(minutes, { short = false } = {}) {
+    const m = ((Math.round(minutes) % 1440) + 1440) % 1440,
+      h = Math.floor(m / 60),
+      mm = String(m % 60).padStart(2, '0');
+    if (uses24h()) return `${String(h).padStart(2, '0')}:${mm}`;
+    return short ? `${h % 12 || 12}:${mm}${h < 12 ? 'a' : 'p'}` : `${h % 12 || 12}:${mm} ${h < 12 ? 'AM' : 'PM'}`;
+  }
+  /** Options for toLocaleTimeString and friends, so a Date follows the same choice. */
+  const hourCycle = () => ({ hour12: !uses24h() });
+  /** A Date's time of day, in the chosen format. */
+  const timeText = date => date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit', ...hourCycle() });
+  // Day tags (1.2): what kind of day it was. Each tag says how its days count (1.2.1):
+  // as usual (exclude false), with goals and streaks taking the day off (skipGoals), or left
+  // out of averages, goals and streaks (exclude true). A tag can also repeat on weekdays
+  // (weekdays: 0 = Sunday … 6 = Saturday), and a day can turn a repeating tag off ("-id" in
+  // its tags). A tracker without any gets these; each can be renamed, recoloured, reordered or
+  // removed, and more added.
+  const DEFAULT_DAY_TAGS = [
+    { id: 'workday', name: 'Workday', color: '#5e5ce6', exclude: false },
+    { id: 'rest', name: 'Rest day', color: '#ff9f0a', exclude: false, skipGoals: true },
+    { id: 'vacation', name: 'Vacation', color: '#30d158', exclude: true },
+    { id: 'sick', name: 'Sick', color: '#ff6482', exclude: true },
+    { id: 'travel', name: 'Travel', color: '#64d2ff', exclude: true },
+  ];
+  // The 1.2.0 set. A tracker that still has it exactly as it came gets the set above once
+  // (preferences.dayTagSet); Sick, Travel and Vacation keep their ids, so tagged days stay.
+  const DAY_TAGS_120 = [
+    { id: 'sick', name: 'Sick', color: '#ff6482', exclude: true },
+    { id: 'travel', name: 'Travel', color: '#64d2ff', exclude: true },
+    { id: 'vacation', name: 'Vacation', color: '#30d158', exclude: true },
+  ];
+  const weekdayOf = date => new Date(`${date}T12:00:00`).getDay();
+  /**
+   * The tag ids a day has, in the order of state.dayTags: its own, and those repeating on its
+   * weekday that it hasn't turned off. `day` may be missing (a date with no row yet).
+   */
+  function dayTagIds(state, day, date = day?.date) {
+    const own = day?.tags || [];
+    const weekday = date ? weekdayOf(date) : -1;
+    return (state?.dayTags || [])
+      .filter(t => own.includes(t.id) || (t.weekdays?.includes(weekday) && !own.includes(`-${t.id}`)))
+      .map(t => t.id);
+  }
+  // Goals (1.2) can be per day, week, month or year; a goal's target for any span of days is
+  // its rate per day times the days counted.
+  const GOAL_PERIOD_DAYS = { day: 1, week: 7, month: 365.25 / 12, year: 365.25 };
+  const GOAL_MAX_HOURS = { day: 24, week: 168, month: 744, year: 8784 };
+  /**
+   * What a goal asks for: { period, hours }. A month's or year's activity goal is stored as its
+   * weekly share in `hours`/`period` (what versions before 1.2 read) with the real target in
+   * `every`/`target`, so an older PC shows a sensible weekly goal instead of "40 h a week"
+   * for "40 h a month" (audit 2026-12-01 #2, D-06). The rate per day is the same either way.
+   */
+  const goalSpec = goal =>
+    goal?.every
+      ? { period: goal.every, hours: Number(goal.target) || 0 }
+      : { period: goal?.period || 'week', hours: Number(goal?.hours ?? goal?.weeklyHours) || 0 };
+  /** An activity goal as stored, from what it asks for. */
+  function activityGoal(code, hours, period) {
+    const p = ['day', 'week', 'month', 'year'].includes(period) ? period : 'week';
+    const h = Math.max(0, Math.min(GOAL_MAX_HOURS[p], Number(hours) || 0));
+    if (p === 'day' || p === 'week') return { code: String(code), hours: h, period: p };
+    const share = Math.round(((h * 7) / GOAL_PERIOD_DAYS[p]) * 100) / 100;
+    return { code: String(code), hours: share, period: 'week', every: p, target: h };
+  }
+  /** Hours a goal asks for per day. */
+  const goalRate = goal => {
+    const spec = goalSpec(goal);
+    return spec.hours / (GOAL_PERIOD_DAYS[spec.period] || GOAL_PERIOD_DAYS.week);
+  };
   const arr = v => (Array.isArray(v) ? v : []),
     obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   // Local calendar date (YYYY-MM-DD); reports and the grid must agree on 'today'.
   const localDateKey = (date = new Date()) =>
     `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  /** A day with nothing in it, shaped like a normalized day. */
+  const blankDay = date => ({
+    date,
+    slots: Array(SLOT_COUNT).fill(null),
+    secondarySlots: Array(SLOT_COUNT).fill(null),
+    notes: Array(SLOT_COUNT).fill(null),
+    planned: Array(SLOT_COUNT).fill(false),
+    mood: null,
+    energy: null,
+    legacyMood: null,
+  });
+  /** `days` (sorted) with a blank day added for every missing date between the first and last. */
+  function fillDayGaps(days) {
+    if (days.length < 2) return days;
+    const at = key => new Date(`${key}T12:00:00`);
+    // Forty years of rows at most: a damaged date far off must not fill memory.
+    if (!((at(days[days.length - 1].date) - at(days[0].date)) / 86400000 < 40 * 366)) return days;
+    const out = [];
+    for (const day of days) {
+      const prev = out[out.length - 1];
+      if (prev && prev.date < day.date) {
+        const cursor = at(prev.date);
+        for (
+          cursor.setDate(cursor.getDate() + 1);
+          localDateKey(cursor) < day.date;
+          cursor.setDate(cursor.getDate() + 1)
+        )
+          out.push(blankDay(localDateKey(cursor)));
+      }
+      out.push(day);
+    }
+    return out;
+  }
   const daysOf = input => (Array.isArray(input) ? input : input && Array.isArray(input.days) ? input.days : []);
   // The activity a half-hour was shared with (companions.js): an activity code, kept only on
   // cells with a real activity and never that same activity. validCodes, when given, must
@@ -194,9 +317,19 @@
           ...(withSlots => (withSlots.some(Boolean) ? { withSlots } : {}))(
             Array.from({ length: SLOT_COUNT }, (_, i) => cleanWith(slots[i], arr(d.withSlots)[i], validCodes)),
           ),
+          ...(tags => (tags.length ? { tags } : {}))(
+            // Up to 30 tags (ids of 64 characters at most), each as "id" or "-id"; integrity.rs
+            // allows 64 entries of 65 (final audit 2026-12-05, DS2: 20 here dropped the rest).
+            [...new Set(arr(d.tags).filter(t => typeof t === 'string' && t && t.length <= 65))].slice(0, 64),
+          ),
         };
       });
     s.days.sort((a, b) => a.date.localeCompare(b.date));
+    // Every date between the first day and the last is a row. Saves leave out the empty days
+    // after today (audit 2026-11-27, B-03), so the days kept for their plans (Dec 3, 7, 10…)
+    // came back with gaps between them: Range and the Timeline skipped those dates, and when
+    // one became today it had no row to log into (audit 2026-12-03, E-01).
+    s.days = fillDayGaps(s.days);
     s.goals = { academic: 15, sleep: 56, exerciseDays: 3, completeDays: 7, ...obj(s.goals) };
     const availableGroups = [...new Set(s.categories.filter(c => c.code !== 'X').map(c => c.group))];
     const legacyTargets = [
@@ -208,18 +341,28 @@
       s.goals.activityTargets = Array.isArray(s.goals.activityTargets)
         ? s.goals.activityTargets
             .filter(g => g && typeof g === 'object' && codes.has(String(g.code)))
-            .map(g => ({
-              code: String(g.code),
-              hours: Math.max(0, Math.min(168, Number(g.hours) || 0)),
-              period: g.period === 'day' ? 'day' : 'week',
-            }))
+            .map(g => {
+              // 1.2.0 stored a month's goal as period 'month'; now as a weekly share plus every/target.
+              const spec = ['month', 'year'].includes(g.every)
+                ? { period: g.every, hours: g.target }
+                : { period: g.period, hours: g.hours };
+              return activityGoal(g.code, spec.hours, spec.period);
+            })
         : [];
     }
     s.goals.groupTargets = Array.isArray(s.goals.groupTargets)
       ? s.goals.groupTargets
           .filter(g => g && typeof g === 'object' && availableGroups.includes(g.group))
-          .map(g => ({ group: g.group, weeklyHours: Math.max(0, Number(g.weeklyHours) || 0) }))
-      : legacyTargets;
+          .map(g => {
+            // `hours` per `period` (1.2). `weeklyHours` stays for older versions: a month's or
+            // year's goal as its weekly share, so they show something sensible.
+            const period = ['week', 'month', 'year'].includes(g.period) ? g.period : 'week';
+            const hours = Math.max(0, Math.min(GOAL_MAX_HOURS[period], Number(g.hours ?? g.weeklyHours) || 0));
+            const weeklyHours =
+              period === 'week' ? hours : Math.round(((hours * 7) / GOAL_PERIOD_DAYS[period]) * 10) / 10;
+            return { group: g.group, period, hours, weeklyHours };
+          })
+      : legacyTargets.map(g => ({ ...g, period: 'week', hours: g.weeklyHours }));
     s.preferences = { ...defaultPreferences, ...obj(s.preferences) };
     if (
       !HEX_COLOR.test(String(s.preferences.accent)) ||
@@ -291,7 +434,45 @@
     s.calendarRules = Array.isArray(s.calendarRules)
       ? s.calendarRules.filter(r => r && typeof r === 'object' && typeof r.match === 'string')
       : [];
+    if (
+      s.preferences.dayTagSet !== 2 &&
+      Array.isArray(s.dayTags) &&
+      JSON.stringify(s.dayTags) === JSON.stringify(DAY_TAGS_120)
+    )
+      s.dayTags = DEFAULT_DAY_TAGS;
+    s.preferences.dayTagSet = 2;
+    s.dayTags = (Array.isArray(s.dayTags) ? s.dayTags : DEFAULT_DAY_TAGS)
+      .filter(t => t && typeof t === 'object' && typeof t.id === 'string' && /^[^-]/.test(t.id) && t.id.length <= 64)
+      .map(t => {
+        const weekdays = [...new Set(arr(t.weekdays).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort(
+          (a, b) => a - b,
+        );
+        return {
+          id: t.id,
+          name: String(t.name || t.id).slice(0, 40),
+          color: HEX_COLOR.test(String(t.color)) ? t.color : '#8e8e93',
+          exclude: t.exclude !== false,
+          ...(t.exclude === false && t.skipGoals === true ? { skipGoals: true } : {}),
+          ...(weekdays.length ? { weekdays } : {}),
+        };
+      })
+      .filter((t, i, all) => all.findIndex(o => o.id === t.id) === i)
+      .slice(0, 30);
+    {
+      // A tag no longer defined comes off the days that had it (and so does "-id", a day
+      // turning off a repeating tag).
+      const known = new Set(s.dayTags.map(t => t.id));
+      for (const d of s.days)
+        if (d.tags) {
+          d.tags = d.tags.filter(id => known.has(id.replace(/^-/, '')));
+          if (!d.tags.length) delete d.tags;
+        }
+    }
     s.preferences.totalsStrip = s.preferences.totalsStrip !== false;
+    s.preferences.timeFormat = ['system', '12', '24'].includes(s.preferences.timeFormat)
+      ? s.preferences.timeFormat
+      : 'system';
+    setTimeFormat(s.preferences.timeFormat);
     s.preferences.calendarOnTimeline = s.preferences.calendarOnTimeline !== false;
     s.preferences.reminderHours = [0, 1, 2, 3].includes(Number(s.preferences.reminderHours))
       ? Number(s.preferences.reminderHours)
@@ -716,7 +897,35 @@
     return Array.from({ length: right - left + 1 }, (_, i) => `${date}|${left + i}`);
   }
   const sessionKeySet = sessionKeys;
-  function longestCompleteStreak(days) {
+  /**
+   * Dates a day tag leaves out (1.2). `scope` 'all': of averages, goals and streaks (tags set
+   * to leave days out). 'goals': of goals and streaks, which also take the day off for tags
+   * set that way (a rest day, 1.2.1). Iterating gives the dates with rows; `has` also answers
+   * for dates with no row yet, which a tag repeating on their weekday covers.
+   */
+  function excludedDates(state, scope = 'all') {
+    const out = new Set();
+    if (state?.preferences?.beta?.features?.dayTags === false) return out;
+    const leaving = (state?.dayTags || []).filter(t => t.exclude || (scope === 'goals' && t.skipGoals));
+    if (!leaving.length) return out;
+    const sub = { dayTags: leaving },
+      rows = new Set();
+    for (const day of state.days || []) {
+      rows.add(day.date);
+      if (dayTagIds(sub, day).length) out.add(day.date);
+    }
+    if (!leaving.some(t => t.weekdays?.length)) return out;
+    const has = out.has.bind(out);
+    out.has = date => has(date) || (!rows.has(date) && dayTagIds(sub, null, date).length > 0);
+    return out;
+  }
+  /** `days` without the ones a day tag leaves out (of goals too, with scope 'goals'). */
+  function withoutExcluded(state, days, scope = 'all') {
+    const skip = excludedDates(state, scope);
+    return days.filter(day => !skip.has(day.date));
+  }
+  // A day left out by a tag (excluded) neither breaks a streak nor counts toward it.
+  function longestCompleteStreak(days, excluded = new Set()) {
     let best = 0,
       run = 0,
       prev = null;
@@ -725,9 +934,16 @@
       d.setDate(d.getDate() + 1);
       return localDateKey(d);
     };
+    // The next date that counts: tagged days are stepped over.
+    const following = key => {
+      let k = next(key);
+      while (excluded.has(k)) k = next(k);
+      return k;
+    };
     for (const day of [...days].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
+      if (excluded.has(day.date)) continue;
       if (completion(day).ratio === 1) {
-        run = prev && next(prev) === day.date ? run + 1 : 1;
+        run = prev && following(prev) === day.date ? run + 1 : 1;
         prev = day.date;
         best = Math.max(best, run);
       } else {
@@ -780,6 +996,20 @@
     sessionKeys,
     sessionKeySet,
     longestCompleteStreak,
+    fillDayGaps,
+    DEFAULT_DAY_TAGS,
+    dayTagIds,
+    GOAL_PERIOD_DAYS,
+    goalSpec,
+    activityGoal,
+    goalRate,
+    uses24h,
+    setTimeFormat,
+    clockText,
+    hourCycle,
+    timeText,
+    excludedDates,
+    withoutExcluded,
   };
   root.TimeTrackerCore = api;
   if (typeof module === 'object' && module.exports) module.exports = api;

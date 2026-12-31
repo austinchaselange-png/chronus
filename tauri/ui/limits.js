@@ -190,7 +190,7 @@
     Array.from({ length: to - from + 1 }, (_, i) => from + i)
       .map(
         h =>
-          `<option value="${h}" ${h === sel ? 'selected' : ''}>${h === 24 ? 'midnight' : new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric' })}</option>`,
+          `<option value="${h}" ${h === sel ? 'selected' : ''}>${h === 24 ? 'midnight' : new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: 'numeric', ...(window.TimeTrackerCore?.hourCycle?.() || {}) })}</option>`,
       )
       .join('');
   function paneHTML() {
@@ -212,7 +212,7 @@
         settingsRow(
           'Evening review',
           'A notification to look over today, with how much is unlogged.',
-          `<select id="lm-review" aria-label="Review time"><option value="">Off</option>${['19:00', '20:00', '21:00', '21:30', '22:00', '23:00'].map(t => `<option value="${t}" ${b.reviewAt === t ? 'selected' : ''}>${new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</option>`).join('')}</select>`,
+          `<select id="lm-review" aria-label="Review time"><option value="">Off</option>${['19:00', '20:00', '21:00', '21:30', '22:00', '23:00'].map(t => `<option value="${t}" ${b.reviewAt === t ? 'selected' : ''}>${new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...(window.TimeTrackerCore?.hourCycle?.() || {}) })}</option>`).join('')}</select>`,
         )
       : '';
     return (

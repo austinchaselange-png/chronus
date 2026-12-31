@@ -33,8 +33,10 @@
     } catch {}
   };
   const slotTime = i => {
-    const h = Math.floor(i / 2) % 24;
-    return `${h % 12 || 12}:${i % 2 ? '30' : '00'} ${h < 12 ? 'AM' : 'PM'}`;
+    return (
+      window.TimeTrackerCore?.clockText ||
+      (n => `${Math.floor(n / 60) % 12 || 12}:${String(n % 60).padStart(2, '0')} ${n % 1440 < 720 ? 'AM' : 'PM'}`)
+    )(i * 30);
   };
   let dragging = null;
 

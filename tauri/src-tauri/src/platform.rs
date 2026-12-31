@@ -12,8 +12,11 @@ mod imp {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    /// `entropy`: extra secret bytes mixed into the key, so another program running as
-    /// the same Windows user can't decrypt Chronus's sign-ins with a plain DPAPI call.
+    /// `entropy`: extra bytes mixed into the key. They stop a plain DPAPI call by another
+    /// program from decrypting Chronus's sign-ins by accident, but they are not a secret: they
+    /// are in the source and the exe, so any program running as you can still decrypt them.
+    /// That is how DPAPI works; it protects against other Windows users and copies of the
+    /// files taken off this PC (audit 2026-11-27, B-14).
     fn run(input: &[u8], protect: bool, entropy: Option<&[u8]>) -> Result<Vec<u8>, String> {
         let data_in = CRYPT_INTEGER_BLOB { cbData: input.len() as u32, pbData: input.as_ptr() as *mut u8 };
         let mut data_out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: null_mut() };
@@ -241,6 +244,24 @@ pub fn decrypt_bytes(value: &[u8]) -> Result<Vec<u8>, String> {
         }
         None => Ok(value.to_vec()),
     }
+}
+
+/// Bytes this account can still write on the drive holding `path`, if Windows says.
+#[cfg(windows)]
+pub fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut free = 0u64;
+    // SAFETY: a NUL-terminated wide string and an out pointer that live for the call; the
+    // other two out pointers may be null.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then_some(free)
+}
+
+#[cfg(not(windows))]
+pub fn free_bytes(_path: &std::path::Path) -> Option<u64> {
+    None
 }
 
 pub fn open_path(path: &std::path::Path) -> Result<(), String> {

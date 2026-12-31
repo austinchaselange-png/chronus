@@ -11,7 +11,6 @@
 
 use std::process::ExitCode;
 
-use chrono::Local;
 use things_cloud::http::HttpTransport;
 use things_cloud::state::{Start, Status, TaskType};
 use things_cloud::{Secret, State, Transport};
@@ -77,7 +76,7 @@ fn run(cmd: &str, email: &str, password: &Secret, titles: bool) -> Result<(), St
     }
     eprintln!();
 
-    let today = Local::now().date_naive();
+    let today = things_cloud::dates::today();
     let open: Vec<_> = state
         .tasks
         .values()

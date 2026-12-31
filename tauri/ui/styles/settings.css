@@ -381,3 +381,61 @@ body[data-page='analysis'] .year-panel {
   border-top: 0;
   box-shadow: none;
 }
+
+/* Sync health (1.2): the sidebar note when changes have been only on this PC for a day, and the
+   dot on Settings › Sync › Off-PC copy. */
+.side-sync-health {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger, #ff453a) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--danger, #ff453a) 10%, transparent);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.side-sync-health b {
+  font-size: 12px;
+  font-weight: 600;
+}
+.side-sync-health span {
+  font-size: 11px;
+  opacity: 0.8;
+}
+.sync-health-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-tertiary, #8e8e93);
+}
+.sync-health.is-ok .sync-health-dot {
+  background: var(--green, #30d158);
+}
+.sync-health.is-behind .sync-health-dot {
+  background: var(--orange, #ff9f0a);
+}
+.sync-health.is-stale .sync-health-dot,
+.sync-health.is-off .sync-health-dot {
+  background: var(--danger, #ff453a);
+}
+.sync-crypto-controls {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.sync-crypto-controls input[type='password'] {
+  width: 180px;
+}
+@media (forced-colors: active) {
+  .side-sync-health {
+    border-color: CanvasText;
+  }
+  .sync-health-dot {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}

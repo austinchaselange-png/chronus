@@ -22,7 +22,9 @@ use crate::{CloudError, CommitError, Item, Secret, SUPPORTED_SCHEMA};
 pub const DEFAULT_ENDPOINT: &str = "https://cloud.culturedcode.com";
 
 /// The reference SDK identifies as Things for Mac; the service may depend on
-/// these values. Kept in one place so they can be changed if needed.
+/// these values. Kept in one place so they can be changed if needed. This is an undocumented
+/// API used as another client: Cultured Code may block it (`AbusePrevention`) or flag the
+/// account, which the README's Privacy section says (audit 2026-12-01, C-06).
 const USER_AGENT: &str = "ThingsMac/32209501";
 const APP_ID: &str = "com.culturedcode.ThingsMac";
 const APP_INSTANCE_ID: &str = "000000000000000000000000000000000000000000000000000000000000000-com.culturedcode.ThingsMac-000000000000000000000000000000000000000000000000000000000000000";

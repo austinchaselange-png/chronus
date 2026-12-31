@@ -1,8 +1,7 @@
 'use strict';
 
 // Window shell: sidebar selection, compact sidebar, title bar, page-drawn window
-// controls and the sidebar "glance". It reads app state but never writes tracker
-// data; the only preference it changes is compactNav (through setPreference).
+// controls and the sidebar "glance". The sidebar width is a device preference.
 (function () {
   const $ = (selector, root = document) => root.querySelector(selector);
   const desktop = window.desktop || {};
@@ -74,8 +73,8 @@
 
   /* ---- compact sidebar ---- */
   function toggleSidebar() {
-    const s = appState();
-    if (s && typeof setPreference === 'function') setPreference('compactNav', !s.preferences.compactNav);
+    if (window.ChronoDesk.layout === '31') return;
+    window.ChronoDesk.setCompactSidebar(!window.ChronoDesk.compactSidebar);
   }
   $('#sidebar-toggle').addEventListener('click', toggleSidebar);
   document.addEventListener('keydown', event => {
@@ -85,31 +84,19 @@
       toggleSidebar();
     }
   });
-  // The redesigned sidebar starts expanded once, even for people who had chosen
-  // the old icon-only view switcher; after that their choice sticks.
-  function introduceSidebar() {
-    const s = appState();
-    if (!s || typeof setPreference !== 'function') return;
-    let seen = null;
-    try {
-      seen = localStorage.getItem('chrono-sidebar-1.1');
-    } catch {
-      seen = '1';
-    }
-    if (seen) return;
-    try {
-      localStorage.setItem('chrono-sidebar-1.1', '1');
-    } catch {}
-    if (s.preferences.compactNav) setPreference('compactNav', false);
-  }
-
   /* ---- selection indicator, title bar ---- */
   function moveSelection() {
     const active = $('.side-nav .nav-button.active');
     const sel = $('#side-sel');
     const toggle = $('#sidebar-toggle');
-    if (toggle)
-      toggle.title = document.body.dataset.compactNav === 'true' ? 'Show Sidebar (Ctrl+\\)' : 'Hide Sidebar (Ctrl+\\)';
+    if (toggle) {
+      toggle.disabled = window.ChronoDesk.layout === '31';
+      toggle.title = toggle.disabled
+        ? 'Sidebar is available in Signature Desk'
+        : document.body.dataset.compactNav === 'true'
+          ? 'Expand Sidebar (Ctrl+\\)'
+          : 'Compact Sidebar (Ctrl+\\)';
+    }
     if (!sel) return;
     if (!active) {
       sel.style.opacity = 0;
@@ -150,7 +137,7 @@
     const m = Math.round((((h % 24) + 24) % 24) * 60),
       hh = Math.floor(m / 60) % 24,
       mm = m % 60;
-    return `${hh % 12 || 12}:${String(mm).padStart(2, '0')}${hh < 12 ? 'a' : 'p'}`;
+    return Core.clockText(hh * 60 + mm, { short: true });
   };
   // The main sleep of the night that starts on `date`: the longest run of sleep cells
   // (at least 2 h) between noon that day and noon the next. Hours are measured from
@@ -234,7 +221,7 @@
       ['month', 'This month', 'The month so far as one colour bar.', '#5e5ce6'],
       ['sleep', 'Last night', 'Last night’s sleep and the week of nights before it.', '#64d2ff'],
       ['streak', 'Streak', 'Complete days in a row, with the last two weeks as dots.', '#ff9f0a'],
-      ['goals', 'Weekly goals', 'Progress on your weekly goal groups.', '#bf5af2'],
+      ['goals', 'Goals', 'Progress on your goals for today, this week, month or year.', '#bf5af2'],
       ['things', 'Things', 'What’s left in your Things Today list. Click to open the Things panel.', '#0a84ff'],
       ['macro', 'MacroTrack', 'Calories left today and your protein, fat and carbs. Click to log food.', '#30d158'],
     ],
@@ -245,6 +232,32 @@
     },
   };
   let lastGlanceMarkup = null;
+  function dailyDial(now, day, colorOf) {
+    const minute = now.getHours() * 60 + now.getMinutes(),
+      ring = (color, length, start, style = '') =>
+        `<circle cx="50" cy="50" r="37" pathLength="48" stroke="${esc(color)}" stroke-dasharray="${length} ${48 - length}" stroke-dashoffset="${-start}" ${style}/>`;
+    const slots = (day?.slots || []).slice(0, Math.ceil(minute / 30));
+    const blocks = [];
+    let start = 0;
+    for (let end = 1; end <= slots.length; end++) {
+      if (end < slots.length && slots[end] === slots[start]) continue;
+      const code = slots[start];
+      if (code && code !== 'X') blocks.push(ring(colorOf(code), Math.min(end, minute / 30) - start, start));
+      start = end;
+    }
+    const parts = new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(Core.hourCycle?.() || {}),
+    }).formatToParts(now);
+    const period = parts.find(part => part.type === 'dayPeriod')?.value;
+    const time = parts
+      .filter(part => part.type !== 'dayPeriod')
+      .map(part => part.value)
+      .join('')
+      .trim();
+    return `<div class="desk-dial" role="img" aria-label="${esc(Core.clockText(minute))}, today's logged activities"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="desk-dial-track" cx="50" cy="50" r="37"/><circle class="desk-dial-ticks" cx="50" cy="50" r="45" pathLength="48"/><g fill="none" stroke-width="8" transform="rotate(-90 50 50)">${blocks.join('')}${ring('var(--now)', 0.3, minute / 30, 'stroke-width="9"')}</g><text x="50" y="${period ? 49 : 55}" text-anchor="middle">${esc(time)}</text>${period ? `<text class="desk-dial-period" x="50" y="62" text-anchor="middle">${esc(period)}</text>` : ''}</svg></div>`;
+  }
   function renderGlance() {
     const el = $('#side-glance');
     const s = appState();
@@ -288,10 +301,6 @@
         .map(c => c.code),
     );
     const awakeRanked = spanRanked.filter(([code]) => !sleepCodes.has(code));
-    const segment = ([code, n]) => {
-      const c = categories.get(code);
-      return `<i style="flex:${n};background:${esc(c?.color || 'var(--label-3)')}" title="${esc(c?.name || code)} · ${hours(n / 2)} h"></i>`;
-    };
     const row = ([code, n]) => {
       const c = categories.get(code);
       return `<div class="sg-row"><i class="swatch" style="background:${esc(c?.color || 'var(--label-3)')}"></i><span>${esc(c?.name || code)}</span><b>${hours(n / 2)}</b></div>`;
@@ -300,11 +309,18 @@
     const weekDays = realizedDays.filter(d => d.date >= start && d.date <= today);
     const daysBefore = Math.round((new Date(`${today}T12:00:00`) - new Date(`${start}T12:00:00`)) / 86400000);
     const weekElapsed = daysBefore * 24 + elapsedToday;
+    // Days a tag leaves out (sick, travel…) neither break a streak nor count toward it (1.2).
+    // …and days a tag gives goals and streaks off (a rest day, 1.2.1).
+    const excluded = Core.excludedDates ? Core.excludedDates(s, 'goals') : new Set();
     let streak = 0;
     const cursor = new Date(`${today}T12:00:00`);
     if (!(byDate.get(today) && Core.completion(byDate.get(today)).ratio === 1)) cursor.setDate(cursor.getDate() - 1);
     for (;;) {
       const key = Core.localDateKey(cursor);
+      if (excluded.has(key)) {
+        cursor.setDate(cursor.getDate() - 1);
+        continue;
+      }
       const day = key === today ? byDate.get(key) : historicalByDate.get(key);
       if (!day || Core.completion(day).ratio !== 1) break;
       streak++;
@@ -318,12 +334,13 @@
     const nameOf = code => catOf(code)?.name || code;
     const colorOf = code => catOf(code)?.color || 'var(--label-3)';
     const slotTime = i => clock(i / 2);
+    const dial = dailyDial(now, byDate.get(today), colorOf);
     const builders = {
       today: () => `
       <button type="button" class="sg-block" data-go="tracker" title="Open the timeline">
         <div class="sg-head"><span>Today</span><span>${esc(dateLabel)}</span></div>
+        ${dial}
         <div class="sg-big">${hours(spanLogged.length / 2)}<small>h logged</small></div>
-        ${spanRanked.length ? `<div class="sg-stack">${spanRanked.map(segment).join('')}<i style="flex:${spanOpen - spanLogged.length};background:transparent;box-shadow:none"></i></div>` : '<div class="sg-bar"></div>'}
         <div class="sg-sub" title="Today counts from ${clock(dayFrom / 2)}: when you woke, going by your logged sleep, or 8 AM. Sleep before then isn’t included.">${spanOpen ? `${Math.round((spanLogged.length / spanOpen) * 100)}% of the ${hours(spanOpen / 2)} h since ${clock(dayFrom / 2)}` : daySpan ? 'Not tracked so far today' : `Your day starts at ${clock(dayFrom / 2)}`}</div>
         ${topCount === 0 ? '' : awakeRanked.length ? `<div class="sg-rows">${awakeRanked.slice(0, topCount).map(row).join('')}</div>` : `<div class="sg-empty">${spanRanked.length ? 'Only sleep logged so far today.' : 'Nothing logged yet today.'}</div>`}
       </button>`,
@@ -371,7 +388,11 @@
             next = i;
             break;
           }
-        const nowLabel = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+        const nowLabel = now.toLocaleTimeString(undefined, {
+          hour: 'numeric',
+          minute: '2-digit',
+          ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+        });
         const runHours = current ? elapsedToday - from / 2 : 0;
         return `
       <button type="button" class="sg-block sg-now" data-go="tracker" title="Open the timeline">
@@ -436,6 +457,7 @@
         for (let n = 60; n >= 0; n--) {
           const date = addDays(today, -n),
             day = date === today ? byDate.get(date) : historicalByDate.get(date);
+          if (excluded.has(date)) continue;
           run = day && Core.completion(day).ratio === 1 ? run + 1 : 0;
           best = Math.max(best, run);
         }
@@ -446,8 +468,11 @@
           prevDate = null;
         for (const d of [...(state.days || [])].sort((x, y) => (x.date < y.date ? -1 : 1))) {
           if (d.date > today) break;
+          if (excluded.has(d.date)) continue;
           const ok = Core.completion(d).ratio === 1;
-          r2 = ok ? (prevDate && addDays(prevDate, 1) === d.date ? r2 + 1 : 1) : 0;
+          let after = prevDate && addDays(prevDate, 1);
+          while (after && excluded.has(after)) after = addDays(after, 1);
+          r2 = ok ? (prevDate && after === d.date ? r2 + 1 : 1) : 0;
           prevDate = ok ? d.date : null;
           ever = Math.max(ever, r2);
         }
@@ -518,14 +543,47 @@
       </button>`;
       },
       goals: () => {
-        const targets = (s.goals?.groupTargets || []).filter(g => g.weeklyHours > 0);
+        const goalHours = g => Number(g.hours ?? g.weeklyHours) || 0;
+        const targets = (s.goals?.groupTargets || []).filter(g => goalHours(g) > 0);
         const actGoals = (s.goals?.activityTargets || []).filter(g => g.hours > 0 && categories.get(g.code));
-        const byGroup = new Map();
-        for (const d of weekDays)
-          for (const code of loggedSlots(d)) {
+        // Each goal counts its own period so far: today, this week, month or year (1.2). Days
+        // a tag leaves out count for nothing and take their share off the target.
+        const spans = new Map();
+        const span = period => {
+          if (spans.has(period)) return spans.get(period);
+          const y = Number(today.slice(0, 4)),
+            m = Number(today.slice(5, 7));
+          const [from, to] =
+            period === 'day'
+              ? [today, today]
+              : period === 'month'
+                ? [`${today.slice(0, 8)}01`, Core.localDateKey(new Date(y, m, 0, 12))]
+                : period === 'year'
+                  ? [`${y}-01-01`, `${y}-12-31`]
+                  : [start, addDays(start, 6)];
+          const length = Math.round((new Date(`${to}T12:00:00`) - new Date(`${from}T12:00:00`)) / 86400000) + 1;
+          const days =
+            from >= firstNeeded
+              ? realizedDays.filter(d => d.date >= from && d.date <= today)
+              : Core.realizedDays(
+                  s.days.filter(d => d.date >= from && d.date <= today),
+                  now,
+                );
+          // By date: a tag repeating on a weekday covers days with no row yet.
+          const left = Array.from({ length }, (_, i) => addDays(from, i)).filter(date => excluded.has(date)).length;
+          const codes = days.filter(d => !excluded.has(d.date)).flatMap(d => loggedSlots(d));
+          const byGroup = new Map();
+          for (const code of codes) {
             const g = catOf(code)?.group;
             if (g) byGroup.set(g, (byGroup.get(g) || 0) + 0.5);
           }
+          const out = { codes, byGroup, share: Math.max(0, (length - left) / length) };
+          spans.set(period, out);
+          return out;
+        };
+        const when = { day: ' today', week: '', month: ' this month', year: ' this year' };
+        const groupGot = g => span(g.period || 'week').byGroup.get(g.group) || 0,
+          groupTarget = g => goalHours(g) * span(g.period || 'week').share;
         const colorOfGroup = g =>
           (typeof groupColor === 'function' ? groupColor(g) : null) ||
           (s.categories || []).find(c => c.group === g && c.active && c.code !== 'X')?.color ||
@@ -533,24 +591,26 @@
         const rows = targets
           .slice(0, 4)
           .map(g => {
-            const got = byGroup.get(g.group) || 0,
-              f = Math.min(1, got / g.weeklyHours);
-            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(g.group)}</span><b>${hours(got)} / ${hours(g.weeklyHours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOfGroup(g.group))}"></i></div></div>`;
+            const got = groupGot(g),
+              target = groupTarget(g),
+              f = target ? Math.min(1, got / target) : 1;
+            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(g.group)}${when[g.period || 'week']}</span><b>${hours(got)} / ${hours(target)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOfGroup(g.group))}"></i></div></div>`;
           })
           .join('');
-        const todayCodes = loggedSlots(byDate.get(today)),
-          weekCodes = weekDays.flatMap(d => loggedSlots(d));
         const actRows = actGoals
           .slice(0, 4)
           .map(g => {
-            const got = (g.period === 'day' ? todayCodes : weekCodes).filter(c => c === g.code).length / 2,
-              f = Math.min(1, got / g.hours);
-            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(nameOf(g.code))}${g.period === 'day' ? ' today' : ''}</span><b>${hours(got)} / ${hours(g.hours)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOf(g.code))}"></i></div></div>`;
+            const spec = Core.goalSpec(g),
+              { codes, share } = span(spec.period),
+              got = codes.filter(c => c === g.code).length / 2,
+              target = spec.hours * share,
+              f = target ? Math.min(1, got / target) : 1;
+            return `<div class="sg-goal${f >= 1 ? ' done' : ''}"><div class="sg-goal-top"><span>${esc(nameOf(g.code))}${when[Core.goalSpec(g).period]}</span><b>${hours(got)} / ${hours(target)} h</b></div><div class="sg-bar"><i style="width:${f * 100}%;background:${esc(colorOf(g.code))}"></i></div></div>`;
           })
           .join('');
         return `
       <button type="button" class="sg-block sg-goals" data-go="dashboard" title="Open Overview">
-        <div class="sg-head"><span>Weekly goals</span><span>${targets.length ? `${targets.filter(g => (byGroup.get(g.group) || 0) >= g.weeklyHours).length} of ${targets.length} met` : ''}</span></div>
+        <div class="sg-head"><span>Goals</span><span>${targets.length ? `${targets.filter(g => groupGot(g) >= groupTarget(g)).length} of ${targets.length} met` : ''}</span></div>
         ${rows + actRows || '<div class="sg-empty">Set goals in Settings › Goals.</div>'}
       </button>`;
       },
@@ -605,6 +665,7 @@
     if (markup !== lastGlanceMarkup) {
       el.innerHTML = markup;
       lastGlanceMarkup = markup;
+      window.dispatchEvent(new Event('chrono:glance'));
     }
   }
   // Hovering a piece of a bar (or a night, or a day dot) shows what it is in the
@@ -920,7 +981,11 @@
       }
       pill.style.left = left;
       pill.textContent = now
-        .toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+        .toLocaleTimeString(undefined, {
+          hour: 'numeric',
+          minute: '2-digit',
+          ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+        })
         .replace(/\s?([AP])M$/i, (_, p) => p.toLowerCase());
       // An hour label the pill would cover (e.g. "Noon" around midday) steps aside.
       const box = pill.getBoundingClientRect();
@@ -965,6 +1030,102 @@
      but pages can cross them. Alt+↑/↓ moves the focused page. The order is kept
      in preferences.sidebarOrder; Ctrl+1…8 stay tied to their pages. */
   const nav = $('.side-nav');
+  const headerNav = $('.tb-center');
+  const settingsButton = $('.settings-button');
+  const settingsHome = $('.side-foot');
+  const saveState = $('#save-state');
+  // Open Desk: pages that don't fit in the title bar are in this menu (I-11).
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.id = 'nav-more';
+  more.className = 'nav-more';
+  more.textContent = 'More';
+  more.setAttribute('aria-haspopup', 'menu');
+  more.setAttribute('aria-expanded', 'false');
+  function placeNavigation() {
+    closeMore();
+    // The save state comes along: without a sidebar it said nothing at all (I-09).
+    if (window.ChronoDesk.layout === '31') headerNav.append(nav, more, settingsButton, saveState);
+    else {
+      more.remove();
+      $('#side-glance').before(nav);
+      settingsHome.prepend(settingsButton);
+      settingsHome.append(saveState);
+    }
+    fitNavigation();
+  }
+  function fitNavigation() {
+    const pages = [...nav.querySelectorAll('.nav-button')];
+    for (const page of pages) page.classList.remove('in-more');
+    more.hidden = true;
+    if (window.ChronoDesk.layout !== '31') return;
+    const fits = () => nav.scrollWidth <= nav.clientWidth + 1;
+    if (fits()) return;
+    more.hidden = false;
+    // From the end, but never the page that's open.
+    for (const page of pages.reverse()) {
+      if (fits()) break;
+      if (!page.hidden && !page.classList.contains('active')) page.classList.add('in-more');
+    }
+  }
+  let morePop = null;
+  function closeMore(focus = false) {
+    if (!morePop) return;
+    morePop.remove();
+    morePop = null;
+    more.setAttribute('aria-expanded', 'false');
+    if (focus) more.focus();
+  }
+  more.addEventListener('click', () => {
+    if (morePop) return closeMore();
+    morePop = document.createElement('div');
+    morePop.className = 'menu-pop';
+    morePop.dataset.deskMenu = '';
+    morePop.setAttribute('role', 'menu');
+    morePop.setAttribute('aria-label', 'More pages');
+    for (const page of nav.querySelectorAll('.nav-button.in-more')) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'menu-item';
+      item.setAttribute('role', 'menuitem');
+      item.innerHTML = `<span></span><span>${esc(page.querySelector('.nav-label')?.textContent || page.title)}</span><span></span>`;
+      item.addEventListener('click', () => {
+        closeMore();
+        page.click();
+      });
+      morePop.append(item);
+    }
+    document.body.append(morePop);
+    const at = more.getBoundingClientRect();
+    morePop.style.left = `${Math.max(6, Math.min(at.left, innerWidth - morePop.offsetWidth - 6))}px`;
+    morePop.style.top = `${at.bottom + 4}px`;
+    more.setAttribute('aria-expanded', 'true');
+    morePop.querySelector('.menu-item')?.focus();
+  });
+  document.addEventListener(
+    'keydown',
+    event => {
+      if (!morePop || !['Escape', 'Tab', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape' || event.key === 'Tab') return closeMore(true);
+      const items = [...morePop.children],
+        step = event.key === 'ArrowDown' ? 1 : -1;
+      items[(items.indexOf(document.activeElement) + step + items.length) % items.length]?.focus();
+    },
+    true,
+  );
+  document.addEventListener(
+    'pointerdown',
+    event => {
+      if (morePop && !morePop.contains(event.target) && event.target !== more) closeMore();
+    },
+    true,
+  );
+  placeNavigation();
+  new ResizeObserver(fitNavigation).observe(headerNav);
+  window.addEventListener('chrono:notices', fitNavigation);
+  window.addEventListener('chrono:desk-layout', placeNavigation);
   const tokenOf = el => (el.matches('.nav-button') ? el.dataset.view : `label:${el.textContent.trim()}`);
   const movable = () => [...nav.children].filter(el => el.matches('.nav-button, .side-label'));
   // Hidden pages and labels have no box, so drag geometry uses only what is on screen.
@@ -992,7 +1153,7 @@
   const SETTLE = 'transform .22s cubic-bezier(.3, .7, .2, 1)';
   nav.addEventListener('pointerdown', event => {
     const button = event.target.closest('.nav-button');
-    if (!button || event.button !== 0 || reorder) return;
+    if (!button || event.button !== 0 || reorder || window.ChronoDesk.layout === '31') return;
     reorder = { button, startY: event.clientY, pointerId: event.pointerId, started: false };
   });
   function beginReorder() {
@@ -1095,7 +1256,7 @@
         return;
       }
       const button = event.target instanceof Element ? event.target.closest('.side-nav .nav-button') : null;
-      if (!button || !event.altKey || !/^Arrow(Up|Down)$/.test(event.key)) return;
+      if (!button || !event.altKey || !/^Arrow(Up|Down)$/.test(event.key) || window.ChronoDesk.layout === '31') return;
       event.preventDefault();
       event.stopPropagation();
       const items = movable(),
@@ -1117,11 +1278,11 @@
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      introduceSidebar();
       if (!reorder) applyOrder();
       moveSelection();
       updateTitlebar();
       updateRailFlag();
+      fitNavigation();
       renderGlance();
       placeNow();
       watchGrid();
@@ -1129,6 +1290,10 @@
       setTimeout(fitHeatmap, 120);
     });
   }
+  window.addEventListener('chrono:desk-layout', () => {
+    if (typeof fitCells === 'function') fitCells();
+    update();
+  });
   new MutationObserver(update).observe($('#app'), { childList: true });
   new MutationObserver(update).observe(document.body, {
     attributes: true,

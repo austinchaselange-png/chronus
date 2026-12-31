@@ -5,8 +5,8 @@
 //! entity fields they touch (for conflict detection), and whether the edit is
 //! destructive.
 
-use chrono::NaiveDate;
 use serde::{Deserialize, Deserializer, Serialize};
+use things_cloud::dates::Date;
 use things_cloud::ops::{self, start, OpError, TaskCreate, TaskUpdate};
 use things_cloud::recurrence::{self, RepeatSpec};
 use things_cloud::state::{Start, Status, Task, TaskType};
@@ -256,7 +256,7 @@ impl From<OpError> for PlanError {
 }
 
 pub struct Ctx {
-    pub today: NaiveDate,
+    pub today: Date,
     pub now: f64,
 }
 
@@ -264,7 +264,7 @@ fn invalid<T>(msg: impl Into<String>) -> Result<T, PlanError> {
     Err(PlanError::Invalid(msg.into()))
 }
 
-fn parse_date(s: &str) -> Result<NaiveDate, PlanError> {
+fn parse_date(s: &str) -> Result<Date, PlanError> {
     dates::parse_ymd(s).ok_or_else(|| PlanError::Invalid(format!("invalid date {s:?} (expected YYYY-MM-DD)")))
 }
 
@@ -277,7 +277,7 @@ fn parse_time(s: &str) -> Result<i64, PlanError> {
 }
 
 /// (st, date, evening) for a When choice.
-fn resolve_when(when: &When, today: NaiveDate) -> Result<(i64, Option<NaiveDate>, bool), PlanError> {
+fn resolve_when(when: &When, today: Date) -> Result<(i64, Option<Date>, bool), PlanError> {
     Ok(match when {
         When::Inbox => (start::INBOX, None, false),
         When::Today => (start::ANYTIME, Some(today), false),
@@ -797,7 +797,7 @@ mod tests {
     use serde_json::json;
     use things_cloud::wire::Item;
 
-    fn day(s: &str) -> NaiveDate {
+    fn day(s: &str) -> Date {
         dates::parse_ymd(s).unwrap()
     }
 

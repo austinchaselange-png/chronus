@@ -286,14 +286,22 @@
     const [h, m] = hhmm.split(':').map(Number);
     const x = new Date();
     x.setHours(h, m, 0, 0);
-    return x.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return x.toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+    });
   };
   function ago(ms) {
     if (!ms) return 'not yet';
     const s = Math.round((Date.now() - ms) / 1000);
     if (s < 60) return 'just now';
     if (s < 3600) return `${Math.round(s / 60)} min ago`;
-    return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return new Date(ms).toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(window.TimeTrackerCore?.hourCycle?.() || {}),
+    });
   }
 
   /* ---------- icons ---------- */
@@ -1522,6 +1530,10 @@
   }, 60000);
   window.addEventListener('focus', () => {
     if (Date.now() - lastTick > 20000) tick();
+  });
+  // A ChatGPT dot changed a to-do through Chrono.exe --things (things-link.js): show it now.
+  window.addEventListener('chrono:things-changed', () => {
+    if (tauri) load();
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && Date.now() - lastTick > 20000) tick();
