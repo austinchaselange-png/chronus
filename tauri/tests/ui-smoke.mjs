@@ -511,6 +511,33 @@ await step(
   `const was = Boolean(state.preferences.compactNav); setPreference('compactNav', true); await new Promise(r => setTimeout(r, 400)); const labels = [...document.querySelectorAll('#sidebar .side-label')]; const sizes = [...new Set(labels.map(l => getComputedStyle(l).fontSize))], attr = document.body.dataset.compactNav; setPreference('compactNav', was); await new Promise(r => setTimeout(r, 400)); return JSON.stringify({ labels: labels.length, sizes, attr, width: innerWidth })`,
   v => JSON.parse(v).labels > 0 && JSON.parse(v).sizes.join() === '0px',
 );
+// Open Desk has no sidebar: the save state, warnings and every page must still be reachable
+// (audit 2026-12-27, I-09 and I-11).
+await step(
+  'Open Desk shows a failed save, warnings and every page in a narrow window',
+  `window.ChronoDesk.set('31'); const wait = ms => new Promise(r => setTimeout(r, ms));
+   const bar = document.querySelector('.tb-center'), center = bar.style.cssText; bar.style.maxWidth = '420px'; await wait(200);
+   const seen = el => !!el && el.getClientRects().length > 0 && el.getBoundingClientRect().right <= bar.getBoundingClientRect().right + 1;
+   const more = document.querySelector('#nav-more'), nav = bar.querySelector('.side-nav');
+   const hidden = nav.querySelectorAll('.nav-button.in-more').length;
+   more.click(); const listed = document.querySelectorAll('.menu-pop[aria-label="More pages"] .menu-item').length; more.click();
+   const before = document.querySelector('#save-state').textContent;
+   setSaveState('Save failed — retrying'); window.dispatchEvent(new CustomEvent('chrono:save-trouble', { detail: { save: 'The disk is full.', recovery: '' } })); await wait(200);
+   const out = { more: seen(more), settings: seen(bar.querySelector('.settings-button')), hidden, listed, cut: nav.scrollWidth > nav.clientWidth + 1, state: seen(document.querySelector('#save-state')), notice: seen(bar.querySelector('[data-notice="save"]')) };
+   setSaveState(before); window.dispatchEvent(new CustomEvent('chrono:save-trouble', { detail: { save: '', recovery: '' } })); bar.style.cssText = center;
+   window.ChronoDesk.set('23'); await wait(200);
+   out.back = !!document.querySelector('.side-foot #save-state') && !document.querySelector('.nav-button.in-more') && !document.querySelector('#nav-more');
+   return JSON.stringify(out)`,
+  v => {
+    const o = JSON.parse(v);
+    return o.more && o.settings && o.hidden > 0 && o.listed === o.hidden && !o.cut && o.state && o.notice && o.back;
+  },
+);
+await step(
+  'the Today tile says how many hours are logged, and hiding it hides the dial',
+  `const was = state.preferences.sidebarTiles; const big = document.querySelector('[data-tile="today"] .sg-big'); const shown = big.getBoundingClientRect().height > 10; setPreference('sidebarTiles', ['week'], { rerender: true }); await new Promise(r => setTimeout(r, 300)); const dial = !!document.querySelector('.desk-dial'); setPreference('sidebarTiles', was, { rerender: true }); await new Promise(r => setTimeout(r, 300)); return JSON.stringify({ shown, dial, back: !!document.querySelector('.desk-dial') })`,
+  v => v === JSON.stringify({ shown: true, dial: false, back: true }),
+);
 if (startingDesk === '31') await run('restore Open Desk', "window.ChronoDesk.set('31')");
 // Google stopped accepting the Drive sign-in: sync was off for 17 days with only "Not
 // connected" deep in Settings (audit 2026-11-24, A-01). It now shows in the sidebar's sync

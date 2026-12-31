@@ -3,10 +3,7 @@
 (function () {
   const storageKey = 'chrono.desk-layout';
   const sidebarKey = 'chrono.signature-sidebar-compact';
-  const choices = Object.freeze([
-    Object.freeze(['23', '23 Signature Desk']),
-    Object.freeze(['31', '31 Open Desk']),
-  ]);
+  const choices = Object.freeze([Object.freeze(['23', 'Signature Desk']), Object.freeze(['31', 'Open Desk'])]);
   const root = document.documentElement;
   let compact = false;
   try {

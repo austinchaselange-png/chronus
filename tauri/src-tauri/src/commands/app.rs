@@ -63,6 +63,9 @@ pub fn app_ready(window: WebviewWindow, app: Shared<'_>) {
         app.log("showing window: page ready");
         let _ = window.show();
         let _ = window.set_focus();
+    } else {
+        // Shown already, by the slow-start fallback.
+        app.log("page ready");
     }
     // Maximized, full screen or on top as it was last closed (once, now that it is on
     // screen, so it fills the monitor restore() put it on).
@@ -415,6 +418,24 @@ pub async fn app_reliability(app: Shared<'_>) -> Res<Value> {
 pub struct ToastAction {
     id: String,
     label: String,
+}
+
+/// Says Chronus is on its way while Windows is slow to create its window (I-18).
+pub(crate) fn toast_starting(app: &App) {
+    #[cfg(windows)]
+    {
+        use tauri_winrt_notification::Toast;
+        // Chronus's own app id (tauri.conf.json); Windows shows nothing for a copy that isn't installed.
+        let shown = Toast::new("com.chasecoyne.chrono")
+            .title("Chronus is starting")
+            .text1("Windows is still getting its window ready. It opens by itself in a moment.")
+            .show();
+        if let Err(error) = shown {
+            app.log(&format!("slow start: the notice couldn't be shown: {error}"));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
 }
 
 fn clip(text: &str, n: usize) -> String {

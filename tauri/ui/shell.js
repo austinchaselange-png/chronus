@@ -251,7 +251,11 @@
       ...(Core.hourCycle?.() || {}),
     }).formatToParts(now);
     const period = parts.find(part => part.type === 'dayPeriod')?.value;
-    const time = parts.filter(part => part.type !== 'dayPeriod').map(part => part.value).join('').trim();
+    const time = parts
+      .filter(part => part.type !== 'dayPeriod')
+      .map(part => part.value)
+      .join('')
+      .trim();
     return `<div class="desk-dial" role="img" aria-label="${esc(Core.clockText(minute))}, today's logged activities"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="desk-dial-track" cx="50" cy="50" r="37"/><circle class="desk-dial-ticks" cx="50" cy="50" r="45" pathLength="48"/><g fill="none" stroke-width="8" transform="rotate(-90 50 50)">${blocks.join('')}${ring('var(--now)', 0.3, minute / 30, 'stroke-width="9"')}</g><text x="50" y="${period ? 49 : 55}" text-anchor="middle">${esc(time)}</text>${period ? `<text class="desk-dial-period" x="50" y="62" text-anchor="middle">${esc(period)}</text>` : ''}</svg></div>`;
   }
   function renderGlance() {
@@ -336,7 +340,7 @@
       <button type="button" class="sg-block" data-go="tracker" title="Open the timeline">
         <div class="sg-head"><span>Today</span><span>${esc(dateLabel)}</span></div>
         ${dial}
-        <div class="sg-big desk-logged">${hours(spanLogged.length / 2)}<small>h logged</small></div>
+        <div class="sg-big">${hours(spanLogged.length / 2)}<small>h logged</small></div>
         <div class="sg-sub" title="Today counts from ${clock(dayFrom / 2)}: when you woke, going by your logged sleep, or 8 AM. Sleep before then isn’t included.">${spanOpen ? `${Math.round((spanLogged.length / spanOpen) * 100)}% of the ${hours(spanOpen / 2)} h since ${clock(dayFrom / 2)}` : daySpan ? 'Not tracked so far today' : `Your day starts at ${clock(dayFrom / 2)}`}</div>
         ${topCount === 0 ? '' : awakeRanked.length ? `<div class="sg-rows">${awakeRanked.slice(0, topCount).map(row).join('')}</div>` : `<div class="sg-empty">${spanRanked.length ? 'Only sleep logged so far today.' : 'Nothing logged yet today.'}</div>`}
       </button>`,
@@ -657,10 +661,11 @@
           const html = builders[id]?.() || '';
           return html.trim() ? `<div class="sg-tile" data-tile="${id}" draggable="true">${html}</div>` : '';
         })
-        .join('') + (!tiles.includes('today') ? dial : '');
+        .join('');
     if (markup !== lastGlanceMarkup) {
       el.innerHTML = markup;
       lastGlanceMarkup = markup;
+      window.dispatchEvent(new Event('chrono:glance'));
     }
   }
   // Hovering a piece of a bar (or a night, or a day dot) shows what it is in the
@@ -1028,14 +1033,98 @@
   const headerNav = $('.tb-center');
   const settingsButton = $('.settings-button');
   const settingsHome = $('.side-foot');
+  const saveState = $('#save-state');
+  // Open Desk: pages that don't fit in the title bar are in this menu (I-11).
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.id = 'nav-more';
+  more.className = 'nav-more';
+  more.textContent = 'More';
+  more.setAttribute('aria-haspopup', 'menu');
+  more.setAttribute('aria-expanded', 'false');
   function placeNavigation() {
-    if (window.ChronoDesk.layout === '31') headerNav.append(nav, settingsButton);
+    closeMore();
+    // The save state comes along: without a sidebar it said nothing at all (I-09).
+    if (window.ChronoDesk.layout === '31') headerNav.append(nav, more, settingsButton, saveState);
     else {
+      more.remove();
       $('#side-glance').before(nav);
       settingsHome.prepend(settingsButton);
+      settingsHome.append(saveState);
+    }
+    fitNavigation();
+  }
+  function fitNavigation() {
+    const pages = [...nav.querySelectorAll('.nav-button')];
+    for (const page of pages) page.classList.remove('in-more');
+    more.hidden = true;
+    if (window.ChronoDesk.layout !== '31') return;
+    const fits = () => nav.scrollWidth <= nav.clientWidth + 1;
+    if (fits()) return;
+    more.hidden = false;
+    // From the end, but never the page that's open.
+    for (const page of pages.reverse()) {
+      if (fits()) break;
+      if (!page.hidden && !page.classList.contains('active')) page.classList.add('in-more');
     }
   }
+  let morePop = null;
+  function closeMore(focus = false) {
+    if (!morePop) return;
+    morePop.remove();
+    morePop = null;
+    more.setAttribute('aria-expanded', 'false');
+    if (focus) more.focus();
+  }
+  more.addEventListener('click', () => {
+    if (morePop) return closeMore();
+    morePop = document.createElement('div');
+    morePop.className = 'menu-pop';
+    morePop.dataset.deskMenu = '';
+    morePop.setAttribute('role', 'menu');
+    morePop.setAttribute('aria-label', 'More pages');
+    for (const page of nav.querySelectorAll('.nav-button.in-more')) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'menu-item';
+      item.setAttribute('role', 'menuitem');
+      item.innerHTML = `<span></span><span>${esc(page.querySelector('.nav-label')?.textContent || page.title)}</span><span></span>`;
+      item.addEventListener('click', () => {
+        closeMore();
+        page.click();
+      });
+      morePop.append(item);
+    }
+    document.body.append(morePop);
+    const at = more.getBoundingClientRect();
+    morePop.style.left = `${Math.max(6, Math.min(at.left, innerWidth - morePop.offsetWidth - 6))}px`;
+    morePop.style.top = `${at.bottom + 4}px`;
+    more.setAttribute('aria-expanded', 'true');
+    morePop.querySelector('.menu-item')?.focus();
+  });
+  document.addEventListener(
+    'keydown',
+    event => {
+      if (!morePop || !['Escape', 'Tab', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape' || event.key === 'Tab') return closeMore(true);
+      const items = [...morePop.children],
+        step = event.key === 'ArrowDown' ? 1 : -1;
+      items[(items.indexOf(document.activeElement) + step + items.length) % items.length]?.focus();
+    },
+    true,
+  );
+  document.addEventListener(
+    'pointerdown',
+    event => {
+      if (morePop && !morePop.contains(event.target) && event.target !== more) closeMore();
+    },
+    true,
+  );
   placeNavigation();
+  new ResizeObserver(fitNavigation).observe(headerNav);
+  window.addEventListener('chrono:notices', fitNavigation);
   window.addEventListener('chrono:desk-layout', placeNavigation);
   const tokenOf = el => (el.matches('.nav-button') ? el.dataset.view : `label:${el.textContent.trim()}`);
   const movable = () => [...nav.children].filter(el => el.matches('.nav-button, .side-label'));
@@ -1193,6 +1282,7 @@
       moveSelection();
       updateTitlebar();
       updateRailFlag();
+      fitNavigation();
       renderGlance();
       placeNow();
       watchGrid();

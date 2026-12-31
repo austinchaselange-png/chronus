@@ -590,7 +590,22 @@ fn create_window(handle: &AppHandle, app: &Arc<App>) -> tauri::Result<WebviewWin
     if app.isolated {
         builder = builder.data_directory(app.data_dir.join("webview"));
     }
-    let window = builder.build()?;
+    // Right after Windows starts, creating the web view can take most of a minute (46 s on
+    // 2026-12-13), with nothing on screen: Chronus was started twice more. Say it's coming (I-18).
+    let created = Arc::new(AtomicBool::new(false));
+    if !app.isolated && !app.start_hidden.load(Ordering::SeqCst) {
+        let (created, log) = (created.clone(), app.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            if !created.load(Ordering::SeqCst) {
+                log.log("slow start: Windows is still creating the window");
+                commands::app::toast_starting(&log);
+            }
+        });
+    }
+    let window = builder.build();
+    created.store(true, Ordering::SeqCst);
+    let window = window?;
     // Back on the monitor, position and size it was last closed at; on first launch,
     // sized to fit the screen and centred.
     let restored = handle.try_state::<Arc<window_state::WindowState>>().is_some_and(|ws| ws.restore(&window));
@@ -926,6 +941,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::sync::sync_health,
+            commands::sync::disk_space,
             commands::sync::sync_encryption_status,
             commands::sync::sync_encryption_set,
             commands::store::store_load,

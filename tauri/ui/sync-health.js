@@ -71,7 +71,48 @@
     };
   }
 
-  const api = { summarize, ago };
+  /** Whether folder sync is keeping a copy: `folder` from sync_health, checked within a day. */
+  function folderCovers(folder, on, now = Date.now()) {
+    const at = Date.parse(folder?.lastSyncAt || '');
+    return Boolean(on && folder?.folder && !folder.conflict && !folder.lastError && now - at < DAY_MS);
+  }
+
+  const gigabytes = bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  /**
+   * What the sidebar (or Open Desk's title bar) has to say, most urgent first: { id, title,
+   * detail }. `sync` is summarize()'s answer once it may speak, else null.
+   */
+  function notices({ save = '', recovery = '', disk = null, sync = null, calendar = null }) {
+    const out = [];
+    if (save)
+      out.push({
+        id: 'save',
+        title: 'Your latest edit isn’t saved',
+        detail: `${save} Chronus keeps trying; leave it open.`,
+      });
+    if (disk?.low)
+      out.push({
+        id: 'disk',
+        title: 'This PC’s disk is almost full',
+        detail: `${gigabytes(disk.freeBytes || 0)} left. Saving and syncing stop working when it runs out.`,
+      });
+    if (recovery)
+      out.push({
+        id: 'recovery',
+        title: 'Recovery points aren’t being made',
+        detail: `Your edits are saved. ${recovery}`,
+      });
+    if (sync?.level === 'stale') out.push({ id: 'sync', title: sync.title, detail: sync.detail });
+    if (calendar?.signedOut)
+      out.push({
+        id: 'calendar',
+        title: 'Google Calendar is signed out',
+        detail: 'New events can’t load. Click to connect again.',
+      });
+    return out;
+  }
+
+  const api = { summarize, ago, folderCovers, notices };
   root.ChronoSyncHealth = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
@@ -89,7 +130,10 @@
     tauri ? tauri.core.invoke(cmd, args) : Promise.reject(new Error('Needs the desktop app'));
   let health = null,
     crypto = null,
-    notifiedOn = '';
+    disk = null,
+    trouble = { save: '', recovery: '' };
+  // The day each notice last went out as a Windows notification.
+  const notifiedOn = {};
   // No warnings in the first minutes after Chronus starts: the first syncs haven't run yet,
   // and Google Drive for desktop may still be starting (audit 2026-12-01 #2, D-02).
   const startedAt = Date.now(),
@@ -104,39 +148,96 @@
       health = null;
     }
     paint();
+    if (typeof refreshDriveIndicator === 'function') refreshDriveIndicator();
     notify();
   }
+
+  // Free space: at the start and every hour (I-01).
+  async function checkDisk() {
+    if (!tauri) return;
+    disk = await call('disk_space').catch(() => null);
+    paintNotices();
+    notify();
+  }
+
+  api.folderInUse = () => folderOn() && Boolean(health ? health.folder?.folder : tauri);
+  api.folderIsCurrent = () => folderCovers(health?.folder, folderOn());
 
   function current() {
     return summarize(health, folderOn());
   }
 
   function paint() {
-    paintSidebar();
+    paintNotices();
     paintCards();
   }
 
-  // The sidebar only speaks up when something is wrong for a day: right after an edit a copy
-  // is minutes behind, which is normal.
-  function paintSidebar() {
-    const glance = $('#side-glance');
-    let chip = $('#side-sync-health');
-    const now = health && current();
-    if (!glance || !now || now.level !== 'stale' || !settled() || window.ChronoFeatures?.on('syncHealth') === false) {
-      chip?.remove();
-      return;
-    }
-    if (!chip) {
-      glance.insertAdjacentHTML(
-        'afterend',
-        '<button type="button" id="side-sync-health" class="side-sync-health" title="Settings › Sync"></button>',
-      );
-      chip = $('#side-sync-health');
-      chip.addEventListener('click', () => typeof openSettings === 'function' && openSettings('sync'));
-    }
-    chip.innerHTML = `<b>${esc(now.title)}</b><span>${esc(now.detail)}</span>`;
+  // The copy off this PC is only mentioned when something is wrong for a day: right after an
+  // edit a copy is minutes behind, which is normal.
+  function currentNotices() {
+    const calendar = window.ChronoCalendar;
+    const wanted = S()?.preferences?.calendarOnTimeline !== false || document.body.classList.contains('cal-open');
+    return notices({
+      ...trouble,
+      disk,
+      sync: health && settled() && window.ChronoFeatures?.on('syncHealth') !== false ? current() : null,
+      calendar: { signedOut: wanted && calendar?.signedOut?.() },
+    });
   }
-
+  const OPEN = {
+    save: () => call('app_open_data_folder').catch(() => {}),
+    disk: () => call('app_open_data_folder').catch(() => {}),
+    recovery: () => typeof openSettings === 'function' && openSettings('data'),
+    sync: () => typeof openSettings === 'function' && openSettings('sync'),
+    calendar: () => window.ChronoCalendar?.open?.(),
+    // Open Desk has no sidebar, so its unlogged-time prompt comes here too (I-09).
+    gap: () => $('#side-glance [data-nudge="fill"]')?.click(),
+  };
+  const HINT = {
+    save: 'Open Chronus’s data folder',
+    disk: 'Open Chronus’s data folder',
+    recovery: 'Settings › Data',
+    sync: 'Settings › Sync',
+    calendar: 'Open the calendar',
+    gap: 'Select the latest unlogged time',
+  };
+  let lastNotices = '';
+  function paintNotices() {
+    const glance = $('#side-glance');
+    if (!glance) return;
+    const openDesk = window.ChronoDesk?.layout === '31';
+    const list = currentNotices();
+    const nudge = openDesk && $('.sg-nudge span', glance);
+    if (nudge) list.push({ id: 'gap', title: nudge.textContent.trim(), detail: nudge.title });
+    let box = $('#app-notices');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'app-notices';
+      box.className = 'app-notices';
+      box.setAttribute('role', 'status');
+      box.addEventListener('click', event => {
+        const chip = event.target.closest('[data-notice]');
+        if (chip) OPEN[chip.dataset.notice]?.();
+      });
+    }
+    // Under the day tiles, or in the title bar when there's no sidebar.
+    if (openDesk) {
+      const bar = $('.tb-center');
+      if (box.parentElement !== bar) bar?.append(box);
+    } else if (box.previousElementSibling !== glance) glance.after(box);
+    // The title bar has room for one: the most urgent, with the rest in its tooltip.
+    const all = list.map(n => `${n.title}\n${n.detail}`).join('\n\n');
+    const markup = (openDesk ? list.slice(0, 1) : list)
+      .map(
+        n =>
+          `<button type="button" class="side-sync-health is-${n.id}" data-notice="${n.id}" title="${esc(openDesk ? all : HINT[n.id])}"><b>${esc(n.title)}</b><span>${esc(n.detail)}</span></button>`,
+      )
+      .join('');
+    if (markup === lastNotices) return;
+    lastNotices = markup;
+    box.innerHTML = markup;
+    window.dispatchEvent(new Event('chrono:notices'));
+  }
   function healthCardHTML() {
     const now = current();
     return `<div class="settings-group sync-health is-${now.level}" id="sync-health-card"><h2>Off-PC copy</h2><div class="form-group"><div class="form-row"><div class="form-label"><div>${esc(now.title)}</div><div class="form-detail">${esc(now.detail)}</div></div><div class="form-control"><span class="sync-health-dot" aria-hidden="true"></span></div></div></div></div>`;
@@ -192,21 +293,27 @@
     else $('#sync-health-card', pane).insertAdjacentHTML('afterend', cryptoCardHTML());
   }
 
+  // A Windows notification too, once a day each, for what can cost data while Chronus is in
+  // the tray. A failed save is retried within seconds, so it is left to the page.
   async function notify() {
-    const now = health && current();
+    if (!tauri) return;
     const today = typeof localDateKey === 'function' ? localDateKey() : new Date().toDateString();
-    if (!tauri || !now || now.level !== 'stale' || notifiedOn === today || !settled()) return;
-    if (window.ChronoFeatures?.on('syncHealth') === false) return;
-    notifiedOn = today;
-    try {
-      const granted = await tauri.core.invoke('plugin:notification|is_permission_granted');
-      if (granted === false && (await tauri.core.invoke('plugin:notification|request_permission')) !== 'granted')
-        return;
-      await tauri.core.invoke('plugin:notification|notify', {
-        options: { title: `Chronus: ${now.title.charAt(0).toLowerCase()}${now.title.slice(1)}`, body: now.detail },
-      });
-    } catch {
-      /* notifications unavailable: the sidebar still says so */
+    for (const notice of currentNotices()) {
+      if (!['disk', 'recovery', 'sync'].includes(notice.id) || notifiedOn[notice.id] === today) continue;
+      notifiedOn[notice.id] = today;
+      try {
+        const granted = await tauri.core.invoke('plugin:notification|is_permission_granted');
+        if (granted === false && (await tauri.core.invoke('plugin:notification|request_permission')) !== 'granted')
+          return;
+        await tauri.core.invoke('plugin:notification|notify', {
+          options: {
+            title: `Chronus: ${notice.title.charAt(0).toLowerCase()}${notice.title.slice(1)}`,
+            body: notice.detail,
+          },
+        });
+      } catch {
+        /* notifications unavailable: the page still says so */
+      }
     }
   }
 
@@ -274,7 +381,19 @@
 
   if (typeof onRendered === 'function') onRendered(paint);
   if (tauri?.event) tauri.event.listen('drive:status', () => setTimeout(refresh, 500));
-  root.addEventListener('chrono:ready', () => setTimeout(refresh, 5000));
+  root.addEventListener('chrono:ready', () => {
+    setTimeout(refresh, 5000);
+    setTimeout(checkDisk, 3000);
+  });
+  setInterval(checkDisk, 60 * 60 * 1000);
+  root.addEventListener('chrono:save-trouble', event => {
+    trouble = event.detail;
+    paintNotices();
+    notify();
+    if (trouble.save || trouble.recovery) checkDisk();
+  });
+  for (const name of ['chrono:calendar-status', 'chrono:desk-layout', 'chrono:glance'])
+    root.addEventListener(name, paintNotices);
   root.addEventListener('chrono:synced', () => setTimeout(refresh, 500));
   root.addEventListener('chrono:features', paint);
   setInterval(refresh, 5 * 60 * 1000);

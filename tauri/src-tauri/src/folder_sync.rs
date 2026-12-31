@@ -200,9 +200,22 @@ impl FolderSync {
         Ok(file)
     }
 
+    /// The copy in the folder, or `None` when there is none. A copy that is there but can't be
+    /// read (still online-only, held by a scanner) is an error, never "none": taking it for
+    /// missing replaced the other PC's copy with this one's (audit 2026-12-27, I-02).
+    fn read_copy(file: &Path) -> Result<Option<Vec<u8>>, String> {
+        match std::fs::read(file) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => {
+                Err(format!("The tracker in the sync folder can't be read right now ({e}). Chronus will try again."))
+            }
+        }
+    }
+
     /// Writes the tracker into the folder, unless the file there changed since `read`.
     fn push(&self, file: &Path, payload: &Value, read: Option<&[u8]>) -> Result<(), String> {
-        let now = std::fs::read(file).ok();
+        let now = Self::read_copy(file)?;
         if now.as_deref() != read {
             return Err("moved".into());
         }
@@ -262,8 +275,7 @@ impl FolderSync {
             (local, hash)
         };
         let base = self.get("lastSyncedHash").as_str().map(str::to_string);
-        let read = std::fs::read(&file).ok();
-        let Some(bytes) = read.clone() else {
+        let Some(bytes) = Self::read_copy(&file)? else {
             let Some(local) = local else { return Ok("none") };
             self.push(&file, &local, None)?;
             self.write_state(json!({ "lastSyncedHash": local_hash }))?;
@@ -587,5 +599,29 @@ mod tests {
         std::fs::write(&inbox, "2-4pm study\nlast 1h reading\n6-7pm gym\n").unwrap();
         assert_eq!(sync.inbox_remove(&["2-4pm study".into(), "not there".into()]).unwrap(), 1);
         assert_eq!(std::fs::read_to_string(&inbox).unwrap(), "last 1h reading\n6-7pm gym\n");
+    }
+
+    #[test]
+    fn a_folder_copy_that_cannot_be_read_is_never_overwritten() {
+        // I-02: another PC's copy is there, but reading it fails (here: another program holds it).
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("drive")).unwrap();
+        let (sync, _host) = setup(dir.path());
+        assert_eq!(sync.sync(false, false, true)["action"], "pushed");
+        let file = dir.path().join("drive").join("Chronus").join(FILE_NAME);
+        let mut other = tracker("S", 0);
+        other["days"][0]["slots"][20] = json!("W");
+        std::fs::write(&file, integrity::pretty_bytes(&other)).unwrap();
+        let before = std::fs::read(&file).unwrap();
+        // Others may replace the file but not read it, so a push would succeed if it were tried.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0x4 | 0x2).open(&file).unwrap();
+        assert!(std::fs::read(&file).is_err(), "present but unreadable");
+        let out = sync.sync(false, false, true);
+        assert_eq!(out["action"], "error");
+        assert!(out["error"].as_str().unwrap().contains("can't be read right now"));
+        drop(held);
+        assert_eq!(std::fs::read(&file).unwrap(), before, "the other PC's copy is untouched");
+        assert_eq!(sync.sync(false, false, true)["action"], "pulled", "and arrives at the next sync");
     }
 }

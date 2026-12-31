@@ -53,6 +53,8 @@ pub struct Repository {
     app_version: String,
     last_prune_at: Instant,
     last_routine_checkpoint_at: i64,
+    /// Why the last recovery point before a routine save couldn't be made (I-03).
+    recovery_error: Option<String>,
     current: Option<Current>,
     index: Option<RevisionIndex>,
     verification_cache: HashMap<String, Result<(String, Option<Value>), String>>,
@@ -199,6 +201,7 @@ impl Repository {
             app_version,
             last_prune_at: Instant::now(),
             last_routine_checkpoint_at: 0,
+            recovery_error: None,
             current: None,
             index: None,
             verification_cache: HashMap::new(),
@@ -253,12 +256,41 @@ impl Repository {
         Ok(self.current()?.map(|c| c.hash.clone()))
     }
 
+    /// Why recovery points before routine saves aren't being made, while they aren't.
+    pub fn recovery_error(&self) -> Option<&str> {
+        self.recovery_error.as_deref()
+    }
+
+    /// Makes a recovery point. One that fails part-way (a full disk) leaves no files behind:
+    /// without a manifest, retention would keep them for good (audit 2026-12-27, I-13).
     fn snapshot_bytes(
         &mut self,
         bytes: &[u8],
         reason: &str,
         is_protected: bool,
         source_path: Option<&Path>,
+    ) -> Result<Value, String> {
+        let revision_id = uuid::Uuid::new_v4().to_string();
+        let filename = format!("revision-{}-{}{GZIP_SUFFIX}", safe_timestamp(), revision_id);
+        let revision_path = self.backups_path.join(&filename);
+        let result = self.write_snapshot(bytes, reason, is_protected, source_path, revision_id, &revision_path);
+        if result.is_err() {
+            let manifest_file = manifest_path(&revision_path);
+            let _ = fs::remove_file(&revision_path);
+            let _ = fs::remove_file(&manifest_file);
+            integrity::remove_stale_temps(&self.backups_path, &file_name(&manifest_file), std::time::Duration::ZERO);
+        }
+        result
+    }
+
+    fn write_snapshot(
+        &mut self,
+        bytes: &[u8],
+        reason: &str,
+        is_protected: bool,
+        source_path: Option<&Path>,
+        revision_id: String,
+        revision_path: &Path,
     ) -> Result<Value, String> {
         // Use the same parser as loading and migration: a valid UTF-8 BOM must
         // not make a loaded tracker impossible to checkpoint or save. Keep the
@@ -268,13 +300,10 @@ impl Repository {
         let payload = parsed.payload;
         let validation = parsed.validation;
         fs::create_dir_all(&self.backups_path).map_err(|e| e.to_string())?;
-        let revision_id = uuid::Uuid::new_v4().to_string();
-        let filename = format!("revision-{}-{}{GZIP_SUFFIX}", safe_timestamp(), revision_id);
-        let revision_path = self.backups_path.join(&filename);
         let stored = gzip(bytes)?;
-        write_durable(&revision_path, &stored)?;
+        write_durable(revision_path, &stored)?;
         // The bytes were validated above; decompressing what's on disk to the same hash proves the copy.
-        let checksum = jsjson::sha256_hex(&read_revision(&revision_path)?);
+        let checksum = jsjson::sha256_hex(&read_revision(revision_path)?);
         if checksum != jsjson::sha256_hex(bytes) {
             return Err("Recovery snapshot did not match the tracker it copied.".into());
         }
@@ -302,7 +331,7 @@ impl Repository {
             "parentRevisionId": revision_id_of(&payload),
             "source": file_name(source_path.unwrap_or(&self.file_path)),
         });
-        let manifest_file = manifest_path(&revision_path);
+        let manifest_file = manifest_path(revision_path);
         let manifest_temp = temp_path(&manifest_file);
         write_durable(&manifest_temp, &pretty_bytes(&manifest))?;
         integrity::rename_durable(&manifest_temp, &manifest_file)?;
@@ -318,7 +347,7 @@ impl Repository {
                 timestamp,
                 protected: is_protected,
                 checksum: Some(checksum),
-                path: revision_path.clone(),
+                path: revision_path.to_path_buf(),
                 has_manifest: true,
             });
             index.folder_modified = stat(&self.backups_path).and_then(|(_, m)| m);
@@ -374,10 +403,19 @@ impl Repository {
             let routine = options.reason == "save" && !options.protected_snapshot;
             if changed_content && (!routine || now_ms() - self.last_routine_checkpoint_at >= CHECKPOINT_INTERVAL_MS) {
                 let bytes = previous_bytes.clone().unwrap();
-                let snapshot = self.snapshot_bytes(&bytes, options.reason, options.protected_snapshot, None)?;
-                previous_snapshot = snapshot.get("path").and_then(Value::as_str).map(PathBuf::from);
-                if routine {
-                    self.last_routine_checkpoint_at = now_ms();
+                match self.snapshot_bytes(&bytes, options.reason, options.protected_snapshot, None) {
+                    Ok(snapshot) => {
+                        previous_snapshot = snapshot.get("path").and_then(Value::as_str).map(PathBuf::from);
+                        self.recovery_error = None;
+                        if routine {
+                            self.last_routine_checkpoint_at = now_ms();
+                        }
+                    }
+                    // An everyday edit is saved even when its recovery point can't be made: refusing
+                    // it would keep the edit off the disk altogether (audit 2026-12-27, I-03). An
+                    // import, a restore, a pull or a large edit still needs the way back first.
+                    Err(error) if routine => self.recovery_error = Some(error),
+                    Err(error) => return Err(error),
                 }
             }
         }
@@ -404,7 +442,10 @@ impl Repository {
             }
         };
         let metadata = committed.get("_chrono").cloned();
-        let out = write_result_value(&result, metadata.as_ref());
+        let mut out = write_result_value(&result, metadata.as_ref());
+        if let Some(error) = &self.recovery_error {
+            out["recoveryError"] = json!(error);
+        }
         let bytes = result.bytes;
         self.remember_written(committed, bytes, next_hash);
         if self.last_prune_at.elapsed().as_millis() >= PRUNE_INTERVAL_MS {
@@ -1354,5 +1395,48 @@ mod tests {
         let chosen = r.newest_valid_revision().unwrap();
         assert_eq!(chosen["revisionId"], older["revisionId"], "the damaged newest point is passed over");
         assert_eq!(chosen["verified"], json!(true));
+    }
+
+    #[test]
+    fn a_blocked_recovery_folder_stops_large_changes_but_not_everyday_edits() {
+        // I-03: the recovery folder can't be written; the tracker itself can.
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = repo(dir.path());
+        let routine = || SaveOptions { reason: "save", protected_snapshot: false };
+        r.save(&checked(tracker()), routine()).unwrap();
+        let backups = dir.path().join("backups");
+        let _ = fs::remove_dir_all(&backups);
+        fs::write(&backups, b"in the way").unwrap();
+        let mut edited = tracker();
+        edited["days"][0]["slots"][4] = json!("S");
+        let saved = r.save(&checked(edited.clone()), routine()).expect("the edit is saved");
+        assert!(saved["recoveryError"].is_string(), "and says recovery points aren't being made");
+        assert_eq!(r.load().unwrap().unwrap()["days"][0]["slots"][4], json!("S"));
+        edited["days"][0]["slots"][5] = json!("S");
+        let import = SaveOptions { reason: "import", protected_snapshot: true };
+        assert!(r.save(&checked(edited.clone()), import).is_err(), "an import needs its recovery point");
+        assert_eq!(r.load().unwrap().unwrap()["days"][0]["slots"][5], Value::Null);
+        // Working again: tried at the very next save, and the warning goes.
+        fs::remove_file(&backups).unwrap();
+        let saved = r.save(&checked(edited), routine()).unwrap();
+        assert!(saved.get("recoveryError").is_none());
+        assert!(r.recovery_error().is_none());
+    }
+
+    #[test]
+    fn a_recovery_point_that_fails_part_way_leaves_nothing_behind() {
+        // I-13: the revision is written, then its manifest can't be.
+        let dir = tempfile::tempdir().unwrap();
+        let mut r = repo(dir.path());
+        let backups = dir.path().join("backups");
+        let revision = backups.join(format!("revision-test{GZIP_SUFFIX}"));
+        let bytes = integrity::compact_bytes(&tracker());
+        fs::create_dir_all(manifest_path(&revision)).unwrap();
+        assert!(r.write_snapshot(&bytes, "save", false, None, "test".into(), &revision).is_err());
+        assert!(revision.exists(), "the half-made point the wrapper has to clear");
+        fs::remove_dir_all(&backups).unwrap();
+        fs::create_dir_all(&backups).unwrap();
+        assert!(r.snapshot_bytes(b"not a tracker", "save", false, None).is_err());
+        assert_eq!(fs::read_dir(&backups).unwrap().count(), 0);
     }
 }

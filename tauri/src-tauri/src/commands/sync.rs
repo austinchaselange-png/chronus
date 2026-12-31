@@ -120,6 +120,27 @@ pub async fn sync_health(app: Shared<'_>, folder: FolderState<'_>) -> Res<Value>
     .await
 }
 
+/// Below this, Chronus warns: saves, recovery points and Google Drive's own cache all need
+/// room, and in December 2026 sync failed 42 times on a full disk without a word (I-01).
+pub(crate) const LOW_DISK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Free space on the drive that holds the tracker, and whether that is too little.
+#[tauri::command]
+pub async fn disk_space(app: Shared<'_>) -> Res<Value> {
+    static WAS_LOW: AtomicBool = AtomicBool::new(false);
+    let app = app.inner().clone();
+    blocking(move || {
+        let free = platform::free_bytes(&app.data_dir);
+        let low = free.is_some_and(|f| f < LOW_DISK_BYTES);
+        if WAS_LOW.swap(low, Ordering::SeqCst) != low {
+            let mb = free.unwrap_or(0) / (1024 * 1024);
+            app.log(&format!("disk space: {mb} MB free{}", if low { ", low" } else { "" }));
+        }
+        Ok(json!({ "freeBytes": free, "low": low }))
+    })
+    .await
+}
+
 pub(crate) type CryptoState<'a> = tauri::State<'a, Arc<sync_crypto::SyncCrypto>>;
 
 /// Lines waiting in the sync folder's inbox.txt (logging from a phone, 1.2.1).

@@ -100,7 +100,12 @@
         lines.push('No row for this day in the tracker.', '');
         return;
       }
-      const parts = [`Logged: ${hoursText(Core.realizedHours([day], now))}${isToday ? ' so far' : ''}.`];
+      // The half-hour in progress counts in full once it's logged: say so, or 11:05 PM reads as
+      // 23.5 h logged (audit 2026-12-27, I-14).
+      const current = isToday && day.slots[nowSlot] && day.slots[nowSlot] !== 'X';
+      const parts = [
+        `Logged: ${hoursText(Core.realizedHours([day], now))}${isToday ? ' so far' : ''}${current ? `, counting the current half-hour through ${clock((nowSlot + 1) * 30)}` : ''}.`,
+      ];
       if (isToday) {
         const gaps = [];
         for (let i = 0; i < nowSlot; i++) {

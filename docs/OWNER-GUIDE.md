@@ -173,12 +173,13 @@ something misbehaves, turn off the most likely one first:
 | Ctrl+K actions | Actions in Quick Find | Ctrl+K does something unexpected |
 | Reliability panel | Settings › About › Reliability | (harmless; read-only) |
 
-## 7. Known issues in 1.2.2
+## 7. Known issues in 1.2.3
 
 Listed in the final audit report (`docs/audits/chronus-final-audit-2026-12-05.md`), each with
 its workaround. The ones you might meet:
 
-- Google sign-ins end every 7 days (section 4).
+- Google sign-ins end every 7 days (section 4). When Calendar's does, a note under the day tiles
+  says so. When Drive's does, Chronus stays quiet as long as folder sync works.
 - Things can stop working if Cultured Code changes Things Cloud (section 4).
 - Going back to 1.2.1 stops weekday-repeating day tags (section 3).
 

@@ -670,14 +670,14 @@ document.addEventListener('visibilitychange', () => {
 });
 setInterval(checkDayRollover, 60000);
 let selectedYear = new Date().getFullYear();
-function toast(m) {
+function toast(m, ms = 2000) {
   const e = $('#toast');
   clearTimeout(toastTimer);
   e.textContent = m;
   e.classList.remove('show');
   void e.offsetWidth;
   e.classList.add('show');
-  toastTimer = setTimeout(() => e.classList.remove('show'), 2000);
+  toastTimer = setTimeout(() => e.classList.remove('show'), ms);
 }
 function setSaveState(message) {
   const indicator = $('#save-state');
@@ -782,7 +782,10 @@ function fitCells() {
     if (body && body.childElementCount <= 35) {
       const rows = body.querySelectorAll('.grid-row').length;
       const dividers = [...body.querySelectorAll('.month-divider')];
-      const reserved = dividers.reduce((sum, el) => sum + el.offsetHeight, view.querySelector('.grid-head').offsetHeight);
+      const reserved = dividers.reduce(
+        (sum, el) => sum + el.offsetHeight,
+        view.querySelector('.grid-head').offsetHeight,
+      );
       if (rows > 0) {
         const available = (view.clientHeight - reserved - 10) / rows;
         rowHeight = Math.max(18, Math.min(cellHeightCap + 10, width * 1.7, available));
@@ -871,8 +874,26 @@ let preparingToClose = false;
 const saveRetry = window.ChronoSaveRetry.create({
   isPending: () => savePending,
   retry: () => (closingInProgress || saveTimer ? undefined : persistPendingSave(saveVersion)),
-  onFirstFailure: () => toast('Could not save. Chronus will keep trying.'),
+  onFirstFailure: () => toast(`Could not save. ${saveProblem} Chronus will keep trying.`, 8000),
 });
+// Why the last save failed, while it hasn't worked since: in the notice, the save indicator's
+// tooltip and the sidebar (audit 2026-12-27, I-01). '' when saving works.
+let saveProblem = '';
+function saveProblemText(error) {
+  const text = String(error?.message || error || '')
+    .replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, '')
+    .trim();
+  if (/os error (112|39)\b|not enough space|no space left/i.test(text)) return 'The disk is full: free up some space.';
+  return text ? (/[.!?]$/.test(text) ? text : `${text}.`) : 'Windows gave no reason.';
+}
+// For the notices beside the save indicator (sync-health.js): a save that keeps failing, and
+// saves that work while recovery points can't be made (I-03).
+let saveTrouble = { save: '', recovery: '' };
+function setSaveTrouble(next) {
+  if (next.save === saveTrouble.save && next.recovery === saveTrouble.recovery) return;
+  saveTrouble = next;
+  window.dispatchEvent(new CustomEvent('chrono:save-trouble', { detail: next }));
+}
 // Rust is told whenever the page has something that isn't on disk yet: an edit waiting to be
 // saved, or a note being typed whose draft hasn't been written. When Windows shuts down and
 // there is nothing, Chronus doesn't wait for the page (audit 2026-12-03, E-02): at a real
@@ -964,6 +985,8 @@ async function persistPendingSave(version, metadata = {}) {
       return false;
     }
     saveRetry.succeeded();
+    saveProblem = '';
+    setSaveTrouble({ save: '', recovery: result?.recoveryError ? saveProblemText(result.recoveryError) : '' });
     if (version === saveVersion) {
       state.updatedAt = snapshot.updatedAt;
       if (result?.metadata) state._chrono = result.metadata;
@@ -976,6 +999,8 @@ async function persistPendingSave(version, metadata = {}) {
     }
     return true;
   } catch (error) {
+    saveProblem = saveProblemText(error);
+    setSaveTrouble({ ...saveTrouble, save: saveProblem });
     if (version === saveVersion) setSaveState('Save failed — retrying');
     saveRetry.failed();
     return false;
@@ -6975,7 +7000,7 @@ function driveSectionMarkup() {
         s.needsReconnect
           ? `<span class="drive-status" data-tone="error">${esc(DRIVE_RECONNECT_TEXT)}</span>`
           : 'Keep this tracker in sync on every computer you use, through your Google account.',
-        `<div class="inline">${s.bundledCredentials ? '' : '<button class="button" data-drive="setup">Change Client…</button>'}<button class="button primary" data-drive="connect" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Waiting for Google…' : 'Connect…'}</button></div>`,
+        `<div class="inline">${s.needsReconnect ? '<button class="button" data-drive="forget">Don’t Use Google Drive</button>' : ''}${s.bundledCredentials ? '' : '<button class="button" data-drive="setup">Change Client…</button>'}<button class="button primary" data-drive="connect" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Waiting for Google…' : 'Connect…'}</button></div>`,
       ) +
       (s.lastError
         ? settingsRow('Last attempt', '', `<span class="drive-status" data-tone="error">${esc(s.lastError)}</span>`)
@@ -6999,13 +7024,13 @@ function refreshDriveIndicator() {
   const indicator = $('#save-state');
   if (indicator) {
     const line = driveStatusLine();
+    // A lost Drive sign-in is no alarm while the sync folder has the tracker (I-07).
+    const lost = driveStatus?.needsReconnect && !window.ChronoSyncHealth?.folderIsCurrent?.();
+    const text = `${indicator.textContent}${saveProblem ? ` (${saveProblem})` : ''}`;
     if (driveStatus?.connected) indicator.dataset.sync = line.tone === 'off' ? 'ok' : line.tone;
-    else if (driveStatus?.needsReconnect) indicator.dataset.sync = 'error';
+    else if (lost) indicator.dataset.sync = 'error';
     else delete indicator.dataset.sync;
-    indicator.title =
-      driveStatus?.connected || driveStatus?.needsReconnect
-        ? `${indicator.textContent} · Google Drive: ${line.text}`
-        : indicator.textContent;
+    indicator.title = driveStatus?.connected || lost ? `${text} · Google Drive: ${line.text}` : text;
   }
 }
 function refreshDriveUI() {
@@ -7028,9 +7053,19 @@ function setDriveStatus(next) {
   if (next.needsReconnect && (wasConnected || first)) notifyDriveReconnect();
 }
 // Once per launch. Waits for any other dialog: showing one closes the dialog before it.
+// Says nothing while folder sync keeps a copy off this PC: it claimed the tracker "hasn’t
+// synced since November 7" at every start while the folder was current (audit 2026-12-27, I-07).
+// Folder sync gets two minutes after the start to show that it works.
 let driveReconnectNotified = false;
+const DRIVE_FOLDER_GRACE_MS = 2 * 60 * 1000,
+  driveNoticeFrom = Date.now();
 function notifyDriveReconnect() {
-  if (driveReconnectNotified) return;
+  if (driveReconnectNotified || !driveStatus?.needsReconnect) return;
+  if (window.ChronoSyncHealth?.folderIsCurrent?.()) return;
+  if (window.ChronoSyncHealth?.folderInUse?.() && Date.now() - driveNoticeFrom < DRIVE_FOLDER_GRACE_MS) {
+    setTimeout(notifyDriveReconnect, 15000);
+    return;
+  }
   if (document.querySelector('#chrono-dialog, #note-sheet') || !document.body.classList.contains('ready')) {
     setTimeout(notifyDriveReconnect, 5000);
     return;
@@ -7044,11 +7079,14 @@ function notifyDriveReconnect() {
     message: `Google stopped accepting Chronus’s sign-in (it expired or was removed), so this tracker hasn’t synced${since}. Your data on this computer is safe. Connect Google Drive again to sync.`,
     tone: 'warning',
     actions: [
-      { label: 'Later', value: false, role: 'cancel' },
-      { label: 'Open Sync Settings', value: true, role: 'default' },
+      { label: 'Later', value: 'later', role: 'cancel' },
+      { label: 'Don’t Use Google Drive', value: 'forget' },
+      { label: 'Open Sync Settings', value: 'open', role: 'default' },
     ],
-  }).then(open => {
-    if (open && driveStatus?.needsReconnect) openSettings('sync');
+  }).then(choice => {
+    if (!driveStatus?.needsReconnect) return;
+    if (choice === 'open') openSettings('sync');
+    else if (choice === 'forget') driveAction('forget');
   });
 }
 function driveIdle() {
@@ -7253,6 +7291,10 @@ async function driveAction(action, control) {
       clearTimeout(driveSyncTimer);
       setDriveStatus(await Drive.disconnect());
       toast('Google Drive disconnected');
+    } else if (action === 'forget') {
+      // The sign-in is already gone; this only stops Chronus asking for it back.
+      setDriveStatus(await Drive.disconnect());
+      toast('Chronus won’t ask about Google Drive again');
     } else if (action === 'sync') {
       if (settingsDirty) {
         toast('Save or revert your settings changes first');

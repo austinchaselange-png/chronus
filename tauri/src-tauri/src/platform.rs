@@ -246,6 +246,24 @@ pub fn decrypt_bytes(value: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Bytes this account can still write on the drive holding `path`, if Windows says.
+#[cfg(windows)]
+pub fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut free = 0u64;
+    // SAFETY: a NUL-terminated wide string and an out pointer that live for the call; the
+    // other two out pointers may be null.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then_some(free)
+}
+
+#[cfg(not(windows))]
+pub fn free_bytes(_path: &std::path::Path) -> Option<u64> {
+    None
+}
+
 pub fn open_path(path: &std::path::Path) -> Result<(), String> {
     imp::shell_open(&path.to_string_lossy())
 }

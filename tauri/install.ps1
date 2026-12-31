@@ -172,7 +172,7 @@ do {
     }
     $newLaunchLogged = $logFresh -and $loggedPid.Success -and ([int]$loggedPid.Groups[1].Value -notin $prelaunchPids)
     if ($newLaunchLogged -and $startupLog -match '(?m)tauri failed') { $startupFailed = $true; break }
-    $startupReady = $pidMatches -and ($startupLog -match '(?m)showing window: page ready')
+    $startupReady = $pidMatches -and ($startupLog -match '(?m)(showing window: page ready|Z page ready)')
     if ($startupReady) { break }
     Start-Sleep -Milliseconds 500
 } while ([DateTime]::UtcNow -lt $launchDeadline)

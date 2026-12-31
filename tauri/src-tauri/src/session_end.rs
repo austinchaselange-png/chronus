@@ -94,16 +94,15 @@ pub fn wait(app: &App, limit: Duration, mut pump: impl FnMut()) -> bool {
     true
 }
 
-/// True unless `event` was already seen in the last second.
-fn first_in_a_while(event: &str) -> bool {
-    use std::sync::Mutex;
-    static LAST: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
-    let now = std::time::Instant::now();
-    let repeat =
-        last.as_ref().is_some_and(|(seen, at)| seen == event && now.duration_since(*at) < Duration::from_secs(1));
-    *last = Some((event.to_string(), now));
-    !repeat
+/// The one line a sleep gets, logged as the PC wakes, so a crash after waking can still be
+/// told apart. Suspend, both resume messages and every battery change used to be logged too:
+/// two thirds of the log, pushing out what mattered (audit 2026-12-27, I-12).
+pub(crate) fn woke_line(from: &str, to: &str) -> String {
+    let ms = |at: &str| crate::integrity::parse_timestamp_ms(at);
+    match (ms(from), ms(to)) {
+        (Some(a), Some(b)) => format!("power: resumed after {} min asleep", (b - a).max(0) / 60_000),
+        _ => "power: resumed".into(),
+    }
 }
 
 #[cfg(windows)]
@@ -140,8 +139,8 @@ unsafe extern "system" fn subclass_proc(
     use windows_sys::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
     use windows_sys::Win32::UI::Shell::DefSubclassProc;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMEAUTOMATIC,
-        PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PM_REMOVE, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+        DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
+        PBT_APMSUSPEND, PM_REMOVE, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION,
     };
 
     if !matches!(msg, WM_QUERYENDSESSION | WM_ENDSESSION | WM_POWERBROADCAST) {
@@ -150,19 +149,8 @@ unsafe extern "system" fn subclass_proc(
     let state = HANDLE.get().and_then(|h| h.try_state::<Arc<App>>().map(|s| (h.clone(), s.inner().clone())));
     match (msg, state) {
         (WM_POWERBROADCAST, Some((_, app))) => {
-            let what = match wparam as u32 {
-                PBT_APMSUSPEND => Some("suspending"),
-                PBT_APMRESUMEAUTOMATIC => Some("resumed"),
-                PBT_APMRESUMESUSPEND => Some("resumed by the user"),
-                PBT_APMPOWERSTATUSCHANGE => Some("power source or battery changed"),
-                _ => None,
-            };
-            // Windows often sends the same event twice (once for the registration, once as the
-            // broadcast to top-level windows): log it once (audit 2026-11-24, A-09).
-            if let Some(what) = what.filter(|what| first_in_a_while(what)) {
-                app.log(&format!("power: {what}"));
-            }
-            // Sleep from PC sleep (1.2.1): the stretch between suspend and resume.
+            // Sleep from PC sleep (1.2.1): the stretch between suspend and resume. Windows sends
+            // each event more than once; only the first resume finds a stretch to report.
             {
                 use std::sync::Mutex;
                 static SUSPENDED_AT: Mutex<Option<String>> = Mutex::new(None);
@@ -171,7 +159,9 @@ unsafe extern "system" fn subclass_proc(
                     PBT_APMSUSPEND => *suspended = Some(crate::time::now_iso()),
                     PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => {
                         if let Some(from) = suspended.take() {
-                            app.note_gap(HANDLE.get(), from, crate::time::now_iso(), "sleep");
+                            let to = crate::time::now_iso();
+                            app.log(&woke_line(&from, &to));
+                            app.note_gap(HANDLE.get(), from, to, "sleep");
                         }
                     }
                     _ => {}
@@ -223,11 +213,12 @@ unsafe extern "system" fn subclass_proc(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_repeated_power_event_is_logged_once() {
-        assert!(super::first_in_a_while("test: resumed"));
-        assert!(!super::first_in_a_while("test: resumed"), "the duplicate within a second");
-        assert!(super::first_in_a_while("test: suspending"), "another event");
-        assert!(super::first_in_a_while("test: resumed"), "after another event, it counts again");
+    fn a_sleep_is_one_line_with_its_length() {
+        assert_eq!(
+            super::woke_line("2026-12-30T20:03:59.425Z", "2026-12-31T07:58:24.393Z"),
+            "power: resumed after 714 min asleep"
+        );
+        assert_eq!(super::woke_line("?", "2026-12-31T07:58:24.393Z"), "power: resumed");
     }
 
     use super::*;

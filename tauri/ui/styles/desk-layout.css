@@ -90,15 +90,7 @@ body .side-glance .sg-block {
   letter-spacing: 0.035em;
 }
 
-.desk-logged {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  overflow: hidden;
-}
-
-body[data-compact-nav='true'] .side-glance :is([data-tile='today'], .desk-dial) {
+body[data-compact-nav='true'] .side-glance [data-tile='today'] {
   display: block;
 }
 
@@ -155,7 +147,12 @@ body[data-compact-nav='true'] .side-glance [data-tile='today'] .sg-block > :not(
   scrollbar-width: none;
 }
 
-.tb-center .nav-button {
+.tb-center .nav-button.in-more,
+.nav-more[hidden] {
+  display: none;
+}
+
+.tb-center :is(.nav-button, .nav-more) {
   position: relative;
   display: flex;
   align-items: center;
@@ -171,7 +168,8 @@ body[data-compact-nav='true'] .side-glance [data-tile='today'] .sg-block > :not(
   white-space: nowrap;
 }
 
-.tb-center .nav-button:hover,
+.tb-center :is(.nav-button, .nav-more):hover,
+.tb-center .nav-more[aria-expanded='true'],
 .tb-center .nav-button.active {
   background: var(--desk-nav-active);
 }
@@ -188,6 +186,79 @@ body[data-compact-nav='true'] .side-glance [data-tile='today'] .sg-block > :not(
 }
 
 .tb-center .settings-button .nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+.sidebar .app-notices:not(:empty) {
+  flex: none;
+  padding: 0 8px 8px;
+}
+
+/* Without a sidebar, the save state is a dot here with a warning beside it when something is
+   wrong. Screen readers get the text either way. */
+.tb-center .save-state {
+  flex: none;
+  justify-content: center;
+  min-width: 16px;
+  margin-left: 6px;
+  gap: 0;
+  font-size: 0;
+}
+
+.tb-center .save-state[data-sync='error']::before {
+  background: var(--red);
+}
+
+.tb-center .app-notices {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.tb-center .side-sync-health {
+  display: block;
+  width: auto;
+  max-width: 170px;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tb-center .side-sync-health span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+/* The unlogged-time prompt and a signed-out calendar are reminders, not faults. */
+.side-sync-health:is(.is-gap, .is-calendar) {
+  border-color: var(--sep);
+  background: var(--fill-hover);
+}
+
+/* Icons-only sidebar: a mark with the words in its tooltip. */
+body[data-compact-nav='true'] .sidebar .side-sync-health {
+  padding: 6px 0;
+  text-align: center;
+}
+
+body[data-compact-nav='true'] .sidebar .side-sync-health::before {
+  content: '!';
+  font: 700 14px var(--font);
+  color: var(--red);
+}
+
+body[data-compact-nav='true'] .sidebar .side-sync-health :is(b, span) {
   position: absolute;
   width: 1px;
   height: 1px;

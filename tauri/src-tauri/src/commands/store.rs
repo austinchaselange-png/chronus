@@ -145,7 +145,53 @@ pub(crate) fn protect_bulk_edit(c: &integrity::Comparison, last_protected_ms: i6
 /// When `save_payload` last protected a bulk edit (epoch ms).
 static LAST_PROTECTED_BULK_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
+/// What the last save had wrong, so a failure that lasts hours (the page retries every 30 s)
+/// is logged when it starts, when it changes and when it ends, not at every try.
+#[derive(Default)]
+pub(crate) struct SaveTrouble {
+    failed: Option<String>,
+    recovery: Option<String>,
+}
+
+impl SaveTrouble {
+    /// The lines to log for a save's outcome: `failed`, why it failed; `recovery`, why no
+    /// recovery point could be made for a save that worked (audit 2026-12-27, I-01, I-03).
+    pub(crate) fn note(&mut self, failed: Option<String>, recovery: Option<String>) -> Vec<String> {
+        let mut lines = Vec::new();
+        if failed != self.failed {
+            lines.push(match &failed {
+                Some(error) => format!("save failed: {error}"),
+                None => "saving works again".into(),
+            });
+        }
+        // A failed save says nothing about recovery points.
+        if failed.is_none() && recovery != self.recovery {
+            lines.push(match &recovery {
+                Some(error) => format!("saved, but no recovery point could be made: {error}"),
+                None => "recovery points are being made again".into(),
+            });
+            self.recovery = recovery;
+        }
+        self.failed = failed;
+        lines
+    }
+}
+
+static SAVE_TROUBLE: Mutex<SaveTrouble> = Mutex::new(SaveTrouble { failed: None, recovery: None });
+
 pub(crate) fn save_payload(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Value) -> Res<Value> {
+    let result = save_checked(handle, app, payload, metadata);
+    let failed = result.as_ref().err().map(ToString::to_string);
+    let recovery =
+        result.as_ref().ok().and_then(|out| out.get("recoveryError")).and_then(Value::as_str).map(str::to_string);
+    let lines = SAVE_TROUBLE.lock_ok().note(failed, recovery);
+    for line in lines {
+        app.log(&line);
+    }
+    result
+}
+
+fn save_checked(handle: &AppHandle, app: &Arc<App>, payload: Value, metadata: Value) -> Res<Value> {
     {
         // An import is a whole tracker and replaces the history too.
         let import = metadata.get("source").and_then(Value::as_str) == Some("import");
@@ -277,6 +323,19 @@ mod tests {
         );
         let page = HistoryPage { days: vec![json!({ "date": "2026-09-30" })], generation: 3 };
         assert_eq!(serde_json::to_string(&page).unwrap(), r#"{"days":[{"date":"2026-09-30"}],"generation":3}"#);
+    }
+
+    #[test]
+    fn a_failing_save_is_logged_when_it_starts_changes_and_ends() {
+        let mut trouble = SaveTrouble::default();
+        let full = || Some("There is not enough space on the disk. (os error 112)".to_string());
+        assert!(trouble.note(None, None).is_empty(), "a normal save logs nothing");
+        assert_eq!(trouble.note(full(), None).len(), 1);
+        assert!(trouble.note(full(), None).is_empty(), "the retries stay quiet");
+        assert_eq!(trouble.note(None, None), ["saving works again"]);
+        assert!(trouble.note(None, full())[0].starts_with("saved, but no recovery point"));
+        assert!(trouble.note(None, full()).is_empty());
+        assert_eq!(trouble.note(None, None), ["recovery points are being made again"]);
     }
 
     #[test]

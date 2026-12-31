@@ -151,10 +151,11 @@ checks and how releases are made, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Status
 
-**1.2.2** (December 2026), on the `chronus-1.2` branch, is a bug-fix release from the
-[final audit](docs/audits/chronus-final-audit-2026-12-05.md), with a sturdier link for a
-ChatGPT dot and Ctrl+M to hide Chronus to the tray. 1.2.1 is the release in daily use by its
-author. For running it without a developer, see the [owner's guide](docs/OWNER-GUIDE.md). Chronus is not yet ready for public
+**1.2.3** (December 2026), on the `chronus-1.2` branch, is the release in daily use by its
+author. It brings in the desk redesign (Signature Desk and Open Desk) and fixes the
+[audit of the installed copy](docs/audits/chronus-installed-audit-2026-12-27.md): warnings for a
+full disk and failed saves, folder sync that never overwrites a copy it can't read, and quieter
+Google Drive and Calendar notices. For running it without a developer, see the [owner's guide](docs/OWNER-GUIDE.md). Chronus is not yet ready for public
 distribution: the installer is unsigned, Google sync needs your own Google OAuth client,
 published (in "Testing", Google ends its sign-ins after 7 days), and in-app updates need
 a public releases repository (`build-installer.ps1 -Publish` fills it). See the [release checklist](docs/audits/V1-RELEASE-CHECKLIST.md).

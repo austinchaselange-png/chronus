@@ -16,7 +16,7 @@
       key: 'syncHealth',
       name: 'Off-PC copy warnings',
       detail:
-        'A sidebar note and a daily notification when your changes have been only on this PC for a day. Settings › Sync always shows the state.',
+        'A note in the sidebar and a daily notification when your changes have been only on this PC for a day. Settings › Sync always shows the state.',
     },
     {
       key: 'quickActions',

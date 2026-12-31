@@ -2,7 +2,7 @@
 // Sync health (1.2): what Settings › Sync and the sidebar say about the copy off this PC.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { summarize, ago } = require('../ui/sync-health.js');
+const { summarize, ago, folderCovers, notices } = require('../ui/sync-health.js');
 
 const now = Date.parse('2026-12-01T12:00:00Z');
 const at = hoursAgo => new Date(now - hoursAgo * 3600 * 1000).toISOString();
@@ -69,4 +69,32 @@ test('it says since when changes have been only on this PC (D-02)', () => {
     now,
   );
   assert.equal(fresh.level, 'behind');
+});
+
+test('folder sync covers for a lost Drive sign-in only while it works (I-07)', () => {
+  const ok = folder({ lastSyncAt: at(1), lastError: null });
+  assert.equal(folderCovers(ok, true, now), true);
+  assert.equal(folderCovers(ok, false, now), false, 'the Beta switch is off');
+  assert.equal(folderCovers({ ...ok, lastError: 'not available' }, true, now), false);
+  assert.equal(folderCovers({ ...ok, conflict: true }, true, now), false);
+  assert.equal(folderCovers({ ...ok, lastSyncAt: at(30) }, true, now), false);
+  assert.equal(folderCovers(folder(), true, now), false, 'never synced');
+  assert.equal(folderCovers(null, true, now), false);
+});
+
+test('notices: nothing when all is well, the most urgent first otherwise', () => {
+  assert.deepEqual(notices({ disk: { low: false, freeBytes: 9e9 }, sync: { level: 'ok' } }), []);
+  const all = notices({
+    save: 'The disk is full: free up some space.',
+    recovery: 'Access is denied.',
+    disk: { low: true, freeBytes: 1.5 * 1024 ** 3 },
+    sync: { level: 'stale', title: 'Recent changes are only on this PC', detail: '' },
+    calendar: { signedOut: true },
+  });
+  assert.deepEqual(
+    all.map(n => n.id),
+    ['save', 'disk', 'recovery', 'sync', 'calendar'],
+  );
+  assert.match(all[0].detail, /The disk is full/);
+  assert.match(all[1].detail, /^1\.5 GB left/);
 });
