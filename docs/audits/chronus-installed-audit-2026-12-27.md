@@ -114,8 +114,8 @@ screen readers get no status at all.
 | I-01 | Fixed. Warning under 2 GB free (checked at start, hourly and after a failure), the reason in the save notice, failed saves in the log |
 | I-02 | Fixed. A copy that can't be read is a failed sync that retries, never "missing" |
 | I-03 | Fixed. Everyday edits are saved and a notice says recovery points aren't being made; imports, pulls and large edits still need one first |
-| I-04 | Fixed. The redesign is committed, and 1.2.3 is built from a commit |
-| I-05 | Formatting, lockfiles and the ignore list fixed |
+| I-04 | Fixed. The redesign is committed, and 1.2.3 was built from commit `d0c4bdbe` and installed on 2026-12-31. (Correction: Windows does not list 1.2.1. That entry was in the audit tool's private view of the registry; the real one has no Chronus entry, so Settings › Apps can't uninstall it) |
+| I-05 | Fixed. Formatting, lockfiles and the ignore list; every check passes on GitHub again, and both histories are joined |
 | I-06 | Fixed. `serde_json` 1.0.158 in all three crates (and `serde` 1.0.230; 1.0.229 was withdrawn) |
 | I-07 | Fixed. No dialog while folder sync has a current copy; "Don't Use Google Drive" added. (The workaround in I-07 above was wrong: a signed-out Drive had no Disconnect button) |
 | I-08 | Fixed in the app: a notice, and a refresh every 15 minutes. Publishing the Google OAuth client is the owner's step |
