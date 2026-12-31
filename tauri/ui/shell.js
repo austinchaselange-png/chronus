@@ -1,8 +1,7 @@
 'use strict';
 
 // Window shell: sidebar selection, compact sidebar, title bar, page-drawn window
-// controls and the sidebar "glance". It reads app state but never writes tracker
-// data; the only preference it changes is compactNav (through setPreference).
+// controls and the sidebar "glance". The sidebar width is a device preference.
 (function () {
   const $ = (selector, root = document) => root.querySelector(selector);
   const desktop = window.desktop || {};
@@ -74,8 +73,8 @@
 
   /* ---- compact sidebar ---- */
   function toggleSidebar() {
-    const s = appState();
-    if (s && typeof setPreference === 'function') setPreference('compactNav', !s.preferences.compactNav);
+    if (window.ChronoDesk.layout === '31') return;
+    window.ChronoDesk.setCompactSidebar(!window.ChronoDesk.compactSidebar);
   }
   $('#sidebar-toggle').addEventListener('click', toggleSidebar);
   document.addEventListener('keydown', event => {
@@ -85,31 +84,19 @@
       toggleSidebar();
     }
   });
-  // The redesigned sidebar starts expanded once, even for people who had chosen
-  // the old icon-only view switcher; after that their choice sticks.
-  function introduceSidebar() {
-    const s = appState();
-    if (!s || typeof setPreference !== 'function') return;
-    let seen = null;
-    try {
-      seen = localStorage.getItem('chrono-sidebar-1.1');
-    } catch {
-      seen = '1';
-    }
-    if (seen) return;
-    try {
-      localStorage.setItem('chrono-sidebar-1.1', '1');
-    } catch {}
-    if (s.preferences.compactNav) setPreference('compactNav', false);
-  }
-
   /* ---- selection indicator, title bar ---- */
   function moveSelection() {
     const active = $('.side-nav .nav-button.active');
     const sel = $('#side-sel');
     const toggle = $('#sidebar-toggle');
-    if (toggle)
-      toggle.title = document.body.dataset.compactNav === 'true' ? 'Show Sidebar (Ctrl+\\)' : 'Hide Sidebar (Ctrl+\\)';
+    if (toggle) {
+      toggle.disabled = window.ChronoDesk.layout === '31';
+      toggle.title = toggle.disabled
+        ? 'Sidebar is available in Signature Desk'
+        : document.body.dataset.compactNav === 'true'
+          ? 'Expand Sidebar (Ctrl+\\)'
+          : 'Compact Sidebar (Ctrl+\\)';
+    }
     if (!sel) return;
     if (!active) {
       sel.style.opacity = 0;
@@ -245,6 +232,28 @@
     },
   };
   let lastGlanceMarkup = null;
+  function dailyDial(now, day, colorOf) {
+    const minute = now.getHours() * 60 + now.getMinutes(),
+      ring = (color, length, start, style = '') =>
+        `<circle cx="50" cy="50" r="37" pathLength="48" stroke="${esc(color)}" stroke-dasharray="${length} ${48 - length}" stroke-dashoffset="${-start}" ${style}/>`;
+    const slots = (day?.slots || []).slice(0, Math.ceil(minute / 30));
+    const blocks = [];
+    let start = 0;
+    for (let end = 1; end <= slots.length; end++) {
+      if (end < slots.length && slots[end] === slots[start]) continue;
+      const code = slots[start];
+      if (code && code !== 'X') blocks.push(ring(colorOf(code), Math.min(end, minute / 30) - start, start));
+      start = end;
+    }
+    const parts = new Intl.DateTimeFormat(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(Core.hourCycle?.() || {}),
+    }).formatToParts(now);
+    const period = parts.find(part => part.type === 'dayPeriod')?.value;
+    const time = parts.filter(part => part.type !== 'dayPeriod').map(part => part.value).join('').trim();
+    return `<div class="desk-dial" role="img" aria-label="${esc(Core.clockText(minute))}, today's logged activities"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="desk-dial-track" cx="50" cy="50" r="37"/><circle class="desk-dial-ticks" cx="50" cy="50" r="45" pathLength="48"/><g fill="none" stroke-width="8" transform="rotate(-90 50 50)">${blocks.join('')}${ring('var(--now)', 0.3, minute / 30, 'stroke-width="9"')}</g><text x="50" y="${period ? 49 : 55}" text-anchor="middle">${esc(time)}</text>${period ? `<text class="desk-dial-period" x="50" y="62" text-anchor="middle">${esc(period)}</text>` : ''}</svg></div>`;
+  }
   function renderGlance() {
     const el = $('#side-glance');
     const s = appState();
@@ -288,10 +297,6 @@
         .map(c => c.code),
     );
     const awakeRanked = spanRanked.filter(([code]) => !sleepCodes.has(code));
-    const segment = ([code, n]) => {
-      const c = categories.get(code);
-      return `<i style="flex:${n};background:${esc(c?.color || 'var(--label-3)')}" title="${esc(c?.name || code)} · ${hours(n / 2)} h"></i>`;
-    };
     const row = ([code, n]) => {
       const c = categories.get(code);
       return `<div class="sg-row"><i class="swatch" style="background:${esc(c?.color || 'var(--label-3)')}"></i><span>${esc(c?.name || code)}</span><b>${hours(n / 2)}</b></div>`;
@@ -325,12 +330,13 @@
     const nameOf = code => catOf(code)?.name || code;
     const colorOf = code => catOf(code)?.color || 'var(--label-3)';
     const slotTime = i => clock(i / 2);
+    const dial = dailyDial(now, byDate.get(today), colorOf);
     const builders = {
       today: () => `
       <button type="button" class="sg-block" data-go="tracker" title="Open the timeline">
         <div class="sg-head"><span>Today</span><span>${esc(dateLabel)}</span></div>
-        <div class="sg-big">${hours(spanLogged.length / 2)}<small>h logged</small></div>
-        ${spanRanked.length ? `<div class="sg-stack">${spanRanked.map(segment).join('')}<i style="flex:${spanOpen - spanLogged.length};background:transparent;box-shadow:none"></i></div>` : '<div class="sg-bar"></div>'}
+        ${dial}
+        <div class="sg-big desk-logged">${hours(spanLogged.length / 2)}<small>h logged</small></div>
         <div class="sg-sub" title="Today counts from ${clock(dayFrom / 2)}: when you woke, going by your logged sleep, or 8 AM. Sleep before then isn’t included.">${spanOpen ? `${Math.round((spanLogged.length / spanOpen) * 100)}% of the ${hours(spanOpen / 2)} h since ${clock(dayFrom / 2)}` : daySpan ? 'Not tracked so far today' : `Your day starts at ${clock(dayFrom / 2)}`}</div>
         ${topCount === 0 ? '' : awakeRanked.length ? `<div class="sg-rows">${awakeRanked.slice(0, topCount).map(row).join('')}</div>` : `<div class="sg-empty">${spanRanked.length ? 'Only sleep logged so far today.' : 'Nothing logged yet today.'}</div>`}
       </button>`,
@@ -651,7 +657,7 @@
           const html = builders[id]?.() || '';
           return html.trim() ? `<div class="sg-tile" data-tile="${id}" draggable="true">${html}</div>` : '';
         })
-        .join('');
+        .join('') + (!tiles.includes('today') ? dial : '');
     if (markup !== lastGlanceMarkup) {
       el.innerHTML = markup;
       lastGlanceMarkup = markup;
@@ -1019,6 +1025,18 @@
      but pages can cross them. Alt+↑/↓ moves the focused page. The order is kept
      in preferences.sidebarOrder; Ctrl+1…8 stay tied to their pages. */
   const nav = $('.side-nav');
+  const headerNav = $('.tb-center');
+  const settingsButton = $('.settings-button');
+  const settingsHome = $('.side-foot');
+  function placeNavigation() {
+    if (window.ChronoDesk.layout === '31') headerNav.append(nav, settingsButton);
+    else {
+      $('#side-glance').before(nav);
+      settingsHome.prepend(settingsButton);
+    }
+  }
+  placeNavigation();
+  window.addEventListener('chrono:desk-layout', placeNavigation);
   const tokenOf = el => (el.matches('.nav-button') ? el.dataset.view : `label:${el.textContent.trim()}`);
   const movable = () => [...nav.children].filter(el => el.matches('.nav-button, .side-label'));
   // Hidden pages and labels have no box, so drag geometry uses only what is on screen.
@@ -1046,7 +1064,7 @@
   const SETTLE = 'transform .22s cubic-bezier(.3, .7, .2, 1)';
   nav.addEventListener('pointerdown', event => {
     const button = event.target.closest('.nav-button');
-    if (!button || event.button !== 0 || reorder) return;
+    if (!button || event.button !== 0 || reorder || window.ChronoDesk.layout === '31') return;
     reorder = { button, startY: event.clientY, pointerId: event.pointerId, started: false };
   });
   function beginReorder() {
@@ -1149,7 +1167,7 @@
         return;
       }
       const button = event.target instanceof Element ? event.target.closest('.side-nav .nav-button') : null;
-      if (!button || !event.altKey || !/^Arrow(Up|Down)$/.test(event.key)) return;
+      if (!button || !event.altKey || !/^Arrow(Up|Down)$/.test(event.key) || window.ChronoDesk.layout === '31') return;
       event.preventDefault();
       event.stopPropagation();
       const items = movable(),
@@ -1171,7 +1189,6 @@
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
-      introduceSidebar();
       if (!reorder) applyOrder();
       moveSelection();
       updateTitlebar();
@@ -1183,6 +1200,10 @@
       setTimeout(fitHeatmap, 120);
     });
   }
+  window.addEventListener('chrono:desk-layout', () => {
+    if (typeof fitCells === 'function') fitCells();
+    update();
+  });
   new MutationObserver(update).observe($('#app'), { childList: true });
   new MutationObserver(update).observe(document.body, {
     attributes: true,

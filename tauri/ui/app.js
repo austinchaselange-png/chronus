@@ -715,7 +715,7 @@ function applyPreferences() {
   setVar(root, '--text-scale', String(textScale));
   for (const value of [8, 9, 10, 11, 12, 13, 14, 15, 20]) setVar(root, '--text-' + value, value * textScale + 'px');
   // A narrow window (half a laptop screen) shows the icon sidebar, so the Timeline keeps its room.
-  setData('compactNav', String(Boolean(state.preferences.compactNav) || innerWidth < NARROW_WINDOW));
+  applySidebarWidth();
   setData('shadeToday', String(state.preferences.shadeToday !== false));
   setData('gridPalette', state.preferences.gridPalette === 'classic' ? 'classic' : 'things');
   setData('navIcons', state.preferences.navIcons === 'mono' ? 'mono' : 'color');
@@ -774,7 +774,22 @@ function fitCells() {
       : Math.max(MIN_CELL_WIDTH, Math.floor(((view.clientWidth - fixed - 4) / Core.SLOT_COUNT) * 100) / 100);
   // Rows never get shorter than their weekday and date labels at the chosen text size.
   const minRow = Math.max(16, 18 * (parseFloat(css.getPropertyValue('--text-scale')) || 1) - 2);
-  const height = Math.round(Math.max(minRow, Math.min(cellHeightCap, width * 1.2)) * 10) / 10;
+  let rowHeight = Math.min(cellHeightCap, width * 1.2);
+  // Distribute the usable height over a finite range. Keep the normal scrolling
+  // timeline for long histories, and leave manual zoom entirely user-controlled.
+  if (state.preferences.autoFit !== false && (currentView === 'range' || currentView === 'monthly')) {
+    const body = view.querySelector('.grid-body');
+    if (body && body.childElementCount <= 35) {
+      const rows = body.querySelectorAll('.grid-row').length;
+      const dividers = [...body.querySelectorAll('.month-divider')];
+      const reserved = dividers.reduce((sum, el) => sum + el.offsetHeight, view.querySelector('.grid-head').offsetHeight);
+      if (rows > 0) {
+        const available = (view.clientHeight - reserved - 10) / rows;
+        rowHeight = Math.max(18, Math.min(cellHeightCap + 10, width * 1.7, available));
+      }
+    }
+  }
+  const height = Math.round(Math.max(minRow, rowHeight) * 10) / 10;
   const key = `${width}/${height}`;
   if (key === lastFit) return;
   lastFit = key;
@@ -1325,6 +1340,7 @@ function paintSelection() {
   paintedSelection = selection;
   paintedBoundary = nextBoundary;
   paintedActiveKey = visibleActiveKey;
+  refreshDeskNotes();
   paintSelectionShapes();
   renderFillHandle();
 }
@@ -1697,11 +1713,12 @@ window.addEventListener('chrono:ready', () =>
   document.getElementById('toggle-autofit')?.setAttribute('aria-pressed', String(state.preferences.autoFit !== false)),
 );
 const NARROW_WINDOW = 900;
-window.addEventListener('resize', () => {
-  if (typeof state === 'undefined' || !state?.preferences) return;
-  const compact = String(Boolean(state.preferences.compactNav) || innerWidth < NARROW_WINDOW);
+function applySidebarWidth() {
+  const compact = String(window.ChronoDesk.compactSidebar || innerWidth < NARROW_WINDOW);
   if (document.body.dataset.compactNav !== compact) document.body.dataset.compactNav = compact;
-});
+}
+window.addEventListener('resize', applySidebarWidth);
+window.addEventListener('chrono:signature-sidebar', applySidebarWidth);
 function setZoom(value) {
   const next = Number(value);
   state.preferences.timelineZoom = Math.max(20, Math.min(150, Number.isFinite(next) ? next : 54));
@@ -3445,20 +3462,21 @@ function openNoteEditor(preferredScope, { focusWith = false } = {}) {
     sheet.style.top = `${Math.max(52, Math.min(innerHeight - h - 10, r.top - 18))}px`;
   };
   place();
-  if (docked) {
-    // The pane moves when the window is resized, the pane is resized or hidden, or a panel opens.
-    const follow = () => (sheet.isConnected ? place() : stop());
-    const watch = new MutationObserver(follow),
-      stop = () => {
-        watch.disconnect();
-        removeEventListener('resize', follow);
-      };
-    watch.observe(document.body, {
-      attributes: true,
-      attributeFilter: ['data-activity-rail', 'data-rail-peek', 'data-rail-squeezed', 'data-rail-mode', 'style'],
-    });
-    addEventListener('resize', follow);
-  }
+  // Both the dock and the cell anchor can move when the desk layout changes.
+  const follow = () => {
+    if (sheet.isConnected) place();
+    else {
+      watch.disconnect();
+      removeEventListener('resize', follow);
+    }
+  };
+  const watch = new MutationObserver(follow);
+  watch.observe(document.documentElement, { attributeFilter: ['data-desk-layout'] });
+  watch.observe(document.body, {
+    childList: true,
+    attributeFilter: ['data-activity-rail', 'data-rail-peek', 'data-rail-squeezed', 'data-rail-mode', 'style'],
+  });
+  addEventListener('resize', follow);
   const inputs = [...sheet.querySelectorAll('.note-input')],
     withField = bindWithField(sheet, { initial: withInitial, exclude: targetCodes, place });
   // What's on disk while this note is open (E-02): the boxes that were typed in, with the notes
@@ -4445,7 +4463,42 @@ document.addEventListener('click', e => {
   if (e.target.closest?.('[data-ts-toggle]'))
     setPreference('totalsStrip', state.preferences.totalsStrip === false, { rerender: true });
 });
+const deskNotesMarkup = new WeakMap();
+function refreshDeskNotes() {
+  const strip = $('#desk-notes');
+  if (!strip) return;
+  strip.hidden = window.ChronoDesk.layout !== '31';
+  if (strip.hidden) return;
+  const days = visibleGridDays(),
+    today = localDateKey(),
+    selectedDate = (paintedActiveKey || [...selection][0])?.split('|')[0],
+    day = days.find(d => d.date === selectedDate) || days.findLast(d => d.date <= today) || days[0];
+  if (!day) {
+    strip.hidden = true;
+    return;
+  }
+  const hours = Core.realizedHours([day]);
+  const notes = notesForDay(day).map(({ note, start, end, code }) => {
+    const category = cat(code),
+      color = category && code !== 'X' ? uiColor(category.color) : 'var(--label-3)';
+    return `<button type="button" class="desk-note" data-desk-note="${day.date}|${start}|${end}" style="--note-color:${color}" title="${esc(note)}"><span><time>${esc(Core.clockText(start * 30, { short: true }))}</time> ${esc(category?.name || 'Unlogged')}</span><strong>${esc(note)}</strong></button>`;
+  });
+  const markup = `<div class="desk-notes-date"><strong>${esc(dateObj(day.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }))}</strong><span>${hours.toLocaleString()} h logged</span></div><div class="desk-note-list">${notes.join('') || '<span>No notes for this day</span>'}</div>`;
+  if (deskNotesMarkup.get(strip) === markup) return;
+  strip.dataset.date = day.date;
+  strip.innerHTML = markup;
+  deskNotesMarkup.set(strip, markup);
+}
+window.addEventListener('chrono:desk-layout', refreshDeskNotes);
+window.addEventListener('chrono:edited', refreshDeskNotes);
+document.addEventListener('click', async event => {
+  const note = event.target.closest?.('[data-desk-note]');
+  if (!note) return;
+  const [date, start, end] = note.dataset.deskNote.split('|');
+  if (await selectSlots(date, Number(start), Number(end))) openNoteEditor('cell');
+});
 function gridV3(days, { leading = '', monthDividers = true, earlierDays = 0, laterDays = 0, footer = '' } = {}) {
+  footer = '<section id="desk-notes" class="desk-notes" aria-label="Day notes" hidden></section>' + footer;
   const rows = gridRowsHTML(days, monthDividers);
   const timeHeads = slotHeads()
     .map(
@@ -5519,6 +5572,10 @@ function newCategoryRow(index, code) {
   return `<div class="category-editor is-new" data-category="${index}" data-new><span class="cat-grip is-disabled" title="Save the new activity to reorder it" aria-hidden="true"></span><label class="color-well" style="--swatch:#8e8e93" title="Color"><input class="color-field" type="color" data-field="color" value="#8e8e93" aria-label="Color"></label><input class="code-field" type="text" data-field="code" value="${esc(code)}" aria-label="Code"><input class="name-field" type="text" data-field="name" value="New activity" aria-label="Name">${groupCellHTML('Other')}<input class="switch small" type="checkbox" data-field="active" checked aria-label="Show in pickers" title="Show in pickers"><button class="icon-button danger" data-remove="${index}" title="Remove activity" aria-label="Remove new activity">${icon('trash')}</button></div>`;
 }
 function setPreference(key, value, { rerender = false } = {}) {
+  if (key === 'compactNav') {
+    window.ChronoDesk.setCompactSidebar(value);
+    return;
+  }
   state.preferences[key] = value;
   applyPreferences();
   save();
@@ -5672,6 +5729,7 @@ function bindSettingsControls() {
     setTimelineStart(null);
   });
   $('#compact-nav')?.addEventListener('change', e => setPreference('compactNav', e.target.checked));
+  $('#desk-layout')?.addEventListener('change', e => window.ChronoDesk.set(e.target.value));
   // Settings > General > Panels (F-14).
   $$('[data-panel-switch]').forEach(input =>
     input.addEventListener('change', () =>
@@ -5820,8 +5878,6 @@ async function saveSettingsV3() {
   state.preferences.layoutProfile = $('#layout-profile')?.value || state.preferences.layoutProfile;
   state.preferences.startView = $('#start-view').value;
   state.preferences.showCodes = $('#show-codes').checked;
-  // Not compactNav: its switch saves as it changes, and Ctrl+\ changes it without redrawing
-  // Settings, so the switch could be stale and Save undid Ctrl+\ (final audit 2026-12-05, SP-1).
   // A group renamed in this save: every activity that was in it moved to one new name.
   const newGroups = new Set(draft.map(c => c.group)),
     movedTo = new Map();
@@ -6788,13 +6844,13 @@ document.addEventListener('focusin', e => {
 const clickWithin = (e, selector) => e.composedPath().some(n => n instanceof Element && n.matches(selector));
 document.addEventListener('click', e => {
   const within = selector => clickWithin(e, selector);
-  if (within('.dialog-scrim')) return;
+  if (within('.dialog-scrim, [data-desk-menu]')) return;
   if (!within('.cell-context-menu')) closeCellContextMenu();
   if (!within('.floating-picker') && !within('.slot') && !within('#tray-more'))
     $('#floating-picker')?.classList.add('hidden');
   if (!within('.mood-popover') && !within('[data-mood-date]')) closeMoodEditor();
   if (!within('.quick-entry') && !within('.slot')) closeQuickEntry();
-  if ($('#note-sheet') && !within('#note-sheet') && !within('.slot') && !within('#tray-note')) closeNoteEditor();
+  if ($('#note-sheet') && !within('#note-sheet, .slot, #tray-note, [data-desk-note]')) closeNoteEditor();
 });
 // From the moment a close begins, the page takes no more input, so nothing can
 // change between the final save and the window closing. If the close is

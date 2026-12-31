@@ -668,14 +668,19 @@ function renderSettingsV3() {
   ].join('');
   const windowRows = [
     settingsRow(
+      'Layout',
+      'Applies on this device.',
+      `<select id="desk-layout" aria-label="Layout">${window.ChronoDesk.choices.map(([id, name]) => `<option value="${id}" ${window.ChronoDesk.layout === id ? 'selected' : ''}>${name}</option>`).join('')}</select>`,
+    ),
+    settingsRow(
       'Open Chronus to',
       '',
       `<select id="start-view"><option value="tracker">Timeline</option><option value="monthly">Month</option><option value="range">Range</option><option value="events">Upcoming</option><option value="dashboard">Overview</option><option value="analysis">Insights</option></select>`,
     ),
     settingsRow(
       'Compact sidebar',
-      'Show only icons in the sidebar. Ctrl+\\ switches between the two.',
-      `<input class="switch" type="checkbox" id="compact-nav" ${p.compactNav ? 'checked' : ''}>`,
+      'Use icons in the Signature Desk sidebar. Ctrl+\\ switches between the two.',
+      `<input class="switch" type="checkbox" id="compact-nav" ${window.ChronoDesk.compactSidebar ? 'checked' : ''}>`,
     ),
     settingsRow(
       'Time format',

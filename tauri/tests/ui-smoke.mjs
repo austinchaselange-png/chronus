@@ -488,6 +488,21 @@ await step(
   `await switchView('tracker'); const rows = [...document.querySelectorAll('[data-grid-date]')]; return rows.some(r => r.dataset.gridDate === localDateKey()) && rows.at(-1).dataset.gridDate === addDaysKey(localDateKey(), 40)`,
   v => v === true,
 );
+// The section labels move with the navigation. Exercise the collapsed sidebar in
+// Signature Desk even when this suite starts in Open Desk, then restore the layout.
+const startingDesk = await run('current layout', 'return window.ChronoDesk.layout');
+if (startingDesk === '31') {
+  await step(
+    'Open Desk moves navigation to the title bar without showing sidebar labels',
+    `const nav = document.querySelector('.tb-center .side-nav');
+     const labels = [...nav.querySelectorAll('.side-label')];
+     const hidden = !document.querySelector('#sidebar').getClientRects().length;
+     return hidden && labels.length > 0 && labels.every(el => !el.getClientRects().length)
+       && !!nav.querySelector('.nav-button[data-view="range"]').getClientRects().length;`,
+    value => value === true,
+  );
+  await run('show sidebar for collapse check', "window.ChronoDesk.set('23')");
+}
 // Collapsed through the preference, as Ctrl+\ does. Setting data-compact-nav by hand only
 // lasted until the app re-applied the preference; the check read it in that instant, which
 // with reduced motion (CI) fell inside a 0.01 ms transition and gave the old 11px.
@@ -496,6 +511,7 @@ await step(
   `const was = Boolean(state.preferences.compactNav); setPreference('compactNav', true); await new Promise(r => setTimeout(r, 400)); const labels = [...document.querySelectorAll('#sidebar .side-label')]; const sizes = [...new Set(labels.map(l => getComputedStyle(l).fontSize))], attr = document.body.dataset.compactNav; setPreference('compactNav', was); await new Promise(r => setTimeout(r, 400)); return JSON.stringify({ labels: labels.length, sizes, attr, width: innerWidth })`,
   v => JSON.parse(v).labels > 0 && JSON.parse(v).sizes.join() === '0px',
 );
+if (startingDesk === '31') await run('restore Open Desk', "window.ChronoDesk.set('31')");
 // Google stopped accepting the Drive sign-in: sync was off for 17 days with only "Not
 // connected" deep in Settings (audit 2026-11-24, A-01). It now shows in the sidebar's sync
 // icon and its tooltip, and a dialog says so once.

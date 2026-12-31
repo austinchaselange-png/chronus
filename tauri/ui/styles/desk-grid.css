@@ -1,0 +1,104 @@
+/* The toolbar, month headings and weekday labels share one left edge. */
+.tracker-panel .tracker-toolbar {
+  padding-inline: 0;
+}
+
+.tracker-panel .grid-head,
+.tracker-panel .grid-row > .day,
+.tracker-panel .month-divider em,
+.tracker-panel .toolbar-meta,
+.tracker-panel .selection-summary {
+  color: var(--label-2);
+}
+
+.tracker-panel .grid-row > .day {
+  padding-left: 1px;
+}
+
+.tracker-panel .month-divider {
+  padding-bottom: 0;
+}
+
+.tracker-panel .month-divider span {
+  left: 0;
+  font-size: calc(18px * var(--text-scale));
+}
+
+.tracker-panel .month-divider em {
+  font-size: 0.82em;
+  font-weight: 450;
+}
+
+.tracker-panel .time-grid {
+  --r: clamp(2px, calc(var(--slot) * 0.18), 6px);
+  --gy: clamp(1.5px, calc(var(--slot) * 0.13), 4px);
+  margin-bottom: 6px;
+}
+
+.tracker-panel .grid-head {
+  height: 40px;
+}
+
+/* Keep the navigation compact while reserving room for the window buttons. */
+@media (min-width: 1260px), (max-width: 900px) {
+  .tb-center .side-nav .nav-icon {
+    display: block;
+    flex: none;
+  }
+}
+
+.tb-center .side-nav {
+  scrollbar-width: thin;
+  scrollbar-color: var(--label-3) transparent;
+}
+
+/* Use the existing heatmap's intensity and exact tooltip values. */
+body[data-page='analysis'] .heatmap {
+  grid-template-columns: clamp(170px, 18vw, 255px) repeat(48, minmax(0, 1fr));
+}
+
+body[data-page='analysis'] .heat-label .swatch {
+  width: 15px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+body[data-page='analysis'] .heat-activity {
+  flex: 1;
+  justify-content: space-between;
+}
+
+body[data-page='analysis'] .heat-activity small {
+  flex: none;
+  color: var(--label-2);
+}
+
+body[data-page='analysis'] .heatmap .heat-value::before {
+  width: auto;
+  height: auto;
+  inset: 15% 1.5px;
+  margin: 0;
+  border-radius: 2px;
+}
+
+:root body[data-page='analysis'] .heatmap .heat-value.strong::before {
+  box-shadow: none;
+}
+
+body[data-page='analysis'] .heatmap .heat-value:not(.has-value)::before {
+  background: color-mix(in srgb, var(--label) 3%, transparent);
+}
+
+@media (max-height: 860px) {
+  .tracker-panel .grid-head {
+    height: 30px;
+  }
+
+  .tracker-panel .month-divider {
+    height: 34px;
+  }
+
+  .tracker-panel .month-divider span {
+    font-size: calc(16px * var(--text-scale));
+  }
+}
